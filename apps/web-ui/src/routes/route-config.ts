@@ -24,9 +24,11 @@ export const ROUTINE_EDIT_PATH_PREFIX = "/routine/edit/";
 
 export const ROUTES: RouteConfig[] = [
   { key: "dateTasks", label: "오늘 할 일", inDrawer: true },
+  { key: "thinking", label: "Thinking Space", inDrawer: false },
   { key: "calendar", label: "캘린더", inDrawer: true },
   { key: "tasks", label: "할일 관리", inDrawer: true },
   { key: "stats", label: "통계", inDrawer: true },
+  { key: "later", label: "나중에", inDrawer: false },
   { key: "memo", label: "메모", inDrawer: true },
   { key: "routine", label: "할 일 묶음", inDrawer: true },
   { key: "settings", label: "설정", inDrawer: true },
@@ -39,9 +41,11 @@ export const ROUTE_LABEL: Record<RouteKey, string> = ROUTES.reduce((acc, route) 
 
 const ROUTE_ICON_KEY: Record<RouteKey, DrawerRouteConfig["iconKey"]> = {
   dateTasks: "today",
+  thinking: "memo",
   calendar: "calendar",
   tasks: "tasks",
   stats: "stats",
+  later: "memo",
   memo: "memo",
   routine: "routine",
   settings: "settings",

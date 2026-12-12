@@ -1,4 +1,5 @@
 import type { TypedDocumentString } from "../graphql/generated";
+import { assertCurrentAuthSession, captureAuthSession } from "./authSession";
 import { buildAuthHeaders } from "./authHeaders";
 import { fetchWithBackendStatus } from "./backendConnectivity";
 import { getGraphqlEndpoint } from "./graphqlEndpoint";
@@ -41,6 +42,7 @@ async function executeGraphql<TResult, TVariables>(
   variablesInput: RequestVariables<TVariables>,
   options: { returnNullOnUnauthorized: boolean }
 ) {
+  const session = captureAuthSession();
   const variables = variablesInput[0];
   const requestOptions = variablesInput[1];
   const response = await fetchWithBackendStatus(getGraphqlEndpoint(), {
@@ -53,6 +55,7 @@ async function executeGraphql<TResult, TVariables>(
     }),
   });
 
+  assertCurrentAuthSession(session);
   if (response.status === 401 && options.returnNullOnUnauthorized) {
     return null;
   }
@@ -62,6 +65,7 @@ async function executeGraphql<TResult, TVariables>(
   }
 
   const result = (await response.json()) as GraphQLResponse<TResult>;
+  assertCurrentAuthSession(session);
   if (result.errors?.length) {
     throw new Error(result.errors[0]?.message ?? "GraphQL request failed");
   }

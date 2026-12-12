@@ -80,9 +80,26 @@ export type AddTodoItemInput = {
   taskId?: InputMaybe<Scalars['ID']['input']>;
 };
 
+export type AddTodoToPageInput = {
+  content: Scalars['String']['input'];
+  dateKey: Scalars['String']['input'];
+  pageId?: InputMaybe<Scalars['ID']['input']>;
+};
+
 export type AddTodosInput = {
   dateKey: Scalars['String']['input'];
   items: Array<AddTodoItemInput>;
+};
+
+export type CarryTodosInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  requestId: Scalars['ID']['input'];
+  suggestions?: InputMaybe<Array<PlanSelection>>;
+  targetDateKey: Scalars['String']['input'];
+  targetPageId?: InputMaybe<Scalars['ID']['input']>;
+  thoughtSuggestionId?: InputMaybe<Scalars['ID']['input']>;
+  todoIds: Array<Scalars['ID']['input']>;
 };
 
 export type CreateRoutineTemplateInput = {
@@ -93,6 +110,20 @@ export type CreateRoutineTemplateInput = {
 export type CreateTaskCollectionInput = {
   name: Scalars['String']['input'];
   order?: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type CreateThoughtInput = {
+  clientRecordId: Scalars['ID']['input'];
+  mode: Scalars['String']['input'];
+  recordedDateKey: Scalars['String']['input'];
+  sourceText: Scalars['String']['input'];
+  targetDateKey: Scalars['String']['input'];
+  targetPageId?: InputMaybe<Scalars['ID']['input']>;
+  timezone: Scalars['String']['input'];
+};
+
+export type CreateTodoPageInput = {
+  dateKey: Scalars['String']['input'];
 };
 
 export type CreateUserInput = {
@@ -108,9 +139,11 @@ export type DailyLog = {
   id: Scalars['ID']['output'];
   memo?: Maybe<Scalars['String']['output']>;
   monthKey: Scalars['String']['output'];
+  pages: Array<DailyPage>;
   previewTodos: Array<Scalars['String']['output']>;
   restAccumulatedSeconds: Scalars['Int']['output'];
   restStartedAt?: Maybe<Scalars['String']['output']>;
+  revision: Scalars['Int']['output'];
   todoCount: Scalars['Int']['output'];
   todos: Array<TodoItem>;
   updatedAt: Scalars['String']['output'];
@@ -122,6 +155,25 @@ export type DailyLogMemoConnection = {
   hasNextPage: Scalars['Boolean']['output'];
   items: Array<DailyLog>;
   nextCursorDateKey?: Maybe<Scalars['String']['output']>;
+};
+
+export type DailyPage = {
+  __typename?: 'DailyPage';
+  createdAt: Scalars['String']['output'];
+  doneCount: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  order: Scalars['Int']['output'];
+  todoCount: Scalars['Int']['output'];
+};
+
+export type DailyRecap = {
+  __typename?: 'DailyRecap';
+  dateKey: Scalars['String']['output'];
+  generatedAt: Scalars['String']['output'];
+  reflection?: Maybe<ThoughtSuggestion>;
+  stale: Scalars['Boolean']['output'];
+  suggestions: Array<PlanSuggestion>;
+  summary: Scalars['String']['output'];
 };
 
 export type DeactivatePushDeviceTokenInput = {
@@ -140,6 +192,44 @@ export type DeleteTaskInput = {
   taskId: Scalars['ID']['input'];
 };
 
+export type DeleteTodoPageInput = {
+  dateKey: Scalars['String']['input'];
+  pageId: Scalars['ID']['input'];
+};
+
+export type LaterPage = {
+  __typename?: 'LaterPage';
+  items: Array<LaterThought>;
+  nextCursor?: Maybe<Scalars['String']['output']>;
+};
+
+export type LaterResolution = {
+  __typename?: 'LaterResolution';
+  dateKey?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  todoId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type LaterThought = {
+  __typename?: 'LaterThought';
+  recordId: Scalars['ID']['output'];
+  recordedDateKey: Scalars['String']['output'];
+  start: Scalars['Int']['output'];
+  suggestion?: Maybe<Scalars['String']['output']>;
+  title: Scalars['String']['output'];
+};
+
+export type MovePageTodosInput = {
+  beforeTodoId?: InputMaybe<Scalars['ID']['input']>;
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  removeEmptySource?: InputMaybe<Scalars['Boolean']['input']>;
+  sourcePageId: Scalars['ID']['input'];
+  targetOrderIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  targetPageId?: InputMaybe<Scalars['ID']['input']>;
+  todoIds: Array<Scalars['ID']['input']>;
+};
+
 export type MoveTaskToCollectionInput = {
   collectionId: Scalars['ID']['input'];
   taskId: Scalars['ID']['input'];
@@ -150,17 +240,27 @@ export type Mutation = {
   acceptTaskSuggestion: Task;
   addTask: Task;
   addTodo: DailyLog;
+  addTodoToPage: DailyLog;
   addTodos: DailyLog;
+  cancelThoughtConversion: ThoughtRecord;
+  carryTodos: TodoCarry;
   completeTodo: DailyLog;
+  confirmThought: ThoughtRecord;
+  convertThought: ThoughtRecord;
   createRoutineTemplate: RoutineTemplate;
   createTaskCollection: TaskCollection;
+  createThought: ThoughtRecord;
+  createTodoPage: DailyLog;
   createUser: User;
   deactivatePushDeviceToken: Scalars['Boolean']['output'];
   deleteRoutineTemplate: Scalars['Boolean']['output'];
   deleteTask: Scalars['Boolean']['output'];
   deleteTaskCollection: Scalars['Boolean']['output'];
   deleteTodo: DailyLog;
+  deleteTodoPage: DailyLog;
   dismissTaskSuggestion: TaskSuggestionResult;
+  generateDailyRecap: DailyRecap;
+  movePageTodos: DailyLog;
   moveTaskToCollection: Task;
   muteTodoReminderToday: DailyLog;
   pauseTodo: DailyLog;
@@ -168,21 +268,28 @@ export type Mutation = {
   registerPushDeviceToken: PushDeviceToken;
   renameTask: Task;
   renameTaskCollection: TaskCollection;
+  reorderPageTodos: DailyLog;
   reorderTaskCollections: Scalars['Boolean']['output'];
   reorderTasks: Scalars['Boolean']['output'];
+  reorderTodoPages: DailyLog;
   reorderTodos: DailyLog;
   resetTodo: DailyLog;
+  resolveLater: LaterResolution;
   resumeTodo: DailyLog;
   setTaskFavorite: Task;
   startRestSession: DailyLog;
   startTodo: DailyLog;
   stopRestSession: DailyLog;
+  suggestLater: Scalars['String']['output'];
   syncAchievements: AchievementSyncPayload;
+  undoThoughtConversion: ThoughtRecord;
+  undoTodoCarry: TodoCarry;
   unmuteTodoReminder: DailyLog;
   updateNotificationSettings: NotificationSettings;
   updateRoutineTemplate: RoutineTemplate;
   updateRoutineTemplateWeekdayAssignments: Array<RoutineTemplateWeekdayAssignment>;
   updateTodoActualFocus: DailyLog;
+  updateTodoContent: DailyLog;
   updateTodoSchedule: DailyLog;
   updateTodoTargetFocus: DailyLog;
   upsertDailyLog: DailyLog;
@@ -204,13 +311,43 @@ export type MutationAddTodoArgs = {
 };
 
 
+export type MutationAddTodoToPageArgs = {
+  input: AddTodoToPageInput;
+};
+
+
 export type MutationAddTodosArgs = {
   input: AddTodosInput;
 };
 
 
+export type MutationCancelThoughtConversionArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationCarryTodosArgs = {
+  input: CarryTodosInput;
+};
+
+
 export type MutationCompleteTodoArgs = {
   input: TodoActionInput;
+};
+
+
+export type MutationConfirmThoughtArgs = {
+  choices?: InputMaybe<Array<Scalars['String']['input']>>;
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationConvertThoughtArgs = {
+  classify?: InputMaybe<Scalars['Boolean']['input']>;
+  id: Scalars['ID']['input'];
+  manualPlanning?: InputMaybe<Scalars['Boolean']['input']>;
+  reviewCorrections?: InputMaybe<Scalars['Boolean']['input']>;
+  reviewEmpty?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -221,6 +358,16 @@ export type MutationCreateRoutineTemplateArgs = {
 
 export type MutationCreateTaskCollectionArgs = {
   input: CreateTaskCollectionInput;
+};
+
+
+export type MutationCreateThoughtArgs = {
+  input: CreateThoughtInput;
+};
+
+
+export type MutationCreateTodoPageArgs = {
+  input: CreateTodoPageInput;
 };
 
 
@@ -254,8 +401,24 @@ export type MutationDeleteTodoArgs = {
 };
 
 
+export type MutationDeleteTodoPageArgs = {
+  input: DeleteTodoPageInput;
+};
+
+
 export type MutationDismissTaskSuggestionArgs = {
   input: TaskSuggestionInput;
+};
+
+
+export type MutationGenerateDailyRecapArgs = {
+  dateKey: Scalars['String']['input'];
+  includePastIdeas?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
+export type MutationMovePageTodosArgs = {
+  input: MovePageTodosInput;
 };
 
 
@@ -294,6 +457,11 @@ export type MutationRenameTaskCollectionArgs = {
 };
 
 
+export type MutationReorderPageTodosArgs = {
+  input: ReorderPageTodosInput;
+};
+
+
 export type MutationReorderTaskCollectionsArgs = {
   input: ReorderTaskCollectionsInput;
 };
@@ -304,6 +472,11 @@ export type MutationReorderTasksArgs = {
 };
 
 
+export type MutationReorderTodoPagesArgs = {
+  input: ReorderTodoPagesInput;
+};
+
+
 export type MutationReorderTodosArgs = {
   input: ReorderTodosInput;
 };
@@ -311,6 +484,15 @@ export type MutationReorderTodosArgs = {
 
 export type MutationResetTodoArgs = {
   input: TodoActionInput;
+};
+
+
+export type MutationResolveLaterArgs = {
+  dateKey?: InputMaybe<Scalars['String']['input']>;
+  recordId: Scalars['ID']['input'];
+  remove?: InputMaybe<Scalars['Boolean']['input']>;
+  start: Scalars['Int']['input'];
+  useSuggestion?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -339,6 +521,22 @@ export type MutationStopRestSessionArgs = {
 };
 
 
+export type MutationSuggestLaterArgs = {
+  recordId: Scalars['ID']['input'];
+  start: Scalars['Int']['input'];
+};
+
+
+export type MutationUndoThoughtConversionArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationUndoTodoCarryArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationUnmuteTodoReminderArgs = {
   input: TodoActionInput;
 };
@@ -361,6 +559,11 @@ export type MutationUpdateRoutineTemplateWeekdayAssignmentsArgs = {
 
 export type MutationUpdateTodoActualFocusArgs = {
   input: UpdateTodoActualFocusInput;
+};
+
+
+export type MutationUpdateTodoContentArgs = {
+  input: UpdateTodoContentInput;
 };
 
 
@@ -399,6 +602,24 @@ export type NotificationSettings = {
   userId: Scalars['ID']['output'];
 };
 
+export type PageCompletionDay = {
+  __typename?: 'PageCompletionDay';
+  completedPageCount: Scalars['Int']['output'];
+  dateKey: Scalars['String']['output'];
+};
+
+export type PlanSelection = {
+  id: Scalars['ID']['input'];
+  title: Scalars['String']['input'];
+};
+
+export type PlanSuggestion = {
+  __typename?: 'PlanSuggestion';
+  id: Scalars['ID']['output'];
+  title: Scalars['String']['output'];
+  todoId: Scalars['ID']['output'];
+};
+
 export type PushDeviceToken = {
   __typename?: 'PushDeviceToken';
   createdAt: Scalars['String']['output'];
@@ -416,20 +637,37 @@ export type Query = {
   _empty?: Maybe<Scalars['String']['output']>;
   achievementHistory: Array<AchievementEvent>;
   achievementProgressList: Array<AchievementProgress>;
+  activityDates: Array<Scalars['String']['output']>;
   dailyLog?: Maybe<DailyLog>;
   dailyLogsByMonth: Array<DailyLog>;
   dailyLogsWithMemo: DailyLogMemoConnection;
+  dailyRecap?: Maybe<DailyRecap>;
+  dayloRenewalEnabled: Scalars['Boolean']['output'];
+  laterThoughts: LaterPage;
+  linkedThoughtTodos: Array<ThoughtLinkedTodo>;
   me?: Maybe<User>;
   notificationSettings: NotificationSettings;
+  pageCompletionActivity: Array<PageCompletionDay>;
+  pageCompletionTotal: Scalars['Int']['output'];
+  recapDates: Array<Scalars['String']['output']>;
   routineTemplateWeekdayAssignments: Array<RoutineTemplateWeekdayAssignment>;
   routineTemplates: Array<RoutineTemplate>;
   taskCollections: Array<TaskCollection>;
+  thoughtArchive: ThoughtArchivePage;
+  thoughtConversionStatus: ThoughtRecord;
+  thoughtRecord: ThoughtRecord;
+  todoCarries: Array<TodoCarry>;
 };
 
 
 export type QueryAchievementHistoryArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   offset?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryActivityDatesArgs = {
+  monthKey: Scalars['String']['input'];
 };
 
 
@@ -449,6 +687,60 @@ export type QueryDailyLogsWithMemoArgs = {
   monthKey?: InputMaybe<Scalars['String']['input']>;
   search?: InputMaybe<Scalars['String']['input']>;
   sortOrder?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryDailyRecapArgs = {
+  dateKey: Scalars['String']['input'];
+};
+
+
+export type QueryLaterThoughtsArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryLinkedThoughtTodosArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryPageCompletionActivityArgs = {
+  fromDateKey: Scalars['String']['input'];
+  toDateKey: Scalars['String']['input'];
+};
+
+
+export type QueryPageCompletionTotalArgs = {
+  fromDateKey: Scalars['String']['input'];
+  toDateKey: Scalars['String']['input'];
+};
+
+
+export type QueryRecapDatesArgs = {
+  monthKey: Scalars['String']['input'];
+};
+
+
+export type QueryThoughtArchiveArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  dateKey?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryThoughtConversionStatusArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryThoughtRecordArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryTodoCarriesArgs = {
+  dateKey: Scalars['String']['input'];
 };
 
 export type RecordTaskSuggestionUsageInput = {
@@ -471,12 +763,23 @@ export type RenameTaskInput = {
   title: Scalars['String']['input'];
 };
 
+export type ReorderPageTodosInput = {
+  dateKey: Scalars['String']['input'];
+  pageId: Scalars['ID']['input'];
+  todoIds: Array<Scalars['ID']['input']>;
+};
+
 export type ReorderTaskCollectionsInput = {
   collectionIds: Array<Scalars['ID']['input']>;
 };
 
 export type ReorderTasksInput = {
   taskIds: Array<Scalars['ID']['input']>;
+};
+
+export type ReorderTodoPagesInput = {
+  dateKey: Scalars['String']['input'];
+  pageIds: Array<Scalars['ID']['input']>;
 };
 
 export type ReorderTodosInput = {
@@ -575,9 +878,78 @@ export type TaskSuggestionResult = {
   suggestionId?: Maybe<Scalars['ID']['output']>;
 };
 
+export type ThoughtArchivePage = {
+  __typename?: 'ThoughtArchivePage';
+  items: Array<ThoughtRecord>;
+  nextCursor?: Maybe<Scalars['String']['output']>;
+};
+
+export type ThoughtLinkedTodo = {
+  __typename?: 'ThoughtLinkedTodo';
+  currentTitle?: Maybe<Scalars['String']['output']>;
+  dateKey: Scalars['String']['output'];
+  done?: Maybe<Scalars['Boolean']['output']>;
+  linkState: Scalars['String']['output'];
+  pageId?: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  title: Scalars['String']['output'];
+  todoId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type ThoughtRecord = {
+  __typename?: 'ThoughtRecord';
+  affectedDates: Array<Scalars['String']['output']>;
+  clientRecordId?: Maybe<Scalars['ID']['output']>;
+  createdAt: Scalars['String']['output'];
+  errorCode?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  mode: Scalars['String']['output'];
+  recordedDateKey: Scalars['String']['output'];
+  results: Array<ThoughtResult>;
+  sourceText: Scalars['String']['output'];
+  state: Scalars['String']['output'];
+  targetDateKey: Scalars['String']['output'];
+  targetPageId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type ThoughtResult = {
+  __typename?: 'ThoughtResult';
+  classification?: Maybe<Scalars['String']['output']>;
+  dateKey: Scalars['String']['output'];
+  end: Scalars['Int']['output'];
+  explicitDate?: Maybe<Scalars['String']['output']>;
+  pageId?: Maybe<Scalars['ID']['output']>;
+  start: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+  title: Scalars['String']['output'];
+  todoId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type ThoughtSuggestion = {
+  __typename?: 'ThoughtSuggestion';
+  dateKey: Scalars['String']['output'];
+  days: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  sourceText: Scalars['String']['output'];
+  title: Scalars['String']['output'];
+};
+
 export type TodoActionInput = {
   dateKey: Scalars['String']['input'];
   todoId: Scalars['ID']['input'];
+};
+
+export type TodoCarry = {
+  __typename?: 'TodoCarry';
+  canUndo: Scalars['Boolean']['output'];
+  dateKey: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  sourceTodoIds: Array<Scalars['ID']['output']>;
+  targetDateKey: Scalars['String']['output'];
+  targetPageId: Scalars['ID']['output'];
+  thoughtSuggestionId?: Maybe<Scalars['ID']['output']>;
+  titles: Array<Scalars['String']['output']>;
+  undone: Scalars['Boolean']['output'];
 };
 
 export type TodoItem = {
@@ -591,6 +963,7 @@ export type TodoItem = {
   id: Scalars['ID']['output'];
   muteReminderDateKey?: Maybe<Scalars['String']['output']>;
   order: Scalars['Int']['output'];
+  pageId?: Maybe<Scalars['ID']['output']>;
   pausedAt?: Maybe<Scalars['String']['output']>;
   resumeCount: Scalars['Int']['output'];
   scheduledStartAt?: Maybe<Scalars['String']['output']>;
@@ -630,6 +1003,12 @@ export type UpdateTodoActualFocusInput = {
   todoId: Scalars['ID']['input'];
 };
 
+export type UpdateTodoContentInput = {
+  content: Scalars['String']['input'];
+  dateKey: Scalars['String']['input'];
+  todoId: Scalars['ID']['input'];
+};
+
 export type UpdateTodoScheduleInput = {
   dateKey: Scalars['String']['input'];
   scheduledStartAt?: InputMaybe<Scalars['String']['input']>;
@@ -656,23 +1035,63 @@ export type User = {
   updatedAt: Scalars['String']['output'];
 };
 
+export type RecapDatesQueryVariables = Exact<{
+  monthKey: Scalars['String']['input'];
+}>;
+
+
+export type RecapDatesQuery = { __typename?: 'Query', recapDates: Array<string> };
+
+export type ActivityDatesQueryVariables = Exact<{
+  monthKey: Scalars['String']['input'];
+}>;
+
+
+export type ActivityDatesQuery = { __typename?: 'Query', activityDates: Array<string> };
+
+export type ActivityRecapFragment = { __typename?: 'DailyRecap', dateKey: string, summary: string, stale: boolean, generatedAt: string, reflection?: { __typename?: 'ThoughtSuggestion', id: string, sourceText: string, dateKey: string, days: number, title: string } | null, suggestions: Array<{ __typename?: 'PlanSuggestion', id: string, todoId: string, title: string }> };
+
+export type DailyRecapQueryVariables = Exact<{
+  dateKey: Scalars['String']['input'];
+}>;
+
+
+export type DailyRecapQuery = { __typename?: 'Query', dailyRecap?: { __typename?: 'DailyRecap', dateKey: string, summary: string, stale: boolean, generatedAt: string, reflection?: { __typename?: 'ThoughtSuggestion', id: string, sourceText: string, dateKey: string, days: number, title: string } | null, suggestions: Array<{ __typename?: 'PlanSuggestion', id: string, todoId: string, title: string }> } | null };
+
+export type GenerateDailyRecapMutationVariables = Exact<{
+  dateKey: Scalars['String']['input'];
+}>;
+
+
+export type GenerateDailyRecapMutation = { __typename?: 'Mutation', generateDailyRecap: { __typename?: 'DailyRecap', dateKey: string, summary: string, stale: boolean, generatedAt: string, reflection?: { __typename?: 'ThoughtSuggestion', id: string, sourceText: string, dateKey: string, days: number, title: string } | null, suggestions: Array<{ __typename?: 'PlanSuggestion', id: string, todoId: string, title: string }> } };
+
+export type ActivityCarryFragment = { __typename?: 'TodoCarry', id: string, dateKey: string, targetDateKey: string, targetPageId: string, titles: Array<string>, thoughtSuggestionId?: string | null, sourceTodoIds: Array<string>, undone: boolean, canUndo: boolean };
+
+export type TodoCarriesQueryVariables = Exact<{
+  dateKey: Scalars['String']['input'];
+}>;
+
+
+export type TodoCarriesQuery = { __typename?: 'Query', todoCarries: Array<{ __typename?: 'TodoCarry', id: string, dateKey: string, targetDateKey: string, targetPageId: string, titles: Array<string>, thoughtSuggestionId?: string | null, sourceTodoIds: Array<string>, undone: boolean, canUndo: boolean }> };
+
+export type CarryTodosMutationVariables = Exact<{
+  input: CarryTodosInput;
+}>;
+
+
+export type CarryTodosMutation = { __typename?: 'Mutation', carryTodos: { __typename?: 'TodoCarry', id: string, dateKey: string, targetDateKey: string, targetPageId: string, titles: Array<string>, thoughtSuggestionId?: string | null, sourceTodoIds: Array<string>, undone: boolean, canUndo: boolean } };
+
+export type UndoTodoCarryMutationVariables = Exact<{
+  id: Scalars['ID']['input'];
+}>;
+
+
+export type UndoTodoCarryMutation = { __typename?: 'Mutation', undoTodoCarry: { __typename?: 'TodoCarry', id: string, dateKey: string, targetDateKey: string, targetPageId: string, titles: Array<string>, thoughtSuggestionId?: string | null, sourceTodoIds: Array<string>, undone: boolean, canUndo: boolean } };
+
 export type AchievementProgressListQueryVariables = Exact<{ [key: string]: never; }>;
 
 
 export type AchievementProgressListQuery = { __typename?: 'Query', achievementProgressList: Array<{ __typename?: 'AchievementProgress', id: string, badgeId: string, title: string, description: string, icon: string, category: string, scope: string, tier: string, goal: number, currentValue: number, isAchieved: boolean, achievedCount: number, lastAchievedAt?: string | null, lastAchievedWeekKey?: string | null, weeklyStreak: number, bestWeeklyStreak: number, updatedAt: string }> };
-
-export type AchievementHistoryQueryVariables = Exact<{
-  limit?: InputMaybe<Scalars['Int']['input']>;
-  offset?: InputMaybe<Scalars['Int']['input']>;
-}>;
-
-
-export type AchievementHistoryQuery = { __typename?: 'Query', achievementHistory: Array<{ __typename?: 'AchievementEvent', id: string, badgeId: string, title: string, description: string, icon: string, category: string, scope: string, tier: string, goal: number, currentValue: number, cycleIndex: number, weekKey?: string | null, weeklyStreak?: number | null, achievedAt: string }> };
-
-export type SyncAchievementsMutationVariables = Exact<{ [key: string]: never; }>;
-
-
-export type SyncAchievementsMutation = { __typename?: 'Mutation', syncAchievements: { __typename?: 'AchievementSyncPayload', progressCount: number, newEventCount: number, syncedAt: string } };
 
 export type DailyLogTodoFieldsFragment = { __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null };
 
@@ -683,7 +1102,7 @@ export type DailyLogsByMonthQueryVariables = Exact<{
 }>;
 
 
-export type DailyLogsByMonthQuery = { __typename?: 'Query', dailyLogsByMonth: Array<{ __typename?: 'DailyLog', id: string, userId: string, dateKey: string, monthKey: string, memo?: string | null, todoCount: number, doneCount: number, previewTodos: Array<string>, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number }> }> };
+export type DailyLogsByMonthQuery = { __typename?: 'Query', dailyLogsByMonth: Array<{ __typename?: 'DailyLog', id: string, userId: string, dateKey: string, monthKey: string, memo?: string | null, todoCount: number, doneCount: number, previewTodos: Array<string>, revision: number, restAccumulatedSeconds: number, restStartedAt?: string | null, pages: Array<{ __typename?: 'DailyPage', id: string, order: number, createdAt: string, todoCount: number, doneCount: number }>, todos: Array<{ __typename?: 'TodoItem', pageId?: string | null, actualFocusSeconds?: number | null, startedAt?: string | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number }> }> };
 
 export type DailyLogsWithMemoQueryVariables = Exact<{
   limit?: InputMaybe<Scalars['Int']['input']>;
@@ -1004,6 +1423,39 @@ export class TypedDocumentString<TResult, TVariables>
     return this.value;
   }
 }
+export const ActivityRecapFragmentDoc = new TypedDocumentString(`
+    fragment ActivityRecap on DailyRecap {
+  dateKey
+  reflection {
+    id
+    sourceText
+    dateKey
+    days
+    title
+  }
+  summary
+  stale
+  suggestions {
+    id
+    todoId
+    title
+  }
+  generatedAt
+}
+    `, {"fragmentName":"ActivityRecap"}) as unknown as TypedDocumentString<ActivityRecapFragment, unknown>;
+export const ActivityCarryFragmentDoc = new TypedDocumentString(`
+    fragment ActivityCarry on TodoCarry {
+  id
+  dateKey
+  targetDateKey
+  targetPageId
+  titles
+  thoughtSuggestionId
+  sourceTodoIds
+  undone
+  canUndo
+}
+    `, {"fragmentName":"ActivityCarry"}) as unknown as TypedDocumentString<ActivityCarryFragment, unknown>;
 export const DailyLogTodoFieldsFragmentDoc = new TypedDocumentString(`
     fragment DailyLogTodoFields on TodoItem {
   id
@@ -1113,6 +1565,115 @@ export const RoutineTemplateWeekdayAssignmentFieldsFragmentDoc = new TypedDocume
   createdAt
   updatedAt
 }`, {"fragmentName":"RoutineTemplateWeekdayAssignmentFields"}) as unknown as TypedDocumentString<RoutineTemplateWeekdayAssignmentFieldsFragment, unknown>;
+export const RecapDatesDocument = new TypedDocumentString(`
+    query RecapDates($monthKey: String!) {
+  recapDates(monthKey: $monthKey)
+}
+    `) as unknown as TypedDocumentString<RecapDatesQuery, RecapDatesQueryVariables>;
+export const ActivityDatesDocument = new TypedDocumentString(`
+    query ActivityDates($monthKey: String!) {
+  activityDates(monthKey: $monthKey)
+}
+    `) as unknown as TypedDocumentString<ActivityDatesQuery, ActivityDatesQueryVariables>;
+export const DailyRecapDocument = new TypedDocumentString(`
+    query DailyRecap($dateKey: String!) {
+  dailyRecap(dateKey: $dateKey) {
+    ...ActivityRecap
+  }
+}
+    fragment ActivityRecap on DailyRecap {
+  dateKey
+  reflection {
+    id
+    sourceText
+    dateKey
+    days
+    title
+  }
+  summary
+  stale
+  suggestions {
+    id
+    todoId
+    title
+  }
+  generatedAt
+}`) as unknown as TypedDocumentString<DailyRecapQuery, DailyRecapQueryVariables>;
+export const GenerateDailyRecapDocument = new TypedDocumentString(`
+    mutation GenerateDailyRecap($dateKey: String!) {
+  generateDailyRecap(dateKey: $dateKey, includePastIdeas: true) {
+    ...ActivityRecap
+  }
+}
+    fragment ActivityRecap on DailyRecap {
+  dateKey
+  reflection {
+    id
+    sourceText
+    dateKey
+    days
+    title
+  }
+  summary
+  stale
+  suggestions {
+    id
+    todoId
+    title
+  }
+  generatedAt
+}`) as unknown as TypedDocumentString<GenerateDailyRecapMutation, GenerateDailyRecapMutationVariables>;
+export const TodoCarriesDocument = new TypedDocumentString(`
+    query TodoCarries($dateKey: String!) {
+  todoCarries(dateKey: $dateKey) {
+    ...ActivityCarry
+  }
+}
+    fragment ActivityCarry on TodoCarry {
+  id
+  dateKey
+  targetDateKey
+  targetPageId
+  titles
+  thoughtSuggestionId
+  sourceTodoIds
+  undone
+  canUndo
+}`) as unknown as TypedDocumentString<TodoCarriesQuery, TodoCarriesQueryVariables>;
+export const CarryTodosDocument = new TypedDocumentString(`
+    mutation CarryTodos($input: CarryTodosInput!) {
+  carryTodos(input: $input) {
+    ...ActivityCarry
+  }
+}
+    fragment ActivityCarry on TodoCarry {
+  id
+  dateKey
+  targetDateKey
+  targetPageId
+  titles
+  thoughtSuggestionId
+  sourceTodoIds
+  undone
+  canUndo
+}`) as unknown as TypedDocumentString<CarryTodosMutation, CarryTodosMutationVariables>;
+export const UndoTodoCarryDocument = new TypedDocumentString(`
+    mutation UndoTodoCarry($id: ID!) {
+  undoTodoCarry(id: $id) {
+    ...ActivityCarry
+  }
+}
+    fragment ActivityCarry on TodoCarry {
+  id
+  dateKey
+  targetDateKey
+  targetPageId
+  titles
+  thoughtSuggestionId
+  sourceTodoIds
+  undone
+  canUndo
+}`) as unknown as TypedDocumentString<UndoTodoCarryMutation, UndoTodoCarryMutationVariables>;
 export const AchievementProgressListDocument = new TypedDocumentString(`
     query AchievementProgressList {
   achievementProgressList {
@@ -1136,35 +1697,6 @@ export const AchievementProgressListDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<AchievementProgressListQuery, AchievementProgressListQueryVariables>;
-export const AchievementHistoryDocument = new TypedDocumentString(`
-    query AchievementHistory($limit: Int, $offset: Int) {
-  achievementHistory(limit: $limit, offset: $offset) {
-    id
-    badgeId
-    title
-    description
-    icon
-    category
-    scope
-    tier
-    goal
-    currentValue
-    cycleIndex
-    weekKey
-    weeklyStreak
-    achievedAt
-  }
-}
-    `) as unknown as TypedDocumentString<AchievementHistoryQuery, AchievementHistoryQueryVariables>;
-export const SyncAchievementsDocument = new TypedDocumentString(`
-    mutation SyncAchievements {
-  syncAchievements {
-    progressCount
-    newEventCount
-    syncedAt
-  }
-}
-    `) as unknown as TypedDocumentString<SyncAchievementsMutation, SyncAchievementsMutationVariables>;
 export const DailyLogsByMonthDocument = new TypedDocumentString(`
     query DailyLogsByMonth($monthKey: String!) {
   dailyLogsByMonth(monthKey: $monthKey) {
@@ -1176,7 +1708,23 @@ export const DailyLogsByMonthDocument = new TypedDocumentString(`
     todoCount
     doneCount
     previewTodos
+    revision
+    restAccumulatedSeconds
+    restStartedAt
+    pages {
+      id
+      order
+      createdAt
+      todoCount
+      doneCount
+    }
     todos {
+      pageId
+      actualFocusSeconds
+      startedAt
+      pausedAt
+      completedAt
+      deviationSeconds
       id
       taskId
       titleSnapshot

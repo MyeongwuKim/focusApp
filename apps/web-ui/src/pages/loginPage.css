@@ -1,0 +1,85 @@
+/* Google 버튼의 영문 로고타입에만 적용하는 공식 글꼴 부분 집합 */
+@font-face {
+  font-family: "Google Sans Login";
+  font-weight: 500;
+  src: url("../assets/fonts/GoogleSans-Login.ttf") format("truetype");
+  font-display: swap;
+}
+
+.daylo-shell.daylo-login-shell {
+  align-items: center;
+  overflow: auto;
+  padding: max(env(safe-area-inset-top, 0px), clamp(28px, 7dvh, 72px)) clamp(20px, 6vw, 30px)
+    calc(22px + var(--app-safe-area-bottom, 0px));
+}
+
+.daylo-login-content {
+  display: grid;
+  grid-template-rows: auto minmax(226px, 1fr) auto;
+  gap: 20px;
+  width: min(100%, 368px);
+  flex: 1 0 auto;
+}
+
+.daylo-login-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  font: var(--daylo-type-brand);
+  letter-spacing: -.045em;
+}
+
+.daylo-login-preview {
+  display: grid;
+  place-items: center;
+  min-height: 226px;
+  position: relative;
+}
+
+.daylo-login-actions { display: grid; gap: 12px; }
+.daylo-login-note { font: var(--daylo-type-note); color: var(--daylo-muted); margin: 0; text-align: center; }
+
+.daylo-root .daylo-login-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px 16px;
+  border-radius: 100px;
+  border: 0;
+  background: #000;
+  color: white;
+  font: 500 17px/22px -apple-system, var(--daylo-sans);
+  letter-spacing: 0;
+}
+
+[data-scheme=dark] .daylo-login-button--apple { background: white; color: black; }
+.daylo-root .daylo-login-button--google {
+  background: white;
+  color: #1f1f1f;
+  border: 1px solid #747775;
+  font: 500 14px/20px "Google Sans Login", var(--daylo-sans);
+}
+
+.daylo-root .daylo-login-button[aria-busy=true] { opacity: .8; }
+
+@media (max-height: 640px) {
+  .daylo-shell.daylo-login-shell { padding-block: 22px calc(14px + var(--app-safe-area-bottom, 0px)); }
+  .daylo-login-brand { font-size: 27px; }
+  .daylo-login-brand img { width: 36px; height: 36px; }
+  .daylo-login-content { gap: 12px; }
+}
+
+/* Apple 공식 버튼 이미지의 내부 여백을 포함해 20px 아이콘 슬롯에 정렬한다. */
+.daylo-login-apple-mark {
+  width: 46px;
+  height: 46px;
+  margin: -13px;
+  transform: translateY(2px);
+  background: center / contain no-repeat url("../assets/apple-login-black.png");
+}
+[data-scheme=dark] .daylo-login-apple-mark {
+  background-image: url("../assets/apple-login-white.png");
+}

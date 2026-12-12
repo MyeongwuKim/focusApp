@@ -1,0 +1,406 @@
+import { laterRefs, listLaterItems, resolveLaterItem, withLater, type LaterChoice } from "./later-plan.js";
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Prisma, PrismaClient, ThoughtRecord } from "@prisma/client";
+import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
+import { DailyLogRepository, isDailyLogConflict } from "../daily-log/daily-log.repository.js";
+import { normalizeDatePages, orderTodosByPages } from "../daily-log/daily-log.pages.js";
+import { candidateSchema, readLater, type LaterItem } from "./thought-receipt.js";
+import { isDateKey, localTimeToUtc, MAX_TARGET_DATES, type ExtractedThoughtItem } from "./thought-extraction.js";
+import { isUndoableTodo, planThoughtDate, type ThoughtResultRef, type ThoughtTarget } from "./thought-plan.js";
+
+export type ThoughtOwner = { userId: string; sessionToken: string };
+export type CreateThoughtInput = ThoughtTarget & {
+  clientRecordId: string; sourceText: string; recordedDateKey: string; timezone: string;
+};
+
+// 확인 대기 중에는 생성 영수증(배열)과 구별해 보관한다. 클라이언트가 제목이나 시각을 다시 보내지 않는다.
+const reviewSchema = z.object({
+  proposals: z.array(candidateSchema.extend({
+    scheduledStartAt: z.iso.datetime().nullable(),
+    classification: z.enum(["task", "later", "uncertain", "action"]).optional(),
+    explicitDate: z.string().refine(isDateKey).nullish(),
+    explicitTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullish(),
+  })).max(40),
+});
+
+type Proposal = z.infer<typeof reviewSchema>["proposals"][number];
+
+/** 날짜만 바꿀 때 작성 시간대의 시각은 유지한다. 이전 후보는 저장된 UTC 시각에서 복원한다. */
+function selectedTask(item: Proposal, choice: string, timezone: string): ExtractedThoughtItem {
+  const legacyTask = choice === "task" && item.classification !== "action";
+  const dateKey = legacyTask ? item.dateKey : choice;
+  if (!isDateKey(dateKey) || dateKey.startsWith("0000-")) throw new Error("INVALID_THOUGHT");
+  let scheduledStartAt = item.scheduledStartAt ? new Date(item.scheduledStartAt) : null;
+  if (item.explicitTime || (scheduledStartAt && dateKey !== item.dateKey)) {
+    const time = item.explicitTime ?? new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone, hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+    }).format(scheduledStartAt!);
+    scheduledStartAt = localTimeToUtc(dateKey, time, timezone);
+    if (!scheduledStartAt) throw new Error("THOUGHT_TIME_INVALID");
+  }
+  return { ...item, dateKey, scheduledStartAt };
+}
+
+const LEASE_MS = 60_000;
+const MAX_ATTEMPTS = 4;
+const terminalStates = new Set(["committed", "no_tasks", "undone", "cancelled"]);
+
+function fingerprint(input: CreateThoughtInput) {
+  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+}
+
+export function readThoughtResults(record: Pick<ThoughtRecord, "result">): ThoughtResultRef[] {
+  const { result } = record;
+  const refs = result && typeof result === "object" && !Array.isArray(result) ? result.refs : result;
+  return Array.isArray(refs) ? refs as unknown as ThoughtResultRef[] : [];
+}
+
+function affectedDates(record: Pick<ThoughtRecord, "result">) {
+  return [...new Set(readThoughtResults(record).filter(ref => ref.todoId).map(ref => ref.dateKey))];
+}
+
+function isRetryable(error: unknown) {
+  return isDailyLogConflict(error) || ["P2002", "P2034"].includes((error as { code?: string } | null)?.code ?? "");
+}
+
+/** 원문과 작업 상태를 사용자별로 저장하고 날짜 로그의 공통 writer와 하나의 commit으로 연결한다. */
+export class ThoughtRepository {
+  constructor(private readonly prisma: PrismaClient, private readonly dailyLimit: number, private readonly recordDailyLimit = 120) {}
+
+  private async transaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try { return await this.prisma.$transaction(work, { timeout: 12_000 }); }
+      catch (error) { if (attempt === 3 || !isRetryable(error)) throw error; }
+    }
+    throw new Error("DAILY_LOG_CONFLICT");
+  }
+
+  async create(owner: ThoughtOwner, input: CreateThoughtInput) {
+    const payloadFingerprint = fingerprint(input);
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const existing = await tx.thoughtRecord.findUnique({ where: { userId_clientRecordId: { userId: owner.userId, clientRecordId: input.clientRecordId } } });
+      if (existing) {
+        if (existing.fingerprint !== payloadFingerprint) throw new Error("THOUGHT_REQUEST_CONFLICT");
+        return existing;
+      }
+      const now = new Date();
+      const dayKey = now.toISOString().slice(0, 10);
+      const quota = await tx.thoughtQuota.findUnique({ where: { userId: owner.userId } });
+      const recordCount = quota?.recordDayKey === dayKey ? quota.recordCount ?? 0 : 0;
+      const sameWindow = quota?.recordWindowStartedAt && now.getTime() - quota.recordWindowStartedAt.getTime() < 60_000;
+      const windowCount = sameWindow ? quota?.recordWindowCount ?? 0 : 0;
+      if (recordCount >= this.recordDailyLimit || windowCount >= 10) throw new Error("THOUGHT_RECORD_LIMIT");
+      const recordQuota = { recordDayKey: dayKey, recordCount: recordCount + 1, recordWindowStartedAt: sameWindow ? quota!.recordWindowStartedAt : now, recordWindowCount: windowCount + 1 };
+      if (quota) await tx.thoughtQuota.update({ where: { userId: owner.userId }, data: recordQuota });
+      else await tx.thoughtQuota.create({ data: { userId: owner.userId, dayKey, count: 0, ...recordQuota } });
+      return tx.thoughtRecord.create({ data: { ...input, userId: owner.userId, fingerprint: payloadFingerprint, state: "saved" } });
+    });
+  }
+
+  async get(userId: string, id: string) {
+    if (!/^[a-f\d]{24}$/i.test(id)) throw new Error("THOUGHT_NOT_FOUND");
+    const record = await this.prisma.thoughtRecord.findFirst({ where: { userId, id } });
+    if (!record) throw new Error("THOUGHT_NOT_FOUND");
+    return record;
+  }
+
+  private async findInTransaction(tx: Prisma.TransactionClient, userId: string, id: string) {
+    if (!/^[a-f\d]{24}$/i.test(id)) throw new Error("THOUGHT_NOT_FOUND");
+    const record = await tx.thoughtRecord.findFirst({ where: { userId, id } });
+    if (!record) throw new Error("THOUGHT_NOT_FOUND");
+    return record;
+  }
+
+  async claim(owner: ThoughtOwner, id: string) {
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, owner.userId, id);
+      const now = new Date();
+      if (record.state === "review" || terminalStates.has(record.state) || (record.state === "processing" && record.leaseUntil && record.leaseUntil > now)) return { record, attemptId: null };
+      if (record.attemptCount >= MAX_ATTEMPTS) throw new Error("THOUGHT_ATTEMPT_LIMIT");
+      const { attemptId, leaseUntil } = await this.reserveAI(tx, owner.userId, id, now);
+      const updated = await tx.thoughtRecord.update({ where: { id }, data: { state: "processing", attemptId, leaseUntil, attemptCount: { increment: 1 }, errorCode: null } });
+      return { record: updated, attemptId };
+    });
+  }
+
+  /** 원문 정리와 첫 행동 제안은 사용자의 일일 한도와 동시 실행 잠금을 공유한다. */
+  private async reserveAI(tx: Prisma.TransactionClient, userId: string, id: string, now: Date) {
+    const dayKey = now.toISOString().slice(0, 10);
+    const quota = await tx.thoughtQuota.findUnique({ where: { userId } });
+    if (quota?.activeAttemptId && quota.leaseUntil && quota.leaseUntil > now) throw new Error("THOUGHT_BUSY");
+    const count = quota?.dayKey === dayKey ? quota.count : 0;
+    if (count >= this.dailyLimit) throw new Error("THOUGHT_DAILY_LIMIT");
+    const attemptId = randomUUID();
+    const leaseUntil = new Date(now.getTime() + LEASE_MS);
+    const quotaData = { dayKey, count: count + 1, activeRecordId: id, activeAttemptId: attemptId, leaseUntil };
+    if (quota) await tx.thoughtQuota.update({ where: { userId }, data: quotaData });
+    else await tx.thoughtQuota.create({ data: { userId, ...quotaData } });
+    return { attemptId, leaseUntil };
+  }
+
+  private async release(tx: Prisma.TransactionClient, userId: string, id: string, attemptId: string) {
+    await tx.thoughtQuota.updateMany({ where: { userId, activeRecordId: id, activeAttemptId: attemptId }, data: { activeRecordId: null, activeAttemptId: null, leaseUntil: null } });
+  }
+
+  /** 이미 시작된 공급자 요청은 트랜잭션 재시도 중 다시 호출하지 않고 확정 결과만 저장한다. */
+  async commit(owner: ThoughtOwner, id: string, attemptId: string, items: ExtractedThoughtItem[], review = false, classified = false) {
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, owner.userId, id);
+      if (record.state === "cancelled" && record.attemptId === attemptId) {
+        await this.release(tx, owner.userId, id, attemptId);
+        return tx.thoughtRecord.update({ where: { id }, data: { attemptId: null, leaseUntil: null } });
+      }
+      if (record.state !== "processing" || record.attemptId !== attemptId) return record;
+      const quota = await tx.thoughtQuota.findUnique({ where: { userId: owner.userId } });
+      const now = new Date();
+      if (quota?.activeAttemptId !== attemptId || !quota.leaseUntil || quota.leaseUntil <= now) throw new Error("THOUGHT_EXPIRED");
+      await this.release(tx, owner.userId, id, attemptId);
+      if (review) {
+        const proposals = items.map(item => ({ ...item, scheduledStartAt: item.scheduledStartAt?.toISOString() ?? null }));
+        return tx.thoughtRecord.update({ where: { id }, data: {
+          state: "review", result: { proposals }, attemptId: null, leaseUntil: null,
+        } });
+      }
+      return this.applyItems(tx, record, items, classified ? [] : undefined);
+    });
+  }
+
+  /** 구절별 분류 확인은 저장된 후보만 사용한다. 재전송과 취소 경합은 같은 기록의 최종 상태로 수렴한다. */
+  async confirm(owner: ThoughtOwner, id: string, choices?: string[] | null) {
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, owner.userId, id);
+      if (record.state !== "review") return record;
+      const { proposals } = reviewSchema.parse(record.result);
+      // 구버전의 일괄 확인으로 보류한 구절까지 등록하지 않는다.
+      if (choices == null && (!proposals.length || proposals.some(item => item.classification))) return record;
+      const selection = choices ?? proposals.map(() => "task");
+      if (selection.length !== proposals.length) throw new Error("INVALID_THOUGHT");
+      const tasks: ExtractedThoughtItem[] = [];
+      const later: LaterItem[] = [];
+      proposals.forEach((item, index) => {
+        const choice = selection[index];
+        if (choice === "exclude") return;
+        if (choice === "later") later.push(candidateSchema.parse(item));
+        else tasks.push(selectedTask(item, choice, record.timezone));
+      });
+      if (new Set(tasks.map(task => task.dateKey)).size > MAX_TARGET_DATES) throw new Error("INVALID_THOUGHT");
+      return this.applyItems(tx, record, tasks, choices == null ? undefined : later);
+    }).catch(async (error: unknown) => {
+      if (!(error instanceof Error) || !["THOUGHT_TARGET_CHANGED", "THOUGHT_TIME_INVALID"].includes(error.message)) throw error;
+      // 날짜별 저장이 전부 롤백된 뒤에만 수정 경로를 안내한다. 동시 확정·취소 결과가 있으면 우선한다.
+      const latest = await this.get(owner.userId, id);
+      return latest.state === "review" ? { ...latest, errorCode: error.message } : latest;
+    });
+  }
+
+  /** 바로 정리와 확인 후 정리 모두 확정 시점의 페이지를 기준으로 중복을 검사한다. */
+  private async applyItems(tx: Prisma.TransactionClient, record: ThoughtRecord, items: ExtractedThoughtItem[], later?: LaterItem[]) {
+    const { id, userId } = record;
+    const now = new Date();
+    const refs: ThoughtResultRef[] = [];
+    const grouped = new Map<string, ExtractedThoughtItem[]>();
+    for (const item of items) grouped.set(item.dateKey, [...(grouped.get(item.dateKey) ?? []), item]);
+    const dates = new DailyLogRepository(tx);
+    for (const [dateKey, dateItems] of [...grouped].sort(([a], [b]) => a.localeCompare(b))) {
+      const log = await dates.upsertDailyLog({ userId: userId, dateKey, monthKey: dateKey.slice(0, 7) });
+      const plan = planThoughtDate(normalizeDatePages(log), dateItems, {
+        targetDateKey: record.targetDateKey, targetPageId: record.targetPageId, mode: record.mode === "new" ? "new" : "current",
+      }, dateKey, now);
+      const saved = plan.changed ? await dates.replaceTodos(userId, dateKey, plan.todos, log, plan.pages) : log;
+      refs.push(...plan.results.map(ref => ({ ...ref, commitRevision: saved.revision ?? 0 })));
+    }
+    refs.sort((a, b) => a.start - b.start);
+    return tx.thoughtRecord.update({ where: { id }, data: {
+      state: refs.some(ref => ref.status === "created") ? "committed" : "no_tasks",
+      result: (later ? { refs, later } : refs) as Prisma.InputJsonValue,
+      completedAt: now, attemptId: null, leaseUntil: null, errorCode: null,
+    } });
+  }
+
+  /** 실패 상태는 같은 attempt에만 기록하며 원본이나 다른 정상 커밋은 변경하지 않는다. */
+  async fail(userId: string, id: string, attemptId: string, errorCode: string) {
+    return this.transaction(async tx => {
+      const current = await this.findInTransaction(tx, userId, id);
+      if (current.state === "cancelled" && current.attemptId === attemptId) {
+        await this.release(tx, userId, id, attemptId);
+        return tx.thoughtRecord.update({ where: { id }, data: { attemptId: null, leaseUntil: null } });
+      }
+      if (current.state !== "processing" || current.attemptId !== attemptId) return current;
+      const result = await tx.thoughtRecord.updateMany({ where: { id, userId, state: "processing", attemptId }, data: { state: "failed", errorCode, attemptId: null, leaseUntil: null } });
+      await this.release(tx, userId, id, attemptId);
+      if (!result.count) return this.findInTransaction(tx, userId, id);
+      return this.findInTransaction(tx, userId, id);
+    });
+  }
+
+  async cancel(owner: ThoughtOwner, id: string) {
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, owner.userId, id);
+      if (terminalStates.has(record.state)) return record;
+      // 공급자 호출은 이미 진행 중일 수 있으므로 해당 attempt의 lease는 완료/만료까지 유지한다.
+      return tx.thoughtRecord.update({ where: { id }, data: { state: "cancelled", errorCode: null } });
+    });
+  }
+
+  async undo(owner: ThoughtOwner, id: string) {
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, owner.userId, id);
+      if (record.state === "undone") return record;
+      if (record.state !== "committed") throw new Error("THOUGHT_NOT_COMMITTED");
+      const refs = readThoughtResults(record);
+      const dates = new DailyLogRepository(tx);
+      for (const dateKey of affectedDates(record)) {
+        const dateRefs = refs.filter(ref => ref.status === "created" && ref.dateKey === dateKey && ref.todoId);
+        const log = await dates.findByDate(owner.userId, dateKey);
+        // 이월한 항목을 삭제된 것으로 오인해 원문만 취소 상태로 남기지 않는다.
+        const present = new Set(log?.todos.map(todo => todo.id));
+        const missing = dateRefs.flatMap(ref => ref.todoId && !present.has(ref.todoId) ? [ref.todoId] : []);
+        if (missing.length && await tx.dailyLog.findFirst({
+          where: { userId: owner.userId, todos: { some: { id: { in: missing } } } }, select: { id: true },
+        })) throw new Error("THOUGHT_UNDO_CONFLICT");
+        if (!log) continue;
+        const { pages, todos } = normalizeDatePages(log);
+        for (const ref of dateRefs) {
+          const todo = todos.find(t => t.id === ref.todoId);
+          if (todo && !isUndoableTodo(todo, ref)) throw new Error("THOUGHT_UNDO_CONFLICT");
+        }
+        const todoIds = new Set(dateRefs.map(ref => ref.todoId));
+        const kept = todos.filter(todo => !todoIds.has(todo.id));
+        const createdPageIds = new Set(dateRefs.filter(ref => ref.createdPage).map(ref => ref.pageId));
+        // 중간에 페이지의 순서/다른 내용이 변경되었을 수 있으므로 빈 페이지 제거는 보수적으로 한다.
+        const pageRevisionUnchanged = dateRefs[0]?.commitRevision === (log.revision ?? 0);
+        const remainingPages = pages.filter(page => !pageRevisionUnchanged || !createdPageIds.has(page.id) || kept.some(todo => todo.pageId === page.id));
+        if (kept.length !== todos.length) await dates.replaceTodos(owner.userId, dateKey, orderTodosByPages(remainingPages, kept), log, remainingPages);
+      }
+      const newRefs = refs.map(ref => ref.status === "created" ? { ...ref, status: "undone" } : ref);
+      const later = readLater(record.result);
+      const result = later ? { ...withLater(record, later), refs: newRefs } : newRefs;
+      return tx.thoughtRecord.update({ where: { id }, data: { state: "undone", result } });
+    });
+  }
+
+  listLater(userId: string, cursor?: string | null) {
+    return listLaterItems(this.prisma, userId, cursor);
+  }
+
+  /** AI 호출을 트랜잭션 밖에 두고, 응답 시점에도 같은 소유자의 미처리 항목인지 확인한다. */
+  async suggestLater(owner: ThoughtOwner, id: string, start: number, generate: (title: string) => Promise<string>) {
+    const { userId } = owner;
+    const claim = await this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, userId, id);
+      const item = readLater(record.result)?.find(row => row.start === start);
+      if (!item) throw new Error("THOUGHT_NOT_FOUND");
+      if (item.suggestion) return { cached: item.suggestion } as const;
+      const lease = await this.reserveAI(tx, userId, id, new Date());
+      return { title: item.title, ...lease } as const;
+    });
+    if (claim.cached != null) return claim.cached;
+    const { attemptId, title } = claim;
+    try {
+      const suggestion = await generate(title).catch(() => { throw new Error("LATER_AI_FAILED"); });
+      return await this.transaction(async tx => {
+        await assertAuthenticatedWrite(tx, owner);
+        const record = await this.findInTransaction(tx, userId, id);
+        const later = readLater(record.result) ?? [];
+        const item = later.find(row => row.start === start);
+        if (!item || item.title !== title) throw new Error("THOUGHT_NOT_FOUND");
+        const quota = await tx.thoughtQuota.findUnique({ where: { userId } });
+        if (quota?.activeAttemptId !== attemptId || claim.leaseUntil <= new Date()) throw new Error("LATER_AI_FAILED");
+        item.suggestion = suggestion;
+        await tx.thoughtRecord.update({ where: { id }, data: { result: withLater(record, later) } });
+        await this.release(tx, userId, id, attemptId);
+        return suggestion;
+      });
+    } catch (error) {
+      await this.transaction(tx => this.release(tx, userId, id, attemptId));
+      throw error;
+    }
+  }
+
+  resolveLater(owner: ThoughtOwner, input: LaterChoice) {
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const record = await this.findInTransaction(tx, owner.userId, input.recordId);
+      return resolveLaterItem(tx, record, input);
+    });
+  }
+
+  async archive(userId: string, limit: number, cursor?: string | null, dateKey?: string | null) {
+    if (dateKey != null && !isDateKey(dateKey)) throw new Error("INVALID_ARCHIVE_CURSOR");
+    let before: { date: string; time: string; id: string } | null = null;
+    if (cursor) {
+      try {
+        before = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+        if (!before || (dateKey && before.date !== dateKey) || !isDateKey(before.date) || !Number.isFinite(Date.parse(before.time)) || typeof before.id !== "string" || !/^(legacy:)?[a-f\d]{24}$/i.test(before.id)) throw new Error();
+      } catch { throw new Error("INVALID_ARCHIVE_CURSOR"); }
+    }
+    const beforeTime = before ? new Date(before.time) : null;
+    const recordCursor = before && beforeTime ? {
+      OR: [
+        { recordedDateKey: { lt: before.date } },
+        { recordedDateKey: before.date, createdAt: { lt: beforeTime } },
+        { recordedDateKey: before.date, createdAt: beforeTime, ...(before.id.startsWith("legacy:") ? {} : { id: { lt: before.id } }) },
+      ],
+    } : {};
+    const [records, memos] = await Promise.all([
+      this.prisma.thoughtRecord.findMany({ where: { userId, ...(dateKey ? { recordedDateKey: dateKey } : {}), ...recordCursor }, orderBy: [{ recordedDateKey: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: limit + 1 }),
+      this.prisma.dailyLog.findMany({ where: { userId, memo: { not: null }, ...(dateKey ? { dateKey } : before ? { dateKey: { lte: before.date } } : {}) }, orderBy: { dateKey: "desc" }, take: limit + 2 }),
+    ]);
+    const items = [
+      ...records.map(record => ({ ...recordView(record, "archive"), keyDate: record.recordedDateKey, keyTime: record.createdAt.toISOString() })),
+      ...memos.filter(log => log.memo?.trim()).map(log => ({
+        id: `legacy:${log.id}`, clientRecordId: null, sourceText: log.memo!, recordedDateKey: log.dateKey,
+        targetDateKey: log.dateKey, targetPageId: null, mode: "current", state: "legacy", errorCode: null,
+        createdAt: log.createdAt.toISOString(), results: [], affectedDates: [], keyDate: log.dateKey, keyTime: log.createdAt.toISOString(),
+      })),
+    ].sort((a, b) => b.keyDate.localeCompare(a.keyDate) || b.keyTime.localeCompare(a.keyTime) || b.id.localeCompare(a.id));
+    const filtered = before ? items.filter(item => item.keyDate < before!.date || (item.keyDate === before!.date && (item.keyTime < before!.time || (item.keyTime === before!.time && item.id < before!.id)))) : items;
+    const page = filtered.slice(0, limit);
+    const last = page.at(-1);
+    return { items: page, nextCursor: filtered.length > limit && last ? Buffer.from(JSON.stringify({ date: last.keyDate, time: last.keyTime, id: last.id })).toString("base64url") : null };
+  }
+
+  /** 원문 참조와 현재 항목을 비교해 편집/삭제/취소 이후의 상태도 표시한다. */
+  async linkedTodos(userId: string, id: string) {
+    const record = await this.get(userId, id);
+    const refs = [...readThoughtResults(record), ...laterRefs(record)];
+    // 이월 후에도 생성 당시의 영수증을 바꾸지 않고 사용자 소유 UUID로 현재 위치를 찾는다.
+    const ids = refs.flatMap(ref => ref.todoId && ref.status === "created" ? [ref.todoId] : []);
+    const logs = ids.length ? await this.prisma.dailyLog.findMany({
+      where: { userId, todos: { some: { id: { in: ids } } } },
+      select: { dateKey: true, todos: true },
+    }) : [];
+    return refs.map(ref => {
+      const log = logs.find(log => log.todos.some(todo => todo.id === ref.todoId));
+      const todo = log?.todos.find(todo => todo.id === ref.todoId);
+      return { ...ref, dateKey: log?.dateKey ?? ref.dateKey, pageId: todo?.pageId ?? ref.pageId, currentTitle: todo?.content ?? null, done: todo?.done ?? null,
+        linkState: ref.status === "undone" ? "undone" : ref.status === "duplicate" ? "duplicate" : todo ? "active" : "deleted" };
+    });
+  }
+}
+
+/** 기존 변환을 복구할 때는 그 실행 취소 범위만, 원문 조회에는 이후 옮긴 할 일까지 표시한다. */
+export function recordView(record: ThoughtRecord, view: "conversion" | "archive" = "conversion") {
+  const moved = view === "archive" ? laterRefs(record) : [];
+  const later = (readLater(record.result) ?? []).map(item => ({
+    ...item, status: "later", todoId: null, pageId: null,
+  }));
+  const expired = record.state === "processing" && !!record.leaseUntil && record.leaseUntil <= new Date();
+  return {
+    id: record.id, clientRecordId: record.clientRecordId, sourceText: record.sourceText,
+    recordedDateKey: record.recordedDateKey, targetDateKey: record.targetDateKey, targetPageId: record.targetPageId,
+    mode: record.mode, state: expired ? "failed" : record.state, errorCode: expired ? "THOUGHT_EXPIRED" : record.errorCode, createdAt: record.createdAt.toISOString(),
+    results: record.state === "review" ? reviewSchema.parse(record.result).proposals.map(({ title, start, end, dateKey, classification, explicitDate }) => ({
+      title, start, end, dateKey, classification, explicitDate, status: "proposed", todoId: null, pageId: null,
+    })) : [...readThoughtResults(record), ...moved, ...later].sort((a, b) => a.start - b.start),
+    affectedDates: affectedDates(record),
+  };
+}

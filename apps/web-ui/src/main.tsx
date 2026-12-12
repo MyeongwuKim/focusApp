@@ -8,6 +8,10 @@ import { queryClient } from "./queryClient";
 import { initWebSentry, Sentry } from "./sentry";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 
+import { startDayloStyle } from "./features/daylo/styleStore";
+
+const stopStyle = startDayloStyle();
+if (import.meta.hot) import.meta.hot.dispose(stopStyle);
 const sentryEnabled = initWebSentry();
 const rootElement = document.getElementById("root")!;
 const root = createRoot(
@@ -28,6 +32,7 @@ root.render(
         <App />
       </HashRouter>
     </Sentry.ErrorBoundary>
-    <ReactQueryDevtools initialIsOpen={false} />
+    {/* 개발 도구는 명시적으로 켠 경우만 표시하여 홈의 Pop 버튼과 겹치지 않게 한다. */}
+    {import.meta.env.DEV && import.meta.env.VITE_QUERY_DEVTOOLS === "true" && <ReactQueryDevtools initialIsOpen={false} />}
   </QueryClientProvider>
 );

@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
-const KAKAO_MAVEN_REPO = "https://devrepo.kakao.com/nexus/content/groups/public/";
 const APP_ROOT = process.cwd();
 const PROD_APP_NAME = "데일로";
 const TEST_APP_NAME = "데일로(T)";
@@ -27,6 +26,7 @@ type NativePlatformConfig = {
   versionCodeSource?: string;
   versionCode?: number;
   bundleIdentifier?: string;
+  googleClientId?: string;
   package?: string;
 };
 
@@ -116,9 +116,13 @@ function resolveAppVariant() {
 function loadMobileEnvFiles() {
   const loadedKeys = new Set<string>();
 
-  // local·device 명령은 앱의 dev 식별자를 유지하면서 .env 값만 빌드·실행에 사용한다.
+  // local·device 명령은 앱의 dev 식별자를 유지하면서 .env를 읽고 실행기가 전달한 개발용 Google ID를 유지한다.
   if (process.env.MOBILE_ENV_PROFILE === "base") {
     loadEnvFileIfExists(join(APP_ROOT, ".env"), loadedKeys, { overrideExisting: true });
+    // Expo가 환경 파일을 다시 읽은 뒤 시뮬레이터에만 Mac의 로컬 API를 적용한다.
+    if (process.env.DAYLO_IOS_SIMULATOR === "1") {
+      process.env.EXPO_PUBLIC_API_ORIGIN = "http://127.0.0.1:4000";
+    }
     return;
   }
 
@@ -249,10 +253,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const appVariant = resolveAppVariant();
   const versionEnvironment = resolveVersionEnvironment(appVariant);
   const isTestVariant = versionEnvironment === "dev";
-  const kakaoAppKey = process.env.EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY?.trim();
-  const naverConsumerKey = process.env.EXPO_PUBLIC_NAVER_CONSUMER_KEY?.trim();
-  const naverConsumerSecret = process.env.EXPO_PUBLIC_NAVER_CONSUMER_SECRET?.trim();
-  const naverUrlScheme = process.env.EXPO_PUBLIC_NAVER_URL_SCHEME?.trim();
   const plugins = [...(config.plugins ?? [])];
   const nativeConfig = loadNativeConfig();
   const appVersionConfig = loadAppVersionConfig();
@@ -285,36 +285,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const testVersionConfig = isTestVariant ? nativeConfig.test : undefined;
   const testAndroidVersionCode = testVersionConfig?.android?.versionCode;
 
-  if (!kakaoAppKey) {
-    throw new Error(
-      "[mobile] EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY is missing. Kakao native login requires this env."
-    );
-  }
-
-  if (!hasPlugin(plugins, "@react-native-seoul/kakao-login")) {
-    plugins.push([
-      "@react-native-seoul/kakao-login",
-      {
-        kakaoAppKey,
-      },
-    ]);
-  }
-
-  if (!naverConsumerKey || !naverConsumerSecret || !naverUrlScheme) {
-    throw new Error(
-      "[mobile] EXPO_PUBLIC_NAVER_CONSUMER_KEY / EXPO_PUBLIC_NAVER_CONSUMER_SECRET / EXPO_PUBLIC_NAVER_URL_SCHEME are required for Naver native login."
-    );
-  }
-
-  if (!hasPlugin(plugins, "@react-native-seoul/naver-login")) {
-    plugins.push([
-      "@react-native-seoul/naver-login",
-      {
-        urlScheme: naverUrlScheme,
-      },
-    ]);
-  }
-
   if (!hasPlugin(plugins, "expo-apple-authentication")) {
     plugins.push("expo-apple-authentication");
   }
@@ -340,43 +310,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins.push(["./plugins/with-xcode-build-env", { variant: appVariant }]);
   }
 
-  const expoBuildPropertiesPluginIndex = plugins.findIndex((plugin) => {
-    if (!Array.isArray(plugin)) {
-      return false;
-    }
-    return plugin[0] === "expo-build-properties";
-  });
-
-  if (expoBuildPropertiesPluginIndex >= 0) {
-    const current = plugins[expoBuildPropertiesPluginIndex];
-    if (Array.isArray(current)) {
-      const existingProps = (current[1] ?? {}) as Record<string, unknown>;
-      const existingAndroidProps = (existingProps.android ?? {}) as Record<string, unknown>;
-      const currentRepos = Array.isArray(existingAndroidProps.extraMavenRepos)
-        ? existingAndroidProps.extraMavenRepos
-        : [];
-      const mergedRepos = Array.from(new Set([...currentRepos, KAKAO_MAVEN_REPO]));
-
-      plugins[expoBuildPropertiesPluginIndex] = [
-        "expo-build-properties",
-        {
-          ...existingProps,
-          android: {
-            ...existingAndroidProps,
-            extraMavenRepos: mergedRepos,
-          },
-        },
-      ];
-    }
-  } else {
-    plugins.push([
-      "expo-build-properties",
-      {
-        android: {
-          extraMavenRepos: [KAKAO_MAVEN_REPO],
-        },
-      },
-    ]);
+  const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim() || variantConfig?.ios?.googleClientId;
+  if (!googleIosClientId || !/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(googleIosClientId)) {
+    throw new Error("[mobile] Invalid Google iOS client ID.");
   }
 
   return {
@@ -387,12 +323,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: {
       ...(config.extra ?? {}),
       nativeDisplayName: appName,
+      googleIosClientId,
+      localIosSimulator: process.env.MOBILE_ENV_PROFILE === "base" && process.env.DAYLO_IOS_SIMULATOR === "1",
     },
     ios: {
       ...(config.ios ?? {}),
       appleTeamId: "23598J95N3",
       bundleIdentifier: iosBundleIdentifier,
       usesAppleSignIn: true,
+      scheme: googleIosClientId.split(".").reverse().join("."),
       entitlements: {
         ...existingIosEntitlements,
         "com.apple.security.application-groups": Array.from(

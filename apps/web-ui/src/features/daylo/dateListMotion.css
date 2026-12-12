@@ -1,0 +1,28 @@
+@media (prefers-reduced-motion: no-preference) {
+  :is(.log-rows, .day-index-list) > button[data-edge] {
+    transition: opacity 150ms ease-out, scale 290ms cubic-bezier(.2,.88,.3,1.28);
+  }
+  :is(.log-rows, .day-index-list) > button[data-edge="edge"]:not(:focus-visible) {
+    opacity: .46;
+    scale: .963;
+  }
+  :is(.log-rows, .day-index-list) > button[data-arrival] {
+    animation: date-row-arrive 310ms var(--daylo-ease) var(--row-delay) backwards;
+  }
+  :is(.log-rows, .day-index-list) .daylo-rail-fill {
+    transform-origin: left center;
+    transition: width 320ms var(--daylo-ease);
+  }
+  :is(.log-rows, .day-index-list) > button[data-edge="center"] .daylo-rail-fill {
+    animation: date-rail-arrive 340ms var(--daylo-ease) var(--row-delay, 0ms) backwards;
+  }
+  :is(.log-rows, .day-index-list) > button:not([data-arrival]) .daylo-rail-fill {
+    --row-delay: 0ms;
+  }
+}
+@keyframes date-row-arrive {
+  from { opacity: .25; transform: translateY(9px) scale(.98); }
+}
+@keyframes date-rail-arrive {
+  from { transform: scaleX(0); }
+}

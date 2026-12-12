@@ -15,4 +15,5 @@ struct FocusActivityAttributes: ActivityAttributes {
 
   var todoId: String
   var dateKey: String
+  var ownerScope: String? = nil
 }

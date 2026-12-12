@@ -1,0 +1,1203 @@
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import type { DailyLogPayload, DailyLogTodo } from "../src/api/dailyLogApi";
+import type { CreateThoughtInput, ThoughtRecord, ThoughtResult } from "../src/api/thoughtApi";
+
+const source = "밥 먹고 책 읽기";
+const tomorrowSource = "내일 빨래하고 지금 책 읽기";
+const correction = "집에서 자야지 아니 밥먹고 자야지";
+const laterSource = "파리 여행가야지";
+const parisTitle = "파리 여행 가기";
+const firstStep = "파리 항공권 가격 알아보기";
+const planSource = "집에가서 밥먹고 내일 포트폴리오 만들어야지. 파리 여행가야지.";
+const mixedSource = "집에 가서 밥 먹고 빨래해야지. 그리고 파리 여행도 가야겠다. 요즘 좀 피곤하네.";
+const legacyText = "이전에 남긴 메모";
+const todayDate = new Date();
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+const today = dateKey(todayDate);
+const tomorrow = dateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 1));
+
+function todo(id: string, pageId: string, content: string, order: number): DailyLogTodo {
+  return { id, pageId, content, order, taskId: null, titleSnapshot: null, done: false, startedAt: null,
+    scheduledStartAt: null, targetFocusMinutes: null, pausedAt: null, completedAt: null, deviationSeconds: 0,
+    resumeCount: 0, actualFocusSeconds: null, muteReminderDateKey: null };
+}
+
+async function screenshot(page: Page, info: TestInfo, name: string) {
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await page.screenshot({ path: info.outputPath(`${name}.png`), animations: name.startsWith("later-") || name.startsWith("plan-") || name === "mixed-updated" ? "disabled" : "allow" });
+}
+async function assertPretendard(page: Page) {
+  const font = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return {
+      registered: [...document.fonts].some(face => face.family.replaceAll('"', "") === "Pretendard Variable" && face.status === "loaded"),
+      available: document.fonts.check('16px "Pretendard Variable"', "한글 Daylo"),
+    };
+  });
+  expect(font).toEqual({ registered: true, available: true });
+}
+
+/** GraphQL 경계에만 테스트 데이터를 제공한다. 외부 API나 브라우저 데이터의 실제 계정은 사용하지 않는다. */
+async function setup(page: Page, options: { failFirstConvert?: boolean; holdConvert?: boolean } = {}) {
+  const logs = new Map<string, DailyLogPayload>();
+  const later = {
+    offline: false, aiUnavailable: false, duplicate: false,
+    resolutions: [] as Record<string, unknown>[],
+    suggestions: [] as Record<string, unknown>[],
+  };
+  const suggestionCache = new Map<string, string>();
+  const records = new Map<string, ThoughtRecord>();
+  const calls: { name: string; input?: CreateThoughtInput; id?: string; choices?: unknown }[] = [];
+  const errors: string[] = [];
+  const unexpectedRequests: string[] = [];
+  const unknownQueries: string[] = [];
+  const createdAt = new Date().toISOString();
+  const legacy: ThoughtRecord = {
+    id: "legacy:note", clientRecordId: null, sourceText: `<p>${legacyText}</p>`, recordedDateKey: today,
+    targetDateKey: today, targetPageId: null, mode: "current", state: "legacy", errorCode: null, createdAt,
+    results: [], affectedDates: [],
+  };
+  let release: () => void = () => { /* hold disabled */ };
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let firstConvert = true;
+  const getLog = (date: string) => {
+    if (!logs.has(date)) {
+      logs.set(date, { dateKey: date, memo: null, restAccumulatedSeconds: 0, restStartedAt: null, revision: 0, pages: [], todos: [] });
+    }
+    return logs.get(date)!;
+  };
+  const createPage = (date: string, id: string) => {
+    const log = getLog(date);
+    if (!log.pages!.some(value => value.id === id)) {
+      log.pages!.push({ id, order: log.pages!.length, createdAt, todoCount: 0, doneCount: 0 });
+    }
+    return id;
+  };
+  const updateCounts = (log: DailyLogPayload) => {
+    log.revision = (log.revision ?? 0) + 1;
+    for (const p of log.pages ?? []) {
+      p.todoCount = log.todos.filter(t => t.pageId === p.id).length;
+      p.doneCount = log.todos.filter(t => t.pageId === p.id && t.done).length;
+    }
+  };
+  createPage(today, "page-a");
+  createPage(today, "page-b");
+  getLog(today).todos.push(todo("existing-a", "page-a", "기존 할 일", 0), todo("existing-b", "page-b", "다음 페이지 할 일", 1));
+  updateCounts(getLog(today));
+
+  const resultFor = (record: ThoughtRecord): ThoughtResult[] => {
+    const candidate = (phrase: string, title: string, todoId: string, explicitDate: string | null = null): ThoughtResult => {
+      const start = record.sourceText.indexOf(phrase);
+      return { title, start, end: start + phrase.length, dateKey: explicitDate ?? today, explicitDate, pageId: "page-a", todoId, status: "created" };
+    };
+    if (record.sourceText === planSource) return [
+      candidate("밥먹고", "밥 먹기", "thought-meal"),
+      candidate("내일 포트폴리오 만들어야지", "포트폴리오 만들기", "thought-portfolio", tomorrow),
+      candidate(laterSource, "파리 여행 가기", "thought-paris"),
+    ];
+    if (record.sourceText === laterSource) return [candidate(laterSource, "파리 여행 가기", "thought-paris")];
+    if (record.sourceText === mixedSource) return [
+      candidate("밥 먹고", "밥 먹기", "thought-meal"),
+      candidate("빨래해야지", "빨래하기", "thought-laundry"),
+      candidate("파리 여행도 가야겠다", "파리 여행 가기", "thought-paris"),
+    ];
+    if (record.sourceText === correction) {
+      return [
+        { title: "밥 먹기", start: correction.indexOf("밥먹고"), end: correction.indexOf("밥먹고") + 3, dateKey: today, pageId: "page-a", todoId: "thought-meal", status: "created" },
+        { title: "잠자기", start: correction.lastIndexOf("자야지"), end: correction.length, dateKey: today, pageId: "page-a", todoId: "thought-sleep", status: "created" },
+      ];
+    }
+    if (record.sourceText === tomorrowSource) {
+      return [
+        { title: "빨래하기", start: 0, end: 7, dateKey: tomorrow, explicitDate: tomorrow, pageId: "page-tomorrow", todoId: "thought-tomorrow", status: "created" },
+        { title: "책 읽기", start: tomorrowSource.indexOf("책"), end: tomorrowSource.length, dateKey: today, pageId: "page-new", todoId: "thought-new", status: "created" },
+      ];
+    }
+    if (record.sourceText === source) {
+      return [
+        { title: "밥 먹기", start: 0, end: 4, dateKey: today, pageId: record.targetPageId ?? "page-a", todoId: "thought-meal", status: "created" },
+        { title: "책 읽기", start: 5, end: 9, dateKey: today, pageId: record.targetPageId ?? "page-a", todoId: "thought-book", status: "created" },
+      ];
+    }
+    return [];
+  };
+  const commit = (record: ThoughtRecord, choices: string[]) => {
+    const results = resultFor(record).flatMap<ThoughtResult>((r, index) => {
+      if (choices[index] === "exclude") return [];
+      if (choices[index] === "later") return [{ ...r, status: "later", todoId: null, pageId: null }];
+      return [{ ...r, dateKey: choices[index] }];
+    });
+    const created = results.filter(r => r.status === "created");
+    for (const r of created) {
+      const date = r.dateKey;
+      const pageId = createPage(date, r.pageId!);
+      const log = getLog(date);
+      if (!log.todos.some(item => item.id === r.todoId)) log.todos.push(todo(r.todoId!, pageId, r.title, log.todos.length));
+      updateCounts(log);
+    }
+    const committed: ThoughtRecord = { ...record, results, state: created.length ? "committed" : "no_tasks",
+      affectedDates: [...new Set(created.map(r => r.dateKey))] };
+    records.set(record.id, committed);
+    return committed;
+  };
+
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.addInitScript(() => {
+    window.localStorage.setItem("focus-web-auth", JSON.stringify({ state: { token: "qa-fixture-only", user: { id: "qa-fixture-user", email: "qa@example.test" }, provider: null, apiOrigin: window.location.origin }, version: 0 }));
+    window.localStorage.setItem("focus-settings-guide-prompted-v1:qa-fixture-user", "1");
+  });
+  // 외부 요청은 진행하지 않으며 GraphQL은 운영 주소 여부와 관계없이 아래에서 완전히 가로챈다.
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (["127.0.0.1", "localhost"].includes(url.hostname) && !/^\/(graphql|api|auth|daily-logs?)(?:\/|$)/.test(url.pathname)) return route.continue();
+    unexpectedRequests.push(url.hostname + url.pathname);
+    return route.abort("blockedbyclient");
+  });
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON() as { query: string; variables?: Record<string, unknown> };
+    const name = /(query|mutation)\s+(\w+)/.exec(query)?.[2] ?? "Unknown";
+    const input = variables?.input as CreateThoughtInput | undefined;
+    const id = variables?.id as string | undefined;
+    calls.push({ name, input, id, choices: variables?.choices });
+    const date = String(variables?.dateKey ?? today);
+    const send = (data: Record<string, unknown>) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data }) });
+    const fail = (message: string) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ errors: [{ message }] }) });
+    if (name === "DayloRenewalEnabled") return send({ dayloRenewalEnabled: true });
+    if (name === "Me") return send({ me: { id: "qa-fixture-user", email: "qa@example.test" } });
+    if (name === "DailyLogByDate") return send({ dailyLog: getLog(date) });
+    if (name === "DailyLogsByMonth") return send({ dailyLogsByMonth: [...logs.values()].filter(l => l.dateKey.startsWith(String(variables?.monthKey))).map(l => ({ ...l, id: `day-${l.dateKey}`, userId: "qa-fixture-user", monthKey: l.dateKey.slice(0, 7), todoCount: l.todos.length, doneCount: l.todos.filter(t => t.done).length, previewTodos: l.todos.map(t => t.content) })) });
+    if (name === "ActivityDates") return send({ activityDates: [today] });
+    if (name === "RecapDates") return send({ recapDates: [] });
+    if (name === "DailyRecap") return send({ dailyRecap: null });
+    if (name === "TodoCarries") return send({ todoCarries: [] });
+    if (name === "PageCompletionActivity") return send({ pageCompletionActivity: [], pageCompletionTotal: 0 });
+    if (name === "NotificationSettings") return send({ notificationSettings: { id: "settings", userId: "qa-fixture-user", pushEnabled: false, intervalMinutes: 30, activeStartTime: "09:00", activeEndTime: "18:00", dayMode: "everyday", typeRestEnd: true, typeIncomplete: true, typeFocusStart: true, tone: "soft", systemPermission: "default", lastEmptyTodoReminderDate: null, createdAt, updatedAt: createdAt } });
+    if (name === "TaskCollections") return send({ taskCollections: [] });
+    if (name === "UpdateNotificationSettings") return send({ updateNotificationSettings: { id: "settings", userId: "qa-fixture-user", pushEnabled: false } });
+    if (name === "RoutineTemplates") return send({ routineTemplates: [] });
+    if (name === "RoutineTemplateWeekdayAssignments") return send({ routineTemplateWeekdayAssignments: [] });
+    if (name === "AddTodoToPage") {
+      const { dateKey, pageId, content } = variables?.input as { dateKey: string; pageId: string; content: string };
+      const log = getLog(dateKey);
+      log.todos.push(todo("manual-result", pageId, content, log.todos.length));
+      updateCounts(log);
+      return send({ addTodoToPage: log });
+    }
+    if (name === "CreateThought" && input) {
+      const existing = [...records.values()].find(record => record.clientRecordId === input.clientRecordId);
+      const record: ThoughtRecord = existing ?? { ...input, id: `record-${records.size + 1}`, state: "saved", createdAt, results: [], affectedDates: [], errorCode: null };
+      records.set(record.id, record);
+      return send({ createThought: record });
+    }
+    if (name === "ConvertThought" && id) {
+      const record = records.get(id)!;
+      const planning = (variables?.manualPlanning || /manualPlanning:\s*true/.test(query)) && /\bexplicitDate\b/.test(query);
+      if (options.failFirstConvert && firstConvert) {
+        firstConvert = false;
+        const failed: ThoughtRecord = { ...record, state: "failed", errorCode: "AI_TIMEOUT" };
+        records.set(id, failed);
+        return send({ convertThought: failed });
+      }
+      if (options.holdConvert) {
+        await gate;
+        // 취소 이후 늦게 도착한 응답은 서버에서 생성하지 않고 클라이언트에 오래된 처리 결과만 전달하는 모의 경합이다.
+        if (records.get(id)?.state === "cancelled") return send({ convertThought: { ...record, state: "committed", results: resultFor(record), affectedDates: [today] } });
+      }
+      if (!planning) return fail("INVALID_THOUGHT");
+      const candidates = resultFor(record);
+      const reviewEmpty = variables?.reviewEmpty === true || /reviewEmpty:\s*true/.test(query);
+      if (!candidates.length && !reviewEmpty) return send({ convertThought: commit(record, []) });
+      const review: ThoughtRecord = { ...record, state: "review", errorCode: null, results: candidates.map(r =>
+        ({ ...r, classification: "action", explicitDate: r.explicitDate ?? null, pageId: null, todoId: null, status: "proposed" })) };
+      records.set(id, review);
+      return send({ convertThought: review });
+    }
+    if (name === "ConfirmThought" && id) {
+      const saved = records.get(id)!;
+      if (saved.state !== "review") return send({ confirmThought: saved });
+      const choices = variables?.choices;
+      if (!Array.isArray(choices) || choices.length !== saved.results.length || !/choices:\s*\$choices/.test(query)) return fail("INVALID_THOUGHT");
+      if (choices.some(value => !/^(later|exclude|\d{4}-\d{2}-\d{2})$/.test(value))) return fail("INVALID_THOUGHT");
+      return send({ confirmThought: commit(saved, choices) });
+    }
+    if (name === "ThoughtConversionStatus" && id) return send({ thoughtConversionStatus: records.get(id) });
+    if (name === "CancelThoughtConversion" && id) {
+      const record: ThoughtRecord = { ...records.get(id)!, state: "cancelled", results: [] };
+      records.set(id, record);
+      return send({ cancelThoughtConversion: record });
+    }
+    if (name === "UndoThoughtConversion" && id) {
+      const record = records.get(id)!;
+      for (const r of record.results) {
+        if (r.status !== "created") continue;
+        const log = getLog(r.dateKey);
+        log.todos = log.todos.filter(t => t.id !== r.todoId); updateCounts(log);
+      }
+      const undone: ThoughtRecord = { ...record, state: "undone", results: record.results.map(r => r.status === "created" ? { ...r, status: "undone" } : r) };
+      records.set(id, undone);
+      return send({ undoThoughtConversion: undone });
+    }
+    if (name === "LaterThoughts") {
+      if (later.offline) return fail("LATER_UNAVAILABLE");
+      const items = [...records.values()].flatMap(record => record.results
+        .filter(item => item.status === "later")
+        .map(({ title, start }) => ({
+          recordId: record.id, start, title, recordedDateKey: record.recordedDateKey,
+          suggestion: suggestionCache.get(record.id + ":" + start) ?? null,
+        })));
+      return send({ laterThoughts: { items, nextCursor: null } });
+    }
+    if ((name === "SuggestLater" || name === "ResolveLater") && variables) {
+      const record = records.get(String(variables.recordId));
+      const item = record?.results.find(result => result.start === variables.start && result.status === "later");
+      if (!record || !item) return fail("NOT_FOUND");
+      const key = record.id + ":" + item.start;
+      if (name === "SuggestLater") {
+        later.suggestions.push(variables);
+        if (later.aiUnavailable) return fail("AI_REQUEST_FAILED");
+        suggestionCache.set(key, firstStep);
+        return send({ suggestLater: firstStep });
+      }
+      later.resolutions.push(variables);
+      if (variables.remove) {
+        record.results = record.results.filter(result => result !== item);
+        return send({ resolveLater: { status: "removed", dateKey: null, todoId: null } });
+      }
+      const title = variables.useSuggestion ? suggestionCache.get(key) : item.title;
+      if (!title || typeof variables.dateKey !== "string") return fail("INVALID_THOUGHT");
+      if (later.duplicate) return send({ resolveLater: { status: "duplicate", dateKey: date, todoId: null } });
+      const log = getLog(date);
+      const pageId = createPage(date, date === today ? "page-a" : "page-later");
+      const todoId = "later-" + key;
+      log.todos.push(todo(todoId, pageId, title, log.todos.length));
+      updateCounts(log);
+      record.results = record.results.filter(result => result !== item);
+      return send({ resolveLater: { status: "created", dateKey: date, todoId } });
+    }
+    if (name === "ThoughtArchive") {
+      const prior = { ...legacy, recordedDateKey: "2025-01-01", id: "legacy:prior", sourceText: "다른 날의 메모" };
+      const items = [...records.values(), legacy, prior].filter(r => !variables?.dateKey || variables.dateKey === r.recordedDateKey);
+      return send({ thoughtArchive: { nextCursor: null, items } });
+    }
+    if (name === "LinkedThoughtTodos" && id) {
+      return send({ linkedThoughtTodos: records.get(id)!.results.filter(r => r.todoId).map(r => ({ ...r, currentTitle: r.status === "created" ? r.title : null, done: false, linkState: r.status === "undone" ? "undone" : "active" })) });
+    }
+    unknownQueries.push(name);
+    return fail("unknown QA fixture operation");
+  });
+  function seedLater() {
+    const record: ThoughtRecord = { ...legacy, id: "record-seed", clientRecordId: "client-seed", sourceText: planSource, state: "review" };
+    commit(record, ["later", "later", "later"]);
+  }
+  return { calls, records, errors, unexpectedRequests, unknownQueries, release, later, seedLater };
+}
+
+async function openThinking(page: Page, info?: TestInfo) {
+  await page.goto(`/#/date-tasks?date=${today}&page=page-a`);
+  await expect(page.locator('[data-daylo-todo-id="existing-a"]')).toBeVisible();
+  await assertPretendard(page);
+  if (info) await screenshot(page, info, "home");
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await expect(page.getByRole("button", { name: "Thinking Space", exact: true })).toBeVisible();
+  if (info) {
+    await page.waitForTimeout(350); // Pop 확장 모션이 정착된 화면을 남긴다.
+    await screenshot(page, info, "menu");
+  }
+  await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "생각 입력" })).toBeVisible();
+}
+const phrases = (page: Page) => page.locator(".daylo-thought-review-source button[data-choice]");
+async function assign(page: Page, index: number, label: "오늘" | "나중에" | "제외") {
+  const phrase = phrases(page).nth(index);
+  await phrase.click();
+  await page.getByRole("dialog", { name: "Thinking Space" }).getByRole("button", { name: label, exact: true }).click();
+  await expect(phrase).toHaveAttribute("data-label", label);
+}
+
+async function confirmTasks(page: Page) {
+  await expect(phrases(page)).toHaveCount(2);
+  for (const [index, phrase] of (await phrases(page).all()).entries()) {
+    if (await phrase.getAttribute("data-choice") === "unassigned") await assign(page, index, "오늘");
+  }
+  await expect(page.locator('[data-daylo-todo-id^="thought-"]')).toHaveCount(0);
+  await expect(page.locator('[data-daylo-page-id="page-new"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "이대로 정리하기" }).click();
+}
+async function openArchive(page: Page) {
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await expect(page.getByRole("button", { name: "생각 보관함", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "활동 기록", exact: true }).click();
+  await page.locator(`[data-log-date="${today}"]`).click();
+  await page.getByRole("button", { name: "이날 쓴 생각 보기" }).click();
+  await expect(page.getByRole("region", { name: "생각 보관함" })).toBeVisible();
+}
+async function evidence(info: TestInfo, fixture: Awaited<ReturnType<typeof setup>>) {
+  await info.attach("qa-browser-diagnostics", { body: JSON.stringify({ errors: fixture.errors, blockedExternal: fixture.unexpectedRequests, unhandledMockQueries: fixture.unknownQueries }), contentType: "application/json" });
+  // QA intentionally blocks external font/telemetry requests; those console messages are captured but not app failures.
+  expect(fixture.errors.filter(message => !message.includes("ERR_BLOCKED_BY_CLIENT"))).toEqual([]);
+  expect(fixture.unexpectedRequests.filter(url => url.startsWith("fonts.googleapis.com") || url.startsWith("fonts.gstatic.com"))).toEqual([]);
+  console.info("QA browser diagnostics", JSON.stringify({ errors: fixture.errors, blockedExternal: fixture.unexpectedRequests, queries: fixture.unknownQueries }));
+  expect(fixture.unknownQueries).toEqual([]);
+}
+
+test("AC-03/05/08: 모바일 원문 저장 → 모든 할 일 확인 → 실제 Flow 행 → 실행 취소 → 원문 및 기존 메모 보관", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page, info);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(source);
+  await expect(page.getByRole("button", { name: "정리하기" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "정리하기" })).toHaveCSS("opacity", "1");
+  await assertPretendard(page);
+  await expect.poll(async () => (await page.getByRole("dialog").boundingBox())?.y ?? 0).toBeCloseTo(844 * .6, -1);
+  await expect.poll(() => page.locator(".daylo-shell").evaluate(el => el.scrollTop)).toBe(0);
+  await screenshot(page, info, "thinking");
+  // 원문과 실제 행 사이에서 문구가 이동하는 프레임을 관찰한다.
+  await page.evaluate(() => {
+    const root = document.body; root.dataset.qaSpanSeen = ""; root.dataset.qaFlightSeen = ""; root.dataset.qaRowSeen = "";
+    const sample = () => {
+      const flight = document.querySelector(".daylo-thought-flight");
+      const destination = document.querySelector('[data-daylo-todo-id="thought-meal"] [data-daylo-todo-title]');
+      if (flight && destination) {
+        const gap = Math.abs(flight.getBoundingClientRect().top - destination.getBoundingClientRect().top);
+        if (gap > 100) root.dataset.qaDeparted = "1";
+        if (root.dataset.qaDeparted && gap > 10 && gap < 100) root.dataset.qaMoving = "1";
+        if (root.dataset.qaMoving && gap < 3) root.dataset.qaLanded = "1";
+      }
+      if (!root.dataset.qaLanded && document.querySelector(".daylo-thinking-sheet,.daylo-thought-flight")) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    new MutationObserver(() => {
+      if (document.querySelector("[data-thought-source-index]")) root.dataset.qaSpanSeen = "1";
+      if (document.querySelector("[data-daylo-thought-flow-layer]")) root.dataset.qaFlightSeen = "1";
+      const pending = document.querySelector("[data-daylo-flow-pending]");
+      if (pending) {
+        root.dataset.qaRowSeen = "1";
+        if (pending.querySelector('[role="checkbox"]')?.getAnimations().length) root.dataset.qaCheckSeen = "1";
+      }
+    }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-daylo-flow-pending"] });
+  });
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await expect(page.locator(".daylo-thought-review-source button[data-choice=unassigned]")).toHaveText(["밥 먹고", "책 읽기"]);
+  expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+  expect(fixture.records.get("record-1")?.state).toBe("review");
+  await expect(page.locator('[data-daylo-todo-id^="thought-"]')).toHaveCount(0);
+  await expect(page.locator("body")).toHaveAttribute("data-qa-flight-seen", "");
+  await expect(page.getByRole("button", { name: "이대로 정리하기" })).toBeDisabled();
+  await assign(page, 0, "오늘");
+  await expect(page.getByRole("button", { name: "이대로 정리하기" })).toBeDisabled();
+  await assign(page, 1, "오늘");
+  await screenshot(page, info, "always-review");
+  await page.getByRole("button", { name: "이대로 정리하기" }).click();
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toBeVisible();
+  await expect(page.locator('[data-daylo-todo-id="thought-book"]')).toBeVisible();
+  await expect(page.locator('[data-daylo-page-id="page-a"]')).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-qa-span-seen", "1");
+  await expect(page.locator("body")).toHaveAttribute("data-qa-flight-seen", "1");
+  await expect(page.locator("body")).toHaveAttribute("data-qa-row-seen", "1");
+  await expect(page.locator("body")).toHaveAttribute("data-qa-check-seen", "1");
+  await expect(page.locator("body")).toHaveAttribute("data-qa-landed", "1");
+  await expect(page.locator("[data-daylo-thought-flow-layer]")).toHaveCount(0);
+  await expect(page.getByText("2개 추가됨", { exact: true })).toBeVisible();
+  const writes = fixture.calls.filter(c => ["CreateThought", "ConvertThought", "ConfirmThought"].includes(c.name));
+  expect(writes.map(c => c.name)).toEqual(["CreateThought", "ConvertThought", "ConfirmThought"]);
+  expect(writes[2]).toMatchObject({ id: "record-1", choices: [today, today] });
+  expect(writes[0].input).toMatchObject({ sourceText: source, targetDateKey: today, targetPageId: "page-a", mode: "current" });
+  expect(writes[1].id).toBe("record-1");
+  await screenshot(page, info, "flow-end");
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await expect(page.getByRole("button", { name: "Thinking Space", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Thinking Space" })).toBeVisible();
+  await expect(page.locator(".daylo-thought-notice")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "되돌리기", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "되돌리기", exact: true }).click();
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toHaveCount(0);
+  await expect(page.locator('[data-daylo-todo-id="existing-a"]')).toBeVisible();
+  await expect(page.getByText(/원문은 보관함에 남아 있어요/)).toBeVisible();
+  await page.getByRole("button", { name: "안내 닫기" }).click();
+  await openArchive(page);
+  await screenshot(page, info, "archive");
+  await expect(page.getByRole("button", { name: /밥 먹고 책 읽기/ })).toContainText("되돌림");
+  await page.getByRole("button", { name: new RegExp(legacyText) }).click();
+  await expect(page.getByText(legacyText, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "해당 날짜의 할 일 보기" })).toBeVisible();
+  await evidence(info, fixture);
+});
+
+test("AC-08: 활성 보관 기록에서 원문과 실제 연결 행으로 이동한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(source);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await confirmTasks(page);
+  await expect(page.getByText("2개 추가됨", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "안내 닫기" }).click();
+  await openArchive(page);
+  await page.getByRole("button", { name: /밥 먹고 책 읽기/ }).click();
+  await expect(page.getByText(source, { exact: true })).toBeVisible();
+  await screenshot(page, info, "archive-detail");
+  await page.getByRole("button", { name: "할 일 보기: 밥 먹기" }).click();
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toBeVisible();
+  await evidence(info, fixture);
+});
+
+test("AC-03/04/12: 축소 모션·키보드 지원에서 새 페이지 및 다른 날짜로 실제 결과 이동", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const fixture = await setup(page, {holdConvert:true});
+  await openThinking(page, info);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(tomorrowSource);
+  await page.getByRole("button", { name: "정리하기" }).press("Shift+Enter");
+  await expect(page.locator(".daylo-submit-flower")).toHaveCSS("animation-name","none");
+  await expect(page.locator(".daylo-submit-label")).toHaveCSS("animation-name","none");
+  fixture.release();
+  await confirmTasks(page);
+  await expect(page.locator('[data-daylo-page-id="page-new"]')).toBeVisible();
+  await expect(page.locator('[data-daylo-todo-id="thought-new"]')).toBeVisible();
+  await expect(page.locator("[data-daylo-thought-flow-layer]")).toHaveCount(0);
+  expect(fixture.calls.find(c => c.name === "CreateThought")?.input).toMatchObject({ mode: "new", targetDateKey: today, sourceText: tomorrowSource });
+  await expect(page.getByRole("button", { name: "다른 날짜 보기" })).toBeVisible();
+  await screenshot(page, info, "desktop-flow-end");
+  await page.getByRole("button", { name: "다른 날짜 보기" }).click();
+  await expect(page.locator(".daylo-home")).toHaveAttribute("data-daylo-date", tomorrow);
+  await expect(page.locator('[data-daylo-page-id="page-tomorrow"]')).toBeVisible();
+  await expect(page.locator('[data-daylo-todo-id="thought-tomorrow"]')).toBeVisible();
+  await screenshot(page, info, "desktop-other-date");
+  await evidence(info, fixture);
+});
+
+test("AC-03: 정리 버튼을 왼쪽으로 밀면 현재 페이지가 아닌 새 페이지 요청으로 확정한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(tomorrowSource);
+  const submit = page.getByRole("button", { name: "정리하기" });
+  await expect(submit).toBeEnabled();
+  await page.getByRole("dialog").evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished));
+  });
+  const box = await submit.boundingBox();
+  expect(box).not.toBeNull();
+  const x=box!.x+box!.width*.7, y=box!.y+box!.height/2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x-100,y,{steps:8});
+  await page.mouse.up();
+  await confirmTasks(page);
+  await expect(page.locator('[data-daylo-todo-id="thought-new"]')).toBeVisible();
+  expect(fixture.calls.filter(c=>c.name==="CreateThought")).toHaveLength(1);
+  expect(fixture.calls.find(c=>c.name==="CreateThought")?.input).toMatchObject({mode:"new",sourceText:tomorrowSource});
+  await evidence(info,fixture);
+});
+
+test("AC-05: 실패한 원문과 영수증을 그대로 재시도한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page, { failFirstConvert: true });
+  await openThinking(page);
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  await editor.fill(source);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await expect(page.getByRole("alert")).toContainText("원문은 보관했어요");
+  await expect(editor).toHaveValue(source);
+  await screenshot(page, info, "retry-error");
+  const retry = page.getByRole("button", { name: "다시 시도" });
+  const box = (await retry.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x-70,y,{steps:5});
+  await page.mouse.move(x,y,{steps:5});
+  await page.mouse.up();
+  await expect(retry).toBeEnabled();
+  expect(fixture.calls.filter(c=>c.name==="ConvertThought")).toHaveLength(1);
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await confirmTasks(page);
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toBeVisible();
+  expect(fixture.calls.filter(c => c.name === "CreateThought")).toHaveLength(1);
+  expect(fixture.calls.filter(c => c.name === "ConvertThought").map(c => c.id)).toEqual(["record-1", "record-1"]);
+  await evidence(info, fixture);
+});
+
+test("AC-05: 처리 중 취소 뒤 늦은 성공 응답이 새 화면·행을 만들지 않는다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const fixture = await setup(page, { holdConvert: true });
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(source);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await expect.poll(() => fixture.calls.some(c => c.name === "ConvertThought")).toBe(true);
+  await page.getByRole("button", { name: "정리 취소" }).click();
+  await expect(page.getByText(/정리를 취소했어요/)).toBeVisible();
+  fixture.release();
+  await expect.poll(() => fixture.records.get("record-1")?.state).toBe("cancelled");
+  await expect(page.getByRole("textbox", { name: "생각 입력" })).toHaveValue(source);
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toHaveCount(0);
+  const geometry = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
+  await screenshot(page, info, "narrow-cancel");
+  await evidence(info, fixture);
+});
+
+test("AC-06/07/12: 모바일 페이지 탐색과 달력 날짜 이동을 분리한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await page.goto(`/#/date-tasks?date=${today}&page=page-a`);
+  await expect(page.locator('[data-daylo-todo-id="existing-a"]')).toBeVisible();
+  await page.getByRole("button", { name: "2페이지로 이동" }).click();
+  await expect(page.locator('[data-daylo-page-id="page-b"]')).toBeVisible();
+  await expect(page.locator(".daylo-home")).toHaveAttribute("data-daylo-date", today);
+  await screenshot(page, info, "flip");
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await expect(page.getByRole("navigation", { name: "Daylo 메뉴" }).getByRole("button")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "캘린더", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".daylo-date-heading").press("ArrowDown");
+  await expect(page.getByRole("dialog", { name: "날짜 선택" })).toBeVisible();
+  await page.waitForTimeout(400); // 실제 sheet 진입 모션의 정착 이후 화면을 보존한다.
+  await screenshot(page, info, "calendar");
+  await page.getByRole("button", { name: "오늘로 이동" }).click();
+  await expect(page.locator(".daylo-home")).toHaveAttribute("data-daylo-date", today);
+  await evidence(info, fixture);
+});
+
+test("AC-01: AI 실패 확정 후에만 원문을 남기고 현재 페이지에 한 건을 직접 추가한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page, { failFirstConvert: true });
+  await openThinking(page);
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  await editor.fill("우유 사기");
+  const manual = page.getByRole("button", { name: "직접 추가" });
+  await expect(manual).toHaveCount(0);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await manual.click({ timeout: 3000 });
+  const title = page.getByRole("textbox", { name: "할 일 제목" });
+  await expect(title).toHaveValue("우유 사기");
+  await title.fill("우유 한 팩 사기");
+  await page.getByRole("button", { name: "취소", exact: true }).click();
+  await expect(editor).toHaveValue("우유 사기");
+  await manual.click();
+  await title.fill("우유 두 팩 사기");
+  await screenshot(page, info, "manual-after-failure");
+  await page.getByRole("button", { name: "현재 페이지에 추가" }).click();
+  await expect(page.locator('[data-daylo-todo-id="manual-result"]')).toContainText("우유 두 팩 사기");
+  expect(fixture.calls.filter(c => c.name === "AddTodoToPage").map(c => c.input))
+    .toEqual([{ dateKey: today, pageId: "page-a", content: "우유 두 팩 사기" }]);
+  expect(fixture.records.get("record-1")?.sourceText).toBe("우유 사기");
+  await openThinking(page);
+  await expect(editor).toHaveValue("");
+  await expect(manual).toHaveCount(0);
+  expect(fixture.calls.filter(c => c.name === "ConvertThought")).toHaveLength(1);
+  await evidence(info, fixture);
+});
+
+test("AC-05: AI 재시도 응답이 유실되면 이전 실패 기록으로 직접 추가하지 않는다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fixture = await setup(page, { failFirstConvert: true });
+  await openThinking(page);
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  await editor.fill(source);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  const manual = page.getByRole("button", { name: "직접 추가" });
+  await expect(manual).toBeVisible();
+  await page.route("**/graphql", route => {
+    if (route.request().postDataJSON().query.includes("mutation ConvertThought")) {
+      return route.fulfill({ status: 200, json: { errors: [{ message: "응답 없음" }] } });
+    }
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(page.getByRole("alert")).toContainText("정리 상태를 확인하지 못했어요");
+  await expect(editor).toHaveValue(source);
+  await expect(manual).toHaveCount(0);
+  await evidence(info, fixture);
+});
+
+test("CAPTURE: 홈 위 40% 시트가 입력에 따라 확장되고 닫아도 초안과 페이지가 유지된다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await openThinking(page);
+  const sheet = page.getByRole("dialog", { name: "Thinking Space" });
+  const editor = sheet.getByRole("textbox", { name: "생각 입력" });
+  const row = page.locator('[data-daylo-todo-id="existing-a"]');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByText("현재 페이지", { exact: true })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "새 페이지" })).toHaveCount(0);
+  await expect(sheet.getByText(/왼쪽으로 밀면/)).toBeVisible();
+  await expect.poll(async () => (await sheet.boundingBox())?.y ?? 0).toBeCloseTo(844 * .6, -1);
+  expect((await row.boundingBox())!.y).toBeLessThan((await sheet.boundingBox())!.y);
+  await screenshot(page, info, "capture");
+  const draft = "산책하고 집에 가서 책 읽기\n".repeat(12);
+  await editor.fill(draft);
+  await expect.poll(async () => (await sheet.boundingBox())!.height).toBeGreaterThan(450);
+  await page.setViewportSize({ width: 390, height: 444 });
+  await expect(sheet.getByRole("button", { name: "정리하기" })).toBeInViewport({ ratio: 1 });
+  await screenshot(page, info, "keyboard");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+  await expect(editor).toHaveValue(draft);
+  await expect(sheet.getByText(/왼쪽으로 밀면/)).toHaveCount(0);
+  await sheet.getByRole("button", { name: "닫기" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(row).toBeVisible();
+});
+
+test("CAPTURE: 키보드가 열린 동안 정리 버튼이 보이고 배경 터치로 닫힌다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await setup(page);
+  await openThinking(page);
+  const sheet = page.getByRole("dialog", { name: "Thinking Space" });
+  await sheet.getByRole("textbox").fill(source);
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, "height", { configurable: true, value: 390 });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  const button = sheet.getByRole("button", { name: "정리하기" });
+  await expect.poll(() => button.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThan(390);
+  expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(44);
+  await screenshot(page, info, "visual-viewport");
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window.visualViewport!, "height");
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  await page.mouse.click(150, 100);
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "메뉴 열기" })).toBeFocused();
+});
+
+test("CAPTURE: 보내지 않은 초안은 다시 연 현재 페이지에 정리한다", async ({ page }) => {
+  const fixture = await setup(page);
+  await openThinking(page);
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  await editor.fill(source);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "2페이지로 이동" }).click();
+  await expect(page.locator('[data-daylo-page-id="page-b"]')).toBeVisible();
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+  await expect(editor).toHaveValue(source);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await confirmTasks(page);
+  await expect(page.locator('[data-daylo-page-id="page-b"] [data-daylo-todo-id="thought-book"]')).toBeVisible();
+  expect(fixture.calls.find(call => call.name === "CreateThought")?.input?.targetPageId).toBe("page-b");
+});
+
+test("CAPTURE: 손잡이 아래로 밀기는 초안을 제출하지 않고 닫는다", async ({ page }) => {
+  const fixture = await setup(page);
+  await openThinking(page);
+  const sheet = page.getByRole("dialog", { name: "Thinking Space" });
+  await sheet.getByRole("textbox").fill(source);
+  const grip = sheet.getByRole("heading");
+  await grip.hover();
+  const box = (await grip.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(box.x + 12, box.y + 104, { steps: 6 });
+  await page.mouse.up();
+  await expect(sheet).toHaveCount(0);
+  expect(fixture.calls.some(c => c.name === "CreateThought")).toBe(false);
+});
+
+test("CAPTURE: 새 페이지까지 밀었다가 되돌리면 제출하지 않고 탭은 한 번만 처리한다", async ({page}, info) => {
+  await page.setViewportSize({width:390,height:844});
+  const fixture = await setup(page, {holdConvert:true});
+  await openThinking(page);
+  const editor = page.getByRole("textbox",{name:"생각 입력"});
+  await editor.fill(source);
+  const button = page.locator("[data-daylo-thought-submit]");
+  await page.getByRole("dialog").evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
+  const box = (await button.boundingBox())!;
+  const x=box.x+box.width*.7, y=box.y+box.height/2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x-75,y,{steps:5});
+  await expect(button).toHaveAccessibleName("새 페이지");
+  await button.locator(".daylo-submit-label").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  await screenshot(page,info,"swipe");
+  await page.mouse.move(x,y,{steps:5});
+  await page.mouse.up();
+  await expect(button).toHaveAccessibleName("정리하기");
+  await expect(button).toBeEnabled();
+  expect(fixture.calls.filter(c=>c.name==="CreateThought")).toHaveLength(0);
+  await button.click();
+  await expect(button).toHaveAccessibleName("정리 중");
+  await expect(button).toBeDisabled();
+  await expect(button.locator("svg")).toBeVisible();
+  await button.evaluate((el: HTMLButtonElement) => el.click());
+  await button.locator(".daylo-submit-label").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  await screenshot(page,info,"processing");
+  expect(fixture.calls.filter(c=>c.name==="CreateThought")).toHaveLength(1);
+  expect(fixture.calls.find(c=>c.name==="CreateThought")?.input).toMatchObject({mode:"current"});
+  fixture.release();
+  await confirmTasks(page);
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toBeVisible();
+  await evidence(info,fixture);
+});
+
+test("CAPTURE: 예시는 초안과 분리되고 한글 조합 도중에는 정리하지 않는다", async ({page},info) => {
+  await page.setViewportSize({width:390,height:844});
+  const fixture = await setup(page);
+  await openThinking(page);
+  const editor = page.getByRole("textbox",{name:"생각 입력"});
+  const button = page.locator("[data-daylo-thought-submit]");
+  const example = page.locator(".daylo-type-example");
+  await expect(example).toHaveText("집에 가서 밥 먹고, 빨래하고 책 읽어야겠다.");
+  await expect(editor).toHaveValue("");
+  await expect(button).toBeDisabled();
+  await expect(example).toHaveText(/^내일/);
+  await editor.focus();
+  await expect(example).toHaveCount(0);
+  await editor.dispatchEvent("compositionstart");
+  await page.keyboard.insertText("밥");
+  await button.evaluate((el: HTMLButtonElement) => el.click());
+  expect(fixture.calls.filter(c=>c.name==="CreateThought")).toHaveLength(0);
+  await editor.dispatchEvent("compositionend");
+  await expect(editor).toHaveValue("밥");
+  await editor.fill("");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await editor.blur();
+  await expect(example).toHaveText("집에 가서 밥 먹고, 빨래하고 책 읽어야겠다.");
+  await expect(example).not.toHaveAttribute("data-typing");
+  await page.getByRole("button",{name:"닫기",exact:true}).click();
+  await expect(example).toHaveCount(0);
+  await evidence(info,fixture);
+});
+
+test("CAPTURE: 다크 프리셋에서도 버튼의 눌림과 화살표 이동, 복원이 유지된다", async ({page},info) => {
+  await page.setViewportSize({width:390,height:844});
+  const fixture = await setup(page);
+  await page.addInitScript(()=>localStorage.setItem("daylo.style.v1",JSON.stringify({preset:"soft",mode:"dark"})));
+  await openThinking(page);
+  await expect(page.locator("html")).toHaveAttribute("data-scheme","dark");
+  const button = page.locator("[data-daylo-thought-submit]");
+  await expect(button).toHaveCSS("background-color","rgb(48, 83, 71)");
+  await page.getByRole("textbox",{name:"생각 입력"}).fill(source);
+  await expect(button).toHaveCSS("background-color","rgb(151, 223, 193)");
+  await button.hover();
+  await page.mouse.down();
+  await expect.poll(()=>button.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a)).toBeCloseTo(.975,2);
+  await expect.poll(()=>button.locator(".daylo-submit-arrow").evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).e)).toBeCloseTo(4,1);
+  await screenshot(page,info,"press-dark");
+  await page.mouse.move(50,600,{steps:3});
+  await page.mouse.up();
+  await expect(button).toHaveCSS("transform","none");
+  await expect(button).toBeEnabled();
+  expect(fixture.calls.filter(c=>c.name==="CreateThought")).toHaveLength(0);
+  await evidence(info,fixture);
+});
+
+for (const width of [390, 1440]) {
+  test(`AC-08/09: 지난 생각을 직접 선택하고 취소하거나 건너뛰고 날짜별 원문을 확인한다 · ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const fixture = await setup(page);
+    const reflection = { id: "idea", title: "영어 단어 10개 읽기", dateKey: dateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() - 2)), days: 2, sourceText: "영어 공부를 다시 시작하고 싶다." };
+    const receipt = { id: "carry", thoughtSuggestionId: reflection.id, targetDateKey: tomorrow, dateKey: today,
+      titles: [reflection.title], sourceTodoIds: [], targetPageId: "next" };
+    let adds = 0, undos = 0;
+    await page.route("**/graphql", async route => {
+      const { query, variables } = route.request().postDataJSON();
+      const send = (data: object) => route.fulfill({ json: { data } });
+      const saved = { ...receipt, canUndo: !undos, undone: !!undos };
+      if (query.includes("query ActivityDates")) return send({activityDates:[today]});
+      if (query.includes("query RecapDates")) return send({recapDates:[today]});
+      if (query.includes("query DailyRecap")) return send({ dailyRecap: {
+        dateKey: today, generatedAt: todayDate.toISOString(), stale: false, suggestions: [],
+        summary: "창가에서 책을 읽었어요.", reflection: adds > undos ? null : reflection,
+      } });
+      if (query.includes("query TodoCarries")) return send({ todoCarries: adds ? [saved] : [] });
+      if (query.includes("mutation CarryTodos")) {
+        expect(variables.input).toMatchObject({ dateKey: today, targetDateKey: tomorrow, thoughtSuggestionId: reflection.id, todoIds: [] });
+        adds++;
+        return send({ carryTodos: saved });
+      }
+      if (query.includes("mutation UndoTodoCarry")) {
+        expect(variables.id).toBe(receipt.id);
+        undos++;
+        return send({ undoTodoCarry: { ...saved, undone: true, canUndo: false } });
+      }
+      return route.fallback();
+    });
+    await page.goto(`/#/date-tasks?date=${today}`);
+    await page.getByRole("button", { name: "메뉴 열기" }).click();
+    await page.getByRole("button", { name: "활동 기록", exact: true }).click();
+    await page.locator(`[data-log-date="${today}"]`).click();
+    const proposal = page.getByRole("heading", { name: "지난 생각에서" });
+    await expect(proposal).toBeVisible();
+    await expect(page.getByText(/지난 30일 중 2일/)).toBeVisible();
+    await expect(page.getByText(reflection.title)).toBeVisible();
+    await expect(page.getByText(/영어 공부를 다시 시작하고/)).toBeVisible();
+    await page.screenshot({ path: info.outputPath("reflection.png"), animations: "disabled" });
+    expect(adds).toBe(0);
+    await page.getByRole("button", { name: "내일에 추가" }).click();
+    await expect(page.getByText(/지난 생각에서 추가/)).toBeVisible();
+    await expect(proposal).toHaveCount(0);
+    await page.getByRole("button", { name: "실행 취소" }).click();
+    await expect(proposal).toBeVisible();
+    await page.getByRole("button", { name: "이번엔 건너뛰기" }).click();
+    await expect(proposal).toHaveCount(0);
+    await page.getByRole("button", { name: "이날 쓴 생각 보기" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(legacyText) })).toBeVisible();
+    await expect(page.getByText("다른 날의 메모")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("archive-day.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "모든 날짜 보기" }).click();
+    await expect(page.getByText("다른 날의 메모")).toBeVisible();
+    await page.getByRole("button", { name: "뒤로 가기" }).click();
+    await expect(page.getByRole("button", { name: "이날 쓴 생각 보기" })).toBeVisible();
+    await expect(proposal).toHaveCount(0);
+    expect([adds, undos]).toEqual([1, 1]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await evidence(info, fixture);
+  });
+}
+
+for (const action of ["이대로 정리하기", "수정하기"]) {
+  test(`AC-03/05: 자기정정은 마지막 의도만 강조하고 선택 전까지 저장하지 않는다 · ${action}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = await setup(page);
+    await openThinking(page);
+    const editor = page.getByRole("textbox", { name: "생각 입력" });
+    await editor.fill(correction);
+    await page.getByRole("button", { name: "정리하기" }).click();
+    await expect(page.getByRole("dialog").getByRole("status")).toContainText("선택 필요 2개");
+    await expect(page.locator(".daylo-thought-review-source button[data-choice=unassigned]")).toHaveText(["밥먹고", "자야지"]);
+    await expect(page.locator(".daylo-thought-review-source")).toContainText(correction);
+    expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+    await page.screenshot({ path: info.outputPath("correction.png"), animations: "disabled" });
+    if (action === "이대로 정리하기") {
+      await expect(page.locator(".daylo-thought-review-source")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog", { name: "Thinking Space" })).toHaveCount(0);
+      await page.getByRole("button", { name: "메뉴 열기" }).click();
+      await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+      await expect(page.locator(".daylo-thought-review-source button[data-choice=unassigned]")).toHaveText(["밥먹고", "자야지"]);
+      expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+    }
+    if (action === "이대로 정리하기") {
+      await assign(page, 0, "오늘");
+      await assign(page, 1, "오늘");
+    }
+    await page.getByRole("button", { name: action, exact: true }).click();
+    if (action === "이대로 정리하기") {
+      await expect(page.getByText("2개 추가됨", { exact: true })).toBeVisible();
+      await expect(page.locator('[data-daylo-todo-id="thought-sleep"]')).toContainText("잠자기");
+      await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toContainText("밥 먹기");
+      expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ id: "record-1", choices: [today, today] }]);
+    } else {
+      await expect(editor).toBeEditable();
+      await expect(editor).toHaveValue(correction);
+      expect(fixture.calls.filter(c => c.name === "CancelThoughtConversion").map(c => c.id)).toEqual(["record-1"]);
+      expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+    }
+    expect(fixture.calls.filter(c => c.name === "ConvertThought")).toHaveLength(1);
+    await evidence(info, fixture);
+  });
+}
+
+test("AC-03/05: 혼합 원문에서 분류 변경 후 재진입하면 할 일만 Flow로 전달한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(mixedSource);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  const review = page.getByRole("group", { name: "강조한 구절" });
+  const choices = review.getByRole("button");
+  await expect(review).toHaveText(mixedSource);
+  await expect(choices).toHaveText(["밥 먹고", "빨래해야지", "파리 여행도 가야겠다"]);
+  await expect(choices.last()).toHaveAccessibleName(/현재 선택 필요/);
+  await expect(page.getByRole("dialog").getByRole("status")).toContainText("선택 필요 3개");
+  await screenshot(page, info, "mixed");
+  const meal = choices.first();
+  await assign(page, 0, "나중에");
+  await assign(page, 0, "제외");
+  await assign(page, 1, "오늘");
+  await assign(page, 2, "나중에");
+  await screenshot(page, info, "mixed-updated");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Thinking Space" })).toHaveCount(0);
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+  await expect(meal).toHaveAccessibleName(/현재 제외/);
+  await expect(choices.nth(1)).toHaveAttribute("data-label", "오늘");
+  await expect(choices.last()).toHaveAttribute("data-label", "나중에");
+  expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+  await page.getByRole("button", { name: "이대로 정리하기" }).click();
+  await expect(page.locator(".daylo-thought-flight-target")).toHaveText(["빨래하기"]);
+  await expect(page.getByText("1개 추가됨 · 나중에 1개 보관")).toBeVisible();
+  await expect(page.locator('[data-daylo-todo-id^="thought-"]')).toHaveCount(1);
+  await expect(page.locator('[data-daylo-todo-id="thought-laundry"]')).toContainText("빨래하기");
+  expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ id: "record-1", choices: ["exclude", today, "later"] }]);
+  expect(fixture.calls.filter(c => c.name === "ConvertThought")).toHaveLength(1);
+  await page.getByRole("button", { name: "안내 닫기" }).click();
+  await openArchive(page);
+  const record = page.getByRole("button", { name: /집에 가서 밥 먹고/ });
+  await expect(record).toContainText("할 일 1개 · 나중에 1개");
+  await record.click();
+  await expect(page.getByText(mixedSource, { exact: true })).toBeVisible();
+  await expect(page.getByText("파리 여행도 가야겠다", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^할 일 보기:/ })).toHaveAccessibleName("할 일 보기: 빨래하기");
+  await screenshot(page, info, "mixed-archive");
+  await evidence(info, fixture);
+});
+
+for (const choice of ["later", "exclude"]) {
+  test(`AC-03/05/12: 날짜 없는 행동 하나는 자동 생성하지 않고 원문을 보존한다 · ${choice}`, async ({ page }, info) => {
+    const exclude = choice === "exclude";
+    await page.setViewportSize(exclude ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("daylo.style.v1", JSON.stringify({ preset: "soft", mode: "dark" })));
+    const fixture = await setup(page);
+    await openThinking(page);
+    await page.getByRole("textbox", { name: "생각 입력" }).fill(laterSource);
+    await page.getByRole("button", { name: "정리하기" }).click();
+    const phrase = page.getByRole("group", { name: "강조한 구절" }).getByRole("button");
+    await expect(phrase).toHaveAccessibleName(/현재 선택 필요/);
+    await phrase.press("Space");
+    await page.getByRole("button", { name: exclude ? "제외" : "나중에", exact: true }).press("Enter");
+    if (exclude) {
+      await expect(phrase).toHaveAccessibleName(/현재 제외/);
+      await expect(phrase).toBeFocused();
+      // 스크롤 영역 첫 줄의 왼쪽 위에서도 키보드 포커스가 잘리지 않아야 한다.
+      await expect.poll(() => phrase.evaluate(element => {
+        const style = getComputedStyle(element);
+        const visible = element.closest('[role="group"]')!.getBoundingClientRect();
+        const bounds = element.getBoundingClientRect();
+        const width = parseFloat(style.outlineWidth);
+        const space = Math.min(bounds.left - visible.left, bounds.top - visible.top);
+        return width > 0 && width + parseFloat(style.outlineOffset) <= space;
+      })).toBe(true);
+    }
+    await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
+    await screenshot(page, info, choice + "-dark");
+    await page.getByRole("button", { name: exclude ? "원문만 저장" : "이대로 정리하기" }).click();
+    await expect(page.getByText(exclude ? "활동 기록에 원문만 저장했어요." : "나중에 할 일 1개를 보관했어요.")).toBeVisible();
+    await expect(page.locator('[data-daylo-todo-id^="thought-"]')).toHaveCount(0);
+    expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ id: "record-1", choices: [choice] }]);
+    expect(fixture.calls.filter(c => c.name === "CreateThought").map(c => c.input?.sourceText)).toEqual([laterSource]);
+    await evidence(info, fixture);
+  });
+}
+
+
+test("AC-03/05: 감정만 적어도 같은 시트에서 확인한 뒤 원문만 보관한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  const note = "오늘은 조금 피곤하네.";
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(note);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  const save = page.getByRole("button", { name: "원문만 저장" });
+  await expect(save).toBeEnabled();
+  await expect(page.getByRole("button", { name: "수정하기" })).toBeEnabled();
+  await expect(page.getByRole("group", { name: "입력한 원문" })).toHaveText(note);
+  await expect(page.getByText("할 일을 찾지 못했어요. 원문만 남길 수 있어요.")).toBeVisible();
+  expect(fixture.records.get("record-1")?.state).toBe("review");
+  expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+  await screenshot(page, info, "empty-review");
+  await save.click();
+  await expect(page.getByText("활동 기록에 원문만 저장했어요.")).toBeVisible();
+  expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ id: "record-1", choices: [] }]);
+  expect(fixture.records.get("record-1")).toMatchObject({ state: "no_tasks", sourceText: note, results: [] });
+  await expect(page.locator('[data-daylo-todo-id^="thought-"]')).toHaveCount(0);
+  await evidence(info, fixture);
+});
+
+test("AC-03/05: 내일만 미리 지정하고 사용자가 바꾼 날짜와 나중에 선택을 보존한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(planSource);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  const actions = phrases(page);
+  const confirm = page.getByRole("button", { name: "이대로 정리하기" });
+  await expect(actions).toHaveText(["밥먹고", "내일 포트폴리오 만들어야지", "파리 여행가야지"]);
+  await expect(actions.first()).toHaveAttribute("data-choice", "unassigned");
+  await expect(actions.nth(1)).toHaveAttribute("data-label", "내일");
+  await expect(actions.last()).toHaveAttribute("data-choice", "unassigned");
+  await expect(confirm).toBeDisabled();
+  await screenshot(page, info, "plan-initial");
+  await assign(page, 0, "오늘");
+  await actions.nth(1).click();
+  const field = page.getByLabel("날짜 지정", {exact: true});
+  await expect(field).toHaveAttribute("type", "date");
+  await screenshot(page, info, "plan-dates");
+  const selected = dateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 3));
+  await field.fill(selected);
+  await expect(actions.nth(1)).toHaveAttribute("data-choice", "date");
+  await expect(actions.nth(1)).not.toHaveAttribute("data-label", "내일");
+  await expect(confirm).toBeDisabled();
+  await assign(page, 2, "나중에");
+  await expect(confirm).toBeEnabled();
+  await screenshot(page, info, "plan-selected");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Thinking Space" })).toHaveCount(0);
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
+  await expect(actions.last()).toHaveAttribute("data-label", "나중에");
+  expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+  await confirm.click();
+  await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toBeVisible();
+  await expect(page.locator('[data-daylo-todo-id^="thought-"]')).toHaveCount(1);
+  expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: [today, selected, "later"] }]);
+  await page.getByRole("button", { name: "다른 날짜 보기" }).click();
+  await expect(page.locator(".daylo-home")).toHaveAttribute("data-daylo-date", selected);
+  await expect(page.locator('[data-daylo-todo-id="thought-portfolio"]')).toContainText("포트폴리오 만들기");
+  await evidence(info, fixture);
+});
+
+for (const mode of ["light", "dark"]) {
+  test(`AC-03/12: 네 프리셋의 행동 하이라이트가 같은 원문 안에서 통일되고 테마마다 달라진다 · ${mode}`, async ({page},info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const fixture = await setup(page);
+    const palettes = new Set<string>();
+    for (const preset of ["original", "studio", "soft", "folio"]) {
+      if (page.url() === "about:blank") await page.goto("/");
+      await page.evaluate(style => localStorage.setItem("daylo.style.v1", JSON.stringify(style)), { preset, mode });
+      await page.reload();
+      await openThinking(page);
+      await expect(page.locator("html")).toHaveAttribute("data-scheme", mode);
+      await expect(page.locator("html")).toHaveAttribute("data-preset", preset);
+      await page.getByRole("textbox", { name: "생각 입력" }).fill(planSource);
+      await page.getByRole("button", { name: "정리하기" }).click();
+      await expect(phrases(page)).toHaveCount(3);
+      const colors = await phrases(page).evaluateAll(buttons => buttons.map(button => {
+        const style = getComputedStyle(button);
+        return [style.color, style.backgroundColor].join("|");
+      }));
+      expect(colors).toHaveLength(3);
+      expect(new Set(colors).size).toBe(1);
+      palettes.add(colors[0]);
+      const sheet = page.getByRole("dialog", {name: "Thinking Space"});
+      expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await screenshot(page, info, `plan-${preset}-${mode}`);
+      await page.getByRole("button", { name: "수정하기" }).click();
+      await expect(page.getByRole("textbox", { name: "생각 입력" })).toBeEditable();
+    }
+    expect(palettes.size).toBe(4);
+    await evidence(info,fixture);
+  });
+}
+
+async function openLater(page: Page, info?: TestInfo) {
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  const menu = page.getByRole("navigation", { name: "Daylo 메뉴" });
+  await expect(menu.getByRole("button")).toHaveText(["설정", "활동 기록", "나중에", "Thinking Space"]);
+  if (info) await screenshot(page, info, "later-menu");
+  await menu.getByRole("button", { name: "나중에", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "나중에", exact: true })).toBeVisible();
+}
+
+test("AC-02/08 나중에 목록 · 오늘 이동과 AI 첫걸음 날짜 지정을 독립적으로 확정한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  fixture.seedLater();
+  await page.goto(`/#/date-tasks?date=${today}&page=page-a`);
+  await openLater(page, info);
+  const meal = page.getByRole("region", { name: "나중에 할 일" }).getByRole("button", { name: /밥 먹기/ });
+  const paris = page.getByRole("button", { name: /파리 여행 가기/ });
+  await expect(meal).toBeVisible();
+  await expect(paris).toBeVisible();
+  await expect(page.getByRole("button", { name: /포트폴리오 만들기/ })).toBeVisible();
+  expect(fixture.later.suggestions).toHaveLength(0);
+  await screenshot(page, info, "later-list");
+  await meal.click();
+  await page.getByRole("button", { name: "오늘 할 일로 옮기기" }).click();
+  await expect(meal).toHaveCount(0);
+  expect(fixture.later.resolutions).toMatchObject([{ recordId: "record-seed", start: planSource.indexOf("밥먹고"), dateKey: today }]);
+  await paris.click();
+  const dialog = page.getByRole("dialog", { name: parisTitle });
+  await expect(dialog).toBeVisible();
+  await screenshot(page, info, "later-sheet");
+  await dialog.getByRole("button", { name: /AI로 첫걸음 제안받기/ }).click();
+  const idea = dialog.getByRole("button", { name: new RegExp(firstStep) });
+  await expect(idea).toHaveAttribute("aria-pressed", "false");
+  expect(fixture.later.resolutions).toHaveLength(1);
+  expect(fixture.later.suggestions).toEqual([{ recordId: "record-seed", start: planSource.indexOf(laterSource) }]);
+  await idea.click();
+  await expect(idea).toHaveAttribute("aria-pressed", "true");
+  await screenshot(page, info, "later-suggestion");
+  await dialog.getByLabel("날짜 지정", { exact: true }).fill(tomorrow);
+  await expect(dialog).not.toBeVisible();
+  await expect(paris).toHaveCount(0);
+  expect(fixture.later.resolutions.slice(1)).toMatchObject([{
+    recordId: "record-seed", start: planSource.indexOf(laterSource), dateKey: tomorrow, useSuggestion: true,
+  }]);
+  await page.getByRole("button", { name: "뒤로 가기" }).click();
+  await expect(page.locator('[data-daylo-todo-id^="later-"]')).toHaveText(["밥 먹기"]);
+  await expect(page.locator('[data-daylo-todo-id="existing-a"]')).toBeVisible();
+  await page.goto(`/#/date-tasks?date=${tomorrow}`);
+  await expect(page.locator('[data-daylo-todo-id^="later-"]')).toHaveText([firstStep]);
+  await evidence(info, fixture);
+});
+
+test("AC-02/08 나중에 목록 · Thinking Space에서 보관하고 삭제해도 활동 기록 원문을 유지한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(laterSource);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await assign(page, 0, "나중에");
+  await page.getByRole("button", { name: "이대로 정리하기" }).click();
+  await expect(page.getByText("나중에 할 일 1개를 보관했어요.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Thinking Space" })).toHaveCount(0);
+  await openLater(page);
+  await page.getByRole("button", { name: /파리 여행 가기/ }).click();
+  const dialog = page.getByRole("dialog", { name: parisTitle });
+  const remove = dialog.getByRole("button", { name: "나중에에서 삭제" });
+  await remove.click();
+  await expect(dialog.getByText(/원문/)).toBeVisible();
+  await screenshot(page, info, "later-remove");
+  await dialog.getByRole("button", { name: "취소", exact: true }).click();
+  expect(fixture.later.resolutions).toHaveLength(0);
+  await remove.click();
+  await dialog.getByRole("button", { name: "삭제", exact: true }).click();
+  await expect(page.getByText("나중에 할 일이 없어요")).toBeVisible();
+  await screenshot(page, info, "later-empty");
+  expect(fixture.later.resolutions).toMatchObject([{ recordId: "record-1", start: 0, remove: true }]);
+  await page.getByRole("button", { name: "뒤로 가기" }).click();
+  await openArchive(page);
+  await page.getByRole("button", { name: /파리 여행가야지/ }).click();
+  await expect(page.getByText(laterSource, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "나중에" })).toHaveCount(0);
+  await evidence(info, fixture);
+});
+
+test("AC-02/05/12 나중에 목록 · 오류 재시도와 중복 및 AI 실패 시 보관 유지", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("daylo.style.v1", JSON.stringify({ preset: "folio", mode: "dark" })));
+  const fixture = await setup(page);
+  fixture.seedLater();
+  fixture.later.offline = true;
+  await page.goto(`/#/date-tasks?date=${today}&page=page-a`);
+  await openLater(page);
+  const retry = page.getByRole("button", { name: "다시 시도" });
+  await expect(retry).toBeVisible({ timeout: 12000 });
+  fixture.later.offline = false;
+  await retry.click();
+  const paris = page.getByRole("button", { name: /파리 여행 가기/ });
+  await expect(paris).toBeVisible();
+  await screenshot(page, info, "later-desktop-dark");
+  await paris.click();
+  const dialog = page.getByRole("dialog", { name: parisTitle });
+  fixture.later.aiUnavailable = true;
+  await dialog.getByRole("button", { name: /AI로 첫걸음 제안받기/ }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(fixture.later.resolutions).toHaveLength(0);
+  expect(fixture.later.suggestions).toHaveLength(1);
+  fixture.later.duplicate = true;
+  await dialog.getByRole("button", { name: "오늘 할 일로 옮기기" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("그날 같은 할 일이 있어요.");
+  expect(fixture.later.resolutions).toHaveLength(1);
+  if (await dialog.isVisible()) await dialog.getByRole("button", { name: "닫기" }).click();
+  await expect(paris).toBeVisible();
+  expect(await page.locator("body").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await evidence(info, fixture);
+});

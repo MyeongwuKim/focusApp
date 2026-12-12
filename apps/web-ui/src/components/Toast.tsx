@@ -47,10 +47,10 @@ function ToastCard({ id, type, title, message, duration, dismissing }: ToastItem
       }}
     >
       <div className="toast-card__icon-wrap" aria-hidden="true">
-        <Icon size={17} />
+        <Icon size={20} />
       </div>
       <div className="toast-card__text">
-        <p className="toast-card__title">{title || meta.defaultTitle}</p>
+        {title && title !== meta.defaultTitle && <p className="toast-card__title">{title}</p>}
         <p className="toast-card__message">{message}</p>
       </div>
       <button

@@ -1,0 +1,76 @@
+/* 문서와 미리보기가 같은 토큰을 쓰며 모드 전환은 형태와 밀도를 유지한다. */
+:root, [data-preset] {
+  --daylo-canvas:#F8F7F4; --daylo-surface:#fff; --daylo-text:#23232B; --daylo-muted:#686671;
+  --daylo-primary:#6352E8; --daylo-primary-ink:#5543CF; --daylo-accent:#EAE6FC; --daylo-on-primary:#fff;
+  --daylo-stroke:#E2E0E6; --daylo-control:#85828d; --daylo-error:#B42332; --daylo-warning:#7E5617;
+  --daylo-scrim:rgb(35 35 43 / 24%);
+  --daylo-progress:var(--daylo-primary);
+  --style-border:#d8d7e0; --style-border-width:1px;
+  --style-page-radius:26px; --style-button-radius:18px; --style-input-radius:12px; --style-check-radius:50%;
+  --style-pad:clamp(17px,4.8vw,22px); --style-row-height:clamp(62px,8.8vh,76px);
+  --style-row-bg:transparent; --style-gap:14px; --style-section:22px;
+  --style-weight:650; --style-body:400; --style-task:500; --style-number-weight:700;
+  --style-tracking:-.015em; --style-digit-spacing:-.03em;
+  --style-shadow:0 6px 15px rgb(40 32 79 / 5%);
+  --style-layer:8px; --style-texture:none;
+  --style-spring:cubic-bezier(.22,1.16,.36,1); --style-duration:340ms;
+  --daylo-ease:cubic-bezier(.2,.82,.2,1);
+}
+[data-preset=studio] {
+  --daylo-canvas:#F3F3F0; --daylo-text:#191919; --daylo-muted:#565654;
+  --daylo-primary:#191919; --daylo-primary-ink:#151515; --daylo-accent:#deded9;
+  --daylo-stroke:#b7b7b2; --daylo-control:#585854; --style-border:#252525;
+  --style-page-radius:2px; --style-button-radius:3px; --style-input-radius:2px; --style-check-radius:2px;
+  --style-pad:18px; --style-row-height:58px; --style-gap:10px; --style-section:16px;
+  --style-weight:760; --style-body:450; --style-task:580; --style-tracking:-.027em; --style-digit-spacing:-.055em;
+  --style-shadow:none; --style-layer:5px;
+  --style-texture:repeating-linear-gradient(90deg,transparent 0 31px,rgb(120 120 120 / 5%) 31px 32px);
+  --daylo-ease:cubic-bezier(.3,0,.1,1); --style-spring:var(--daylo-ease); --style-duration:220ms;
+}
+[data-preset=soft] {
+  --daylo-canvas:#F1F6F1; --daylo-surface:#FCFFFC; --daylo-text:#19332D; --daylo-muted:#516a60;
+  --daylo-primary:#256756; --daylo-primary-ink:#205949; --daylo-accent:#d5eee1;
+  --daylo-stroke:#d0e4d9; --daylo-control:#638477; --style-border:#dcebe1;
+  --style-page-radius:36px; --style-button-radius:30px; --style-input-radius:22px;
+  --style-pad:14px; --style-row-height:64px; --style-gap:10px; --style-section:26px;
+  --style-weight:600; --style-body:450; --style-task:520; --style-number-weight:600; --style-digit-spacing:-.04em;
+  --style-shadow:0 12px 34px -10px rgb(25 80 56 / 18%); --style-layer:10px;
+  --style-row-bg:color-mix(in srgb,var(--daylo-accent) 43%,var(--daylo-surface));
+  --style-texture:radial-gradient(ellipse at 10% 0%,rgb(121 188 151 / 13%),transparent 55%);
+  --style-spring:cubic-bezier(.25,1.28,.42,1); --style-duration:400ms;
+}
+[data-preset=folio] {
+  --daylo-canvas:#F4EBDD; --daylo-surface:#FFFAF0; --daylo-text:#39291F; --daylo-muted:#755e4a;
+  --daylo-primary:#78442D; --daylo-primary-ink:#683720; --daylo-accent:#eadac4;
+  --daylo-stroke:#d9c8ae; --daylo-control:#91775f; --style-border:#c9b699;
+  --style-page-radius:7px; --style-button-radius:8px; --style-input-radius:6px; --style-check-radius:5px;
+  --style-pad:clamp(18px,5.7vw,26px); --style-row-height:62px; --style-gap:12px; --style-section:24px;
+  --style-weight:600; --style-task:450; --style-number-weight:500; --style-tracking:.005em; --style-digit-spacing:-.02em;
+  --style-shadow:0 3px 5px rgb(72 43 19 / 9%),0 9px 18px rgb(72 43 19 / 6%); --style-layer:7px;
+  --style-texture:repeating-linear-gradient(8deg,transparent 0 3px,rgb(138 92 41 / 2.5%) 3px 4px),
+    repeating-linear-gradient(94deg,transparent 0 5px,rgb(163 126 84 / 1.5%) 5px 6px);
+  --daylo-ease:cubic-bezier(.23,.64,.24,1); --style-spring:var(--daylo-ease); --style-duration:380ms;
+}
+[data-preset][data-scheme=dark] {
+  --daylo-error:#ff9a9f; --daylo-warning:#ffd397; --daylo-scrim:rgb(0 0 0 / 58%);
+}
+[data-preset=original][data-scheme=dark] {
+  --daylo-canvas:#17171D; --daylo-surface:#24242E; --daylo-text:#F6F5FF; --daylo-muted:#bcbaca;
+  --daylo-primary:#B5AAFF; --daylo-primary-ink:#d2caff; --daylo-accent:#3d375f; --daylo-on-primary:#1C153B;
+  --daylo-stroke:#444351; --daylo-control:#9694aa; --style-border:#535164;
+}
+[data-preset=studio][data-scheme=dark] {
+  --daylo-canvas:#101010; --daylo-surface:#1A1A1A; --daylo-text:#FAFAFA; --daylo-muted:#bdbdbd;
+  --daylo-primary:#FAFAFA; --daylo-primary-ink:#fff; --daylo-accent:#424242; --daylo-on-primary:#101010;
+  --daylo-stroke:#585858; --daylo-control:#aaa; --style-border:#c7c7c7;
+}
+[data-preset=soft][data-scheme=dark] {
+  --daylo-canvas:#13221E; --daylo-surface:#1E332D; --daylo-text:#F2FFF7; --daylo-muted:#b3cec2;
+  --daylo-primary:#97DFC1; --daylo-primary-ink:#adf1d3; --daylo-accent:#305347; --daylo-on-primary:#103328;
+  --daylo-stroke:#415e51; --daylo-control:#8cb3a5; --style-border:#355448;
+}
+[data-preset=folio][data-scheme=dark] {
+  --daylo-canvas:#251E19; --daylo-surface:#342922; --daylo-text:#FFF3DE; --daylo-muted:#d1bda5;
+  --daylo-primary:#F0BD92; --daylo-primary-ink:#ffcfab; --daylo-accent:#584031; --daylo-on-primary:#352014;
+  --daylo-stroke:#604e3e; --daylo-control:#b69d86; --style-border:#77614c;
+}

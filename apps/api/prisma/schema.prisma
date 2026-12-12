@@ -15,6 +15,7 @@ model User {
   sessions  Session[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+  thoughtWriteFence String?
 }
 
 model Account {
@@ -30,6 +31,12 @@ model Account {
   @@index([userId, provider])
 }
 
+// Google 서명을 검증한 nonce의 해시만 보관한다. MongoDB _id로 여러 서버에서 중복 사용을 차단한다.
+model OAuthNonce {
+  id        String   @id @map("_id")
+  expiresAt DateTime
+}
+
 model Session {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
   token     String   @unique
@@ -38,6 +45,7 @@ model Session {
   expiresAt DateTime
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  thoughtWriteFence String?
 
   @@index([userId, expiresAt])
 }
@@ -49,6 +57,8 @@ model DailyLog {
   monthKey    String
   memo        String?
   todos       DailyTaskEntry[]
+  pages       DailyPage[]
+  revision    Int?
   restAccumulatedSeconds Int @default(0)
   restStartedAt DateTime?
   todoCount   Int        @default(0)
@@ -59,6 +69,60 @@ model DailyLog {
 
   @@unique([userId, dateKey])
   @@index([userId, monthKey])
+}
+
+model PageCompletionEvent {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId            String
+  dateKey           String
+  pageId            String
+  occurredAt        DateTime
+  occurrenceDateKey String
+  transitionId      String
+
+  @@unique([userId, transitionId])
+  @@index([userId, occurrenceDateKey])
+}
+
+model ThoughtRecord {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String
+  clientRecordId String
+  sourceText    String
+  recordedDateKey String
+  timezone      String
+  targetDateKey String
+  targetPageId  String?
+  mode          String
+  fingerprint   String
+  state         String   @default("saved")
+  attemptId     String?
+  leaseUntil    DateTime?
+  attemptCount  Int      @default(0)
+  errorCode     String?
+  result        Json?
+  completedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, clientRecordId])
+  @@index([userId, createdAt, id])
+  @@index([userId, recordedDateKey, createdAt, id])
+}
+
+model ThoughtQuota {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @unique
+  dayKey         String
+  count          Int      @default(0)
+  activeRecordId String?
+  activeAttemptId String?
+  leaseUntil     DateTime?
+  recordDayKey   String?
+  recordCount    Int?
+  recordWindowStartedAt DateTime?
+  recordWindowCount Int?
+  updatedAt      DateTime @updatedAt
 }
 
 model TaskCollection {
@@ -217,6 +281,7 @@ model AchievementEvent {
 
 type DailyTaskEntry {
   id                 String
+  pageId             String?
   taskId             String?
   titleSnapshot      String?
   content            String
@@ -234,6 +299,12 @@ type DailyTaskEntry {
   actualFocusSeconds Int?
 }
 
+type DailyPage {
+  id        String
+  order     Int
+  createdAt DateTime
+}
+
 type RoutineTemplateEntry {
   id               String
   taskId           String?
@@ -241,4 +312,36 @@ type RoutineTemplateEntry {
   content          String
   order            Int
   scheduledTimeHHmm String?
+}
+
+model DailyRecap {
+  id          String    @id @map("_id")
+  userId      String
+  dateKey     String
+  fingerprint String?
+  summary     String?
+  suggestions Json?
+  attemptId   String?
+  leaseUntil  DateTime?
+  generatedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([userId, dateKey])
+}
+
+model TodoCarry {
+  id             String   @id @map("_id")
+  userId         String
+  dateKey        String
+  targetDateKey  String
+  targetPageId   String
+  fingerprint    String
+  items          Json
+  sourceRevision Int
+  targetRevision Int
+  createdPage    Boolean
+  undone         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  @@index([userId, dateKey])
 }

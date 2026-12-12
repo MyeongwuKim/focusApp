@@ -2,6 +2,15 @@ import { Alert, BackHandler, NativeModules, Platform } from "react-native";
 import { resolveNativeErrorCode } from "../../shared/nativeErrors";
 import { readUnknownRecord } from "../../shared/nativeValues";
 
+/** 재시도 화면에는 내부 URL이나 네이티브 오류 원문을 노출하지 않는다. */
+export function resolveLaunchFailure(error: unknown) {
+  const code = resolveNativeErrorCode(error, "").toUpperCase();
+  if (code.startsWith("WEB_UI_MANIFEST_")) return "버전을 확인할 수 없어요";
+  if (code === "WEB_UI_BUNDLE_EXTRACT_FAILED") return "업데이트 파일을 열 수 없어요";
+  if (code.startsWith("WEB_UI_BUNDLE_")) return "다운로드를 마치지 못했어요";
+  return "앱을 시작할 수 없어요";
+}
+
 function resolveWebUiStartupErrorMessage(error: unknown) {
   const code = resolveNativeErrorCode(error, "WEB_UI_STARTUP_FAILED").trim().toUpperCase();
   if (code.startsWith("WEB_UI_MANIFEST_")) {

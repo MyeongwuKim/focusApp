@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState } from "react";
 import { WheelPicker, WheelPickerWrapper, type WheelPickerOption } from "@ncdai/react-wheel-picker";
@@ -41,6 +42,7 @@ function toHHmm(value: PickerValue) {
 }
 
 type TimePickerBottomSheetProps = {
+  portalTarget?: Element | null;
   isOpen: boolean;
   title: string;
   initialValue: string;
@@ -52,6 +54,7 @@ type TimePickerBottomSheetProps = {
 };
 
 export function TimePickerBottomSheet({
+  portalTarget,
   isOpen,
   title,
   initialValue,
@@ -61,6 +64,7 @@ export function TimePickerBottomSheet({
   onClose,
   onApply,
 }: TimePickerBottomSheetProps) {
+  const panelRef = useDialogFocus(isOpen ? title : undefined, true, onClose);
   const [pickerValue, setPickerValue] = useState<PickerValue>(() => toPickerValue(initialValue));
 
   useEffect(() => {
@@ -108,15 +112,17 @@ export function TimePickerBottomSheet({
         aria-label="시간 선택 닫기"
         onClick={onClose}
       />
-      <section className="action-sheet-panel time-picker-sheet-panel border border-base-300 bg-base-100 text-base-content">
-        <div className="time-picker-sheet__header px-1 pb-1">
-          <p className="m-0 text-sm font-semibold">{title}</p>
-          <p className="mt-0.5 mb-0 text-xs text-base-content/60">{description}</p>
+      <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
+        className="action-sheet-panel time-picker-sheet-panel">
+        <div className="action-sheet-panel__handle" aria-hidden="true" />
+        <div className="time-picker-sheet__header">
+          <h2 className="action-sheet-panel__title">{title}</h2>
+          <p className="action-sheet-panel__message">{description}</p>
         </div>
 
-        <div className="time-picker-sheet__wheel-frame relative mt-3 overflow-hidden rounded-xl border border-base-300/70 bg-base-100">
+        <div className="time-picker-sheet__wheel-frame relative mt-3 overflow-hidden">
           {/* 선택 칸의 중앙 정렬은 전용 CSS에서 한 번만 보정한다. */}
-          <div className="time-picker-sheet__selection pointer-events-none absolute inset-x-1 top-1/2 z-20 h-9 rounded-lg border border-primary/35 bg-primary/10" />
+          <div className="time-picker-sheet__selection pointer-events-none absolute inset-x-0 top-1/2 h-10" />
           <div className="time-picker-sheet__fade time-picker-sheet__fade--top pointer-events-none absolute inset-x-0 top-0 z-20 h-12 bg-gradient-to-b from-base-100 to-transparent" />
           <div className="time-picker-sheet__fade time-picker-sheet__fade--bottom pointer-events-none absolute inset-x-0 bottom-0 z-20 h-12 bg-gradient-to-t from-base-100 to-transparent" />
 
@@ -173,7 +179,7 @@ export function TimePickerBottomSheet({
           </div>
         </div>
 
-        <div className="time-picker-sheet__actions mt-3 grid grid-cols-2 gap-2">
+        <div className="time-picker-sheet__actions">
           <button
             type="button"
             className="time-picker-sheet__button time-picker-sheet__button--cancel"
@@ -199,5 +205,5 @@ export function TimePickerBottomSheet({
     </div>
   );
 
-  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
+  return typeof document !== "undefined" ? createPortal(content, portalTarget ?? document.body) : content;
 }

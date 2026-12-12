@@ -1,6 +1,7 @@
+import { useAuthStore } from "../stores/useAuthStore";
+import { captureAuthSession, isCurrentAuthSession } from "./authSession";
 export type BackendConnectivityState = "online" | "offline";
 const AUTH_EXPIRED_EVENT_NAME = "focus-hybrid-auth-expired";
-const AUTH_EXPIRED_NOTIFY_COOLDOWN_MS = 1200;
 const BACKEND_OFFLINE_CONFIRMATION_COUNT = 5;
 const BACKEND_OFFLINE_CONFIRMATION_WINDOW_MS = 60000;
 
@@ -11,7 +12,6 @@ type BackendConnectivityListener = (
 
 let backendConnectivityState: BackendConnectivityState = "online";
 const listeners = new Set<BackendConnectivityListener>();
-let lastAuthExpiredNotifiedAt = 0;
 let backendFailureCount = 0;
 let firstBackendFailureAt = 0;
 
@@ -61,12 +61,6 @@ function notifyAuthExpired() {
     return;
   }
 
-  const now = Date.now();
-  if (now - lastAuthExpiredNotifiedAt < AUTH_EXPIRED_NOTIFY_COOLDOWN_MS) {
-    return;
-  }
-
-  lastAuthExpiredNotifiedAt = now;
   window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT_NAME));
 }
 
@@ -147,12 +141,21 @@ export function isBackendAvailabilityError(error: unknown) {
 }
 
 export async function fetchWithBackendStatus(input: RequestInfo | URL, init?: RequestInit) {
+  const session = captureAuthSession();
+  const requestAuth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization");
+  const belongsToSession = () => isCurrentAuthSession(session) && (!requestAuth || requestAuth === `Bearer ${useAuthStore.getState().token}`);
   try {
     const response = await fetch(input, init);
+    if (!belongsToSession()) return response;
 
     if (response.status === 401) {
       markBackendOnline();
-      notifyAuthExpired();
+      // 화면 구독 여부와 무관하게 요청을 보낸 세션만 종료한다.
+      // clearAuth로 세대가 바뀌므로 동시에 도착한 이전 세대의 401은 무시된다.
+      if (requestAuth && belongsToSession() && useAuthStore.getState().token) {
+        useAuthStore.getState().clearAuth();
+        notifyAuthExpired();
+      }
       return response;
     }
 
@@ -164,7 +167,7 @@ export async function fetchWithBackendStatus(input: RequestInfo | URL, init?: Re
 
     return response;
   } catch (error) {
-    if (isLikelyBackendOfflineError(error)) {
+    if (belongsToSession() && isLikelyBackendOfflineError(error)) {
       markBackendOffline();
     }
     throw error;

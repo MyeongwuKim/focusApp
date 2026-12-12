@@ -35,6 +35,7 @@ type ConfirmStore = {
   openConfirm: (options: ConfirmOptions) => Promise<ConfirmValue | null>;
   closeWithResult: (value: ConfirmValue | null) => void;
   completeClose: () => void;
+  clearRequests: () => void;
 };
 
 const requestQueue: ConfirmRequest[] = [];
@@ -104,6 +105,12 @@ export const useConfirmStore = create<ConfirmStore>((set, get) => ({
     }
 
     set({ active: { ...active, closing: true, result: value } });
+  },
+  /** 로그인 세대가 바뀌면 이전 계정의 표시/대기 중인 확인 요청을 취소한다. */
+  clearRequests: () => {
+    const pending = requestQueue.splice(0);
+    set({ active: null });
+    pending.forEach(request => request.resolve(null));
   },
   completeClose: () => {
     const active = get().active;

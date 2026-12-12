@@ -1,0 +1,131 @@
+.daylo-carry {
+  border-top:1px solid var(--daylo-stroke);
+  padding-top:18px;
+  overflow-wrap:anywhere;
+}
+.daylo-carry h3 { font:var(--daylo-type-section); letter-spacing:var(--daylo-track-heading); margin:0 0 6px; }
+.daylo-carry-list .daylo-carry-item {
+  display:flex;
+  align-items:center;
+  gap:20px;
+  padding:0 0 0 2px;
+  min-height:48px;
+  cursor:pointer;
+}
+.daylo-carry-title {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex:1;
+  min-width:0;
+  align-self:stretch;
+  padding:10px 0;
+  font:var(--daylo-type-task);
+  letter-spacing:var(--daylo-track-text);
+  border-bottom:1px solid var(--daylo-stroke);
+}
+.daylo-carry-check { position:relative; flex:none; display:grid; place-items:center; width:24px; height:24px; }
+.daylo-carry-check input[type=checkbox] {
+  appearance:none;
+  margin:0;
+  width:100%;
+  height:100%;
+  border-radius:50%;
+  border:1.5px solid var(--daylo-control);
+  cursor:pointer;
+  transition:background-color 160ms, border-color 160ms;
+}
+.daylo-carry-check input:checked { border-color:var(--daylo-primary); background:var(--daylo-primary); }
+.daylo-carry-check svg {
+  position:absolute;
+  width:68%;
+  height:68%;
+  color:var(--daylo-on-primary);
+  stroke-width:3;
+  pointer-events:none;
+  transform:scale(0);
+  transition:transform 180ms var(--daylo-ease);
+}
+.daylo-carry-check input:checked + svg { transform:scale(1); }
+.daylo-carry-item:has(input:disabled) { color:var(--daylo-muted); cursor:default; }
+.daylo-carry small,.daylo-carry p { font:var(--daylo-type-note); color:var(--daylo-muted); }
+.daylo-carry small { margin-left:auto; flex:none; }
+.daylo-carry p { padding:8px 0; }
+.daylo-carry .daylo-carry-open,.daylo-carry-sheet .daylo-primary-button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  margin-left:auto;
+  min-height:44px;
+  color:var(--daylo-primary-ink);
+  font:var(--daylo-type-body);
+  font-weight:var(--daylo-weight-action);
+}
+.daylo-carry .daylo-carry-open svg,.daylo-carry-sheet .daylo-primary-button svg { width:20px; height:20px; }
+.daylo-carry-sheet {
+  width:min(100%,560px);
+  max-width:100%;
+  max-height:90vh;
+  max-height:90dvh;
+  margin:auto auto 0;
+  padding:0;
+  border:0;
+  border-radius:24px 24px 0 0;
+  background:var(--daylo-surface);
+  color:var(--daylo-text);
+  animation:daylo-sheet-in 260ms var(--daylo-ease);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.daylo-carry-sheet::backdrop { background:var(--daylo-scrim); }
+.daylo-carry-content { display:flex; flex-direction:column; padding:2px 20px calc(16px + var(--app-safe-area-bottom,0px)); }
+.daylo-carry-content .daylo-sheet-grabber { margin:-8px 0 -8px; }
+.daylo-carry-content header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:6px; }
+.daylo-carry-content h2 { font:var(--daylo-type-section); letter-spacing:var(--daylo-track-heading); }
+.daylo-carry-content header button { color:var(--daylo-primary-ink); min-height:44px; font:var(--daylo-type-menu); font-weight:var(--daylo-weight-action); }
+.daylo-carry-content .daylo-carry-check { width:28px; height:28px; }
+.daylo-carry-content .daylo-carry-title { min-height:52px; }
+.daylo-carry-content .daylo-destination { display:grid; gap:14px; margin:14px 0 20px; }
+.daylo-carry-content .daylo-destination label { display:grid; gap:6px; color:var(--daylo-muted); font:var(--daylo-type-label); }
+.daylo-carry-content label > span:has(input[type=date]),.daylo-carry-content label > span:has(select) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  position:relative;
+  border:1px solid var(--daylo-stroke);
+  border-radius:10px;
+  min-height:46px;
+  padding:0 14px;
+  color:var(--daylo-text);
+  font:var(--daylo-type-body);
+  font-weight:var(--daylo-weight-medium);
+}
+.daylo-carry-content .daylo-destination label svg { width:22px; height:22px; pointer-events:none; margin-left:auto; }
+.daylo-carry-content .daylo-destination :is(input,select) {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  margin:0;
+  background:transparent;
+  appearance:none;
+  padding:0 42px 0 14px;
+  cursor:pointer;
+  font:inherit;
+}
+.daylo-carry-content input[type=date] { opacity:0; }
+.daylo-carry-content input::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; }
+.daylo-carry-content .daylo-destination label > span:focus-within { outline:2px solid var(--daylo-primary); outline-offset:2px; }
+.daylo-carry-note {
+  display:flex;
+  align-items:center;
+  gap:20px;
+  padding:14px 22px;
+  border-radius:12px;
+  background:color-mix(in srgb,var(--daylo-accent) 65%,var(--daylo-surface));
+  font:var(--daylo-type-menu);
+}
+.daylo-carry-note svg { width:32px; height:32px; flex:none; color:var(--daylo-primary); stroke-width:1.5; }
+.daylo-carry-content [role=alert] { color:var(--daylo-error); }
+.daylo-carry-sheet .daylo-primary-button { width:100%; min-height:52px; border-radius:12px; color:var(--daylo-on-primary); font:var(--daylo-type-heading); }

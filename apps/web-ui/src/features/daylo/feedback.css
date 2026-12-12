@@ -1,0 +1,168 @@
+/* 로그인과 body 포털에서도 프리셋과 같은 표면, 서체, 동작을 사용한다. */
+.toast-layer, .confirm-overlay, .action-sheet-overlay {
+  position:fixed;
+  inset:0;
+  display:flex;
+  justify-content:center;
+  font:var(--daylo-type-label);
+  letter-spacing:var(--daylo-track-text);
+  color:var(--daylo-text);
+  overflow-wrap:anywhere;
+  word-break:keep-all;
+}
+.toast-layer {
+  z-index:60;
+  top:auto;
+  bottom:calc(96px + var(--app-safe-area-bottom,0px));
+  padding-inline:16px;
+  pointer-events:none;
+}
+body:has(.action-sheet-overlay,.todo-focus-sheet-overlay,.daylo-thinking-sheet,.daylo-focus-overlay,.confirm-overlay) .toast-layer {
+  z-index:130;
+  inset:calc(max(env(safe-area-inset-top),var(--native-safe-area-inset-top,0px)) + 12px) 0 auto;
+}
+.toast-stack { width:min(100%,460px); display:flex; flex-direction:column; gap:8px; }
+.toast-card {
+  pointer-events:auto;
+  display:grid;
+  grid-template-columns:20px minmax(0,1fr) 44px;
+  gap:10px;
+  align-items:center;
+  border-radius:var(--style-button-radius);
+  border:var(--style-border-width) solid var(--daylo-stroke);
+  background:var(--daylo-surface) var(--style-texture);
+  box-shadow:0 6px 24px rgb(35 35 43 / 12%);
+  padding:5px 4px 5px 16px;
+  animation:feedback-rise 240ms var(--style-spring) both;
+}
+.toast-card--leaving { animation:feedback-leave 160ms ease-in both; }
+.toast-card__icon-wrap { color:var(--daylo-primary-ink); }
+.toast-card--error .toast-card__icon-wrap { color:var(--daylo-error); }
+.toast-card__text { padding-block:6px; }
+.toast-card__title { margin:0 0 2px; font:var(--daylo-type-menu); font-weight:var(--style-weight); }
+.toast-card__message { margin:0; max-height:25dvh; overflow:auto; }
+.toast-card__title + .toast-card__message { color:var(--daylo-muted); }
+.toast-card__close,.todo-focus-sheet__close,.daylo-focus-surface button[aria-label] {
+  display:grid; place-items:center; width:44px; height:44px; color:var(--daylo-muted);
+  background:none; border:0; border-radius:var(--style-button-radius);
+}
+.confirm-overlay,.action-sheet-overlay {
+  background:var(--daylo-scrim);
+  animation:feedback-dim 180ms ease-out both;
+}
+.confirm-overlay { z-index:70; align-items:center; padding:16px; }
+.confirm-overlay--leaving { animation:feedback-fade 160ms ease-in both; }
+.confirm-modal,.daylo-focus-surface {
+  width:min(100%,358px);
+  padding:24px 20px 20px;
+  border-radius:var(--style-page-radius);
+  color:var(--daylo-text);
+  background-color:var(--daylo-surface);
+  max-height:calc(100dvh - 48px);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.confirm-modal { text-align:center; animation:feedback-dialog 210ms var(--daylo-ease) both; }
+.confirm-modal--leaving { animation:feedback-leave 160ms ease-in both; }
+.confirm-modal__title,.action-sheet-panel__title,.todo-focus-sheet__title,.daylo-focus-surface h3 {
+  margin:0; font:var(--daylo-type-heading); letter-spacing:var(--daylo-track-heading);
+}
+.confirm-modal__message,.action-sheet-panel__message {
+  margin:6px 0 0;
+  font:var(--daylo-type-label);
+  color:var(--daylo-muted);
+  white-space:pre-line;
+}
+.confirm-modal__actions,.time-picker-sheet__actions,.todo-focus-sheet__actions,.daylo-focus-actions {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:22px;
+}
+.confirm-modal__actions:has(:only-child),.confirm-modal__actions:has(:nth-child(3)) {
+  grid-template-columns:1fr;
+}
+.daylo-focus-actions { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.confirm-modal__actions .confirm-modal__button,.time-picker-sheet__actions .time-picker-sheet__button,
+.todo-focus-sheet__actions .todo-focus-sheet__button,.daylo-focus-surface .daylo-focus-actions button {
+  display:flex; align-items:center; justify-content:center;
+  min-width:0; height:auto; min-height:48px; padding:10px 6px;
+  font:var(--daylo-type-menu); font-weight:var(--daylo-weight-action);
+  white-space:normal; text-wrap:balance;
+  color:var(--daylo-text); background:var(--daylo-canvas);
+  border:0; border-radius:var(--style-button-radius); box-shadow:none; text-shadow:none;
+}
+.confirm-modal__button[data-tone=primary],.time-picker-sheet__actions .time-picker-sheet__button--apply,
+.todo-focus-sheet__button[data-tone=primary],.daylo-focus-surface .daylo-focus-actions .btn-primary {
+  background:var(--daylo-primary); color:var(--daylo-on-primary);
+}
+.confirm-modal__button[data-tone=danger] { background:var(--daylo-error); color:var(--color-error-content); }
+.action-sheet-overlay { z-index:68; align-items:flex-end; }
+.action-sheet-overlay--leaving { animation:feedback-fade 200ms ease-in both; }
+.action-sheet-panel,.todo-focus-sheet {
+  position:relative;
+  width:min(560px,100%);
+  max-height:min(85dvh,42rem);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  border-radius:var(--style-page-radius) var(--style-page-radius) 0 0;
+  padding:12px var(--style-pad) calc(16px + var(--app-safe-area-bottom,0px));
+  background-color:var(--daylo-surface);
+  color:var(--daylo-text);
+}
+.action-sheet-panel {
+  animation:daylo-sheet-in 240ms var(--daylo-ease);
+  transition:transform 200ms ease-in;
+}
+.action-sheet-panel--leaving { animation:none; transform:translateY(100%); }
+.action-sheet-panel__handle,.todo-focus-sheet::before,.daylo-sheet-grabber span,.daylo-capture-head::before {
+  display:block; width:36px; height:4px; border-radius:8px;
+  background:color-mix(in srgb,var(--daylo-control) 48%,var(--daylo-surface));
+}
+.action-sheet-panel__handle,.todo-focus-sheet::before { content:""; margin:0 auto 18px; }
+.action-sheet-panel__items { margin-top:12px; }
+.action-sheet-panel__item {
+  display:block; width:100%; min-height:54px; padding:12px 4px;
+  text-align:left; border-radius:var(--style-input-radius);
+  color:var(--daylo-text); transition:background-color 140ms ease;
+}
+.action-sheet-panel__item-label { display:flex; align-items:center; gap:14px; font:var(--daylo-type-menu); }
+.action-sheet-panel__item-icon { display:inline-flex; font-size:20px; color:var(--daylo-muted); }
+.action-sheet-panel__item-description { color:var(--daylo-muted); font:var(--daylo-type-note); margin:3px 0 0; }
+.action-sheet-panel__item:has(.action-sheet-panel__item-icon) .action-sheet-panel__item-description { margin-left:34px; }
+.action-sheet-panel__item + .action-sheet-panel__item {
+  position:relative;
+}
+.action-sheet-panel__item + .action-sheet-panel__item::before {
+  content:""; position:absolute; inset:0 4px auto; height:1px; background:var(--daylo-stroke);
+}
+.action-sheet-panel__item:has(.action-sheet-panel__item-icon)::before { left:38px; }
+.action-sheet-panel__item[data-tone=danger] { color:var(--daylo-error); }
+.action-sheet-panel__item[data-tone=primary] { color:var(--daylo-primary-ink); }
+.action-sheet-panel__item[data-tone=muted] { color:var(--daylo-muted); }
+.action-sheet-panel__item:not([data-tone=default]) .action-sheet-panel__item-icon { color:inherit; }
+.action-sheet-panel__item:disabled { opacity:.45; }
+.action-sheet-panel__item:enabled:active,.toast-card__close:active { background:var(--daylo-accent); }
+.todo-focus-sheet-overlay { background:var(--daylo-scrim); }
+.todo-focus-sheet__input,.daylo-focus-surface input {
+  min-height:48px; padding:10px 12px; font:var(--daylo-type-body); font-family:var(--daylo-numbers);
+  background:var(--daylo-canvas); border:1px solid var(--daylo-stroke); border-radius:var(--style-input-radius);
+}
+.time-picker-sheet__selection {
+  transform:translateY(-50%); background:var(--daylo-accent); border-radius:var(--style-input-radius);
+}
+.time-picker-wheel-grid .time-picker-wheel-highlight-wrapper { background:transparent; }
+.time-picker-wheel-option,.time-picker-wheel-highlight-item {
+  display:flex; align-items:center; justify-content:center;
+  font:500 1.25rem/1.2 var(--daylo-numbers); font-variant-numeric:tabular-nums;
+  color:var(--daylo-muted);
+}
+.time-picker-wheel-highlight-item { font-weight:600; color:var(--daylo-primary-ink); }
+@keyframes feedback-leave { to {opacity:0;transform:translateY(5px)} }
+@keyframes feedback-fade { to {opacity:0} }
+@keyframes feedback-rise { from {opacity:0;transform:translateY(12px)} to {opacity:1;transform:none} }
+@keyframes feedback-dim { from {opacity:0} to {opacity:1} }
+@keyframes feedback-dialog { from {opacity:0;transform:scale(.97)} to {opacity:1;transform:none} }
+/* 닫기 완료 이벤트는 모션 감소 환경에서도 전달한다. */
+@media (prefers-reduced-motion:reduce) {
+  .toast-card,.confirm-overlay,.confirm-modal,.action-sheet-overlay,.action-sheet-panel {
+    animation-duration:1ms; transition-duration:1ms;
+  }
+}

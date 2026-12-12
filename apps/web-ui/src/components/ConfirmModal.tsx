@@ -1,5 +1,6 @@
 import { Button } from "./ui/Button";
 import { useConfirmStore } from "../stores";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 
 function toneVariant(tone: "primary" | "neutral" | "danger" = "neutral") {
   if (tone === "primary") {
@@ -15,6 +16,7 @@ export function ConfirmModal() {
   const active = useConfirmStore((state) => state.active);
   const closeWithResult = useConfirmStore((state) => state.closeWithResult);
   const completeClose = useConfirmStore((state) => state.completeClose);
+  const panelRef = useDialogFocus(active?.id, Boolean(active?.closeOnBackdrop), closeWithResult);
 
   if (!active) {
     return null;
@@ -23,7 +25,7 @@ export function ConfirmModal() {
   return (
     <div
       className={[
-        "confirm-overlay bg-base-300/35 backdrop-blur-[1px]",
+        "confirm-overlay",
         active.closing ? "confirm-overlay--leaving" : "",
       ].join(" ")}
       onPointerDown={(event) => {
@@ -34,11 +36,12 @@ export function ConfirmModal() {
           closeWithResult(null);
         }
       }}
-      aria-hidden="true"
     >
       <section
+        ref={panelRef}
+        tabIndex={-1}
         className={[
-          "confirm-modal border border-base-300 bg-base-100 text-base-content shadow-2xl",
+          "confirm-modal",
           active.closing ? "confirm-modal--leaving" : "",
         ].join(" ")}
         role="dialog"
@@ -53,9 +56,9 @@ export function ConfirmModal() {
           }
         }}
       >
-        <h2 className="confirm-modal__title text-center text-base-content">{active.title}</h2>
+        <h2 className="confirm-modal__title">{active.title}</h2>
         {active.message ? (
-          <p className="confirm-modal__message text-center text-base-content/75">{active.message}</p>
+          <p className="confirm-modal__message">{active.message}</p>
         ) : null}
         <div className="confirm-modal__actions">
           {active.buttons.map((button, index) => (
@@ -63,7 +66,7 @@ export function ConfirmModal() {
               key={`${button.label}-${index}`}
               variant={toneVariant(button.tone)}
               data-tone={button.tone ?? "neutral"}
-              className="confirm-modal__button h-10 min-h-10 rounded-xl px-4"
+              className="confirm-modal__button"
               onClick={() => closeWithResult(button.value ?? button.label)}
             >
               {button.label}

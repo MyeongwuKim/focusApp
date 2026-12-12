@@ -53,6 +53,7 @@ function buildMonthlyLog(done: boolean): MonthlyLogSnapshot {
         taskId: "task-1",
         titleSnapshot: "할일 1",
         content: "할일 1",
+        deviationSeconds: 0,
         done,
         order: 0,
       },

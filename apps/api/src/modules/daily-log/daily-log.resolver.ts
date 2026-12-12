@@ -1,8 +1,12 @@
 import { gql } from "graphql-tag";
+import { GraphQLError } from "graphql";
+import type { DailyLog } from "@prisma/client";
+import { normalizeDatePages } from "./daily-log.pages.js";
 import type { GraphQLContext } from "../../graphql/context.js";
-import { DailyLogRepository } from "./daily-log.repository.js";
-import { DailyLogService } from "./daily-log.service.js";
-import { rethrowMappedGraphQLError } from "../../common/utils/graphql-error.js";
+import { DailyLogRepository, isDailyLogConflict } from "./daily-log.repository.js";
+import { DailyLogService, type MovePageTodosInput } from "./daily-log.service.js";
+import { getBearerToken } from "../../common/auth/session.js";
+import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
 import { requireUserId } from "../../common/utils/require-user-id.js";
 import { refreshReminderScheduleForUser } from "../notification-batch/notification-reminder-schedule.js";
 import { env } from "../../config/env.js";
@@ -10,6 +14,7 @@ import { env } from "../../config/env.js";
 export const dailyLogTypeDefs = gql`
   type TodoItem {
     id: ID!
+    pageId: ID
     taskId: ID
     titleSnapshot: String
     content: String!
@@ -27,6 +32,14 @@ export const dailyLogTypeDefs = gql`
     muteReminderDateKey: String
   }
 
+  type DailyPage {
+    id: ID!
+    order: Int!
+    createdAt: String!
+    todoCount: Int!
+    doneCount: Int!
+  }
+
   type DailyLog {
     id: ID!
     userId: ID!
@@ -34,6 +47,8 @@ export const dailyLogTypeDefs = gql`
     monthKey: String!
     memo: String
     todos: [TodoItem!]!
+    pages: [DailyPage!]!
+    revision: Int!
     restAccumulatedSeconds: Int!
     restStartedAt: String
     todoCount: Int!
@@ -104,6 +119,23 @@ export const dailyLogTypeDefs = gql`
     targetFocusMinutes: Int
   }
 
+  input CreateTodoPageInput { dateKey: String! }
+  input DeleteTodoPageInput { dateKey: String!, pageId: ID! }
+  input ReorderTodoPagesInput { dateKey: String!, pageIds: [ID!]! }
+  input ReorderPageTodosInput { dateKey: String!, pageId: ID!, todoIds: [ID!]! }
+  input MovePageTodosInput {
+    dateKey: String!
+    sourcePageId: ID!
+    targetPageId: ID
+    todoIds: [ID!]!
+    beforeTodoId: ID
+    expectedRevision: Int!
+    targetOrderIds: [ID!]
+    removeEmptySource: Boolean
+  }
+  input AddTodoToPageInput { dateKey: String!, pageId: ID, content: String! }
+  input UpdateTodoContentInput { dateKey: String!, todoId: ID!, content: String! }
+
   extend type Query {
     dailyLog(dateKey: String!): DailyLog
     dailyLogsByMonth(monthKey: String!): [DailyLog!]!
@@ -134,12 +166,19 @@ export const dailyLogTypeDefs = gql`
     unmuteTodoReminder(input: TodoActionInput!): DailyLog!
     startRestSession(input: RestSessionInput!): DailyLog!
     stopRestSession(input: RestSessionInput!): DailyLog!
+    createTodoPage(input: CreateTodoPageInput!): DailyLog!
+    deleteTodoPage(input: DeleteTodoPageInput!): DailyLog!
+    reorderTodoPages(input: ReorderTodoPagesInput!): DailyLog!
+    reorderPageTodos(input: ReorderPageTodosInput!): DailyLog!
+    movePageTodos(input: MovePageTodosInput!): DailyLog!
+    addTodoToPage(input: AddTodoToPageInput!): DailyLog!
+    updateTodoContent(input: UpdateTodoContentInput!): DailyLog!
   }
 `;
 
 function buildService(context: GraphQLContext) {
   const repository = new DailyLogRepository(context.prisma);
-  return new DailyLogService(repository, env.NOTIFICATION_BATCH_TIMEZONE);
+  return new DailyLogService(repository, env.NOTIFICATION_BATCH_TIMEZONE, env.DAYLO_RENEWAL_ENABLED);
 }
 
 function toISOStringOrNull(value: Date | null) {
@@ -154,10 +193,19 @@ const dailyLogErrorMapping = {
   TODO_NOT_IN_PROGRESS: { message: "진행 중인 할일이 아니에요." },
   TODO_NOT_DONE: { message: "완료된 할일만 수정할 수 있어요." },
   INVALID_TODO_ORDER_IDS: { message: "정렬할 할일 목록이 올바르지 않아요." },
+  INVALID_PAGE_MOVE: { message: "이동할 할 일과 대상 페이지를 확인해 주세요." },
   INVALID_ACTUAL_FOCUS_SECONDS: { message: "집중 시간이 올바르지 않아요." },
   INVALID_SCHEDULED_START_AT: { message: "시작 예정 시간이 올바르지 않아요." },
   INVALID_TARGET_FOCUS_MINUTES: { message: "목표 집중 시간은 1분 이상으로 설정해 주세요." },
   SCHEDULE_MUST_BE_FUTURE_FOR_TODAY: { message: "오늘 일정은 현재 시각 이후로만 설정할 수 있어요." },
+  DAILY_LOG_CONFLICT: { message: "다른 곳에서 변경된 내용이 있어요. 다시 시도해 주세요.", code: "CONFLICT" },
+  PAGE_NOT_FOUND: { message: "페이지를 찾을 수 없어요." },
+  PAGE_HAS_ACTIVE_TODO: { message: "집중 중인 할 일을 먼저 종료해 주세요." },
+  INVALID_PAGE_ORDER_IDS: { message: "정렬할 페이지 목록이 올바르지 않아요." },
+  INVALID_TODO_CONTENT: { message: "할 일을 160자 이내로 입력해 주세요." },
+  INVALID_DATE_KEY: { message: "날짜 형식이 올바르지 않아요." },
+  DAYLO_RENEWAL_DISABLED: { message: "새 기능을 아직 사용할 수 없어요.", code: "FEATURE_DISABLED" },
+  UNAUTHORIZED: { message: "로그인이 필요해요.", code: "UNAUTHORIZED" },
   TASK_NOT_FOUND: { message: "태스크를 찾을 수 없어요." },
 };
 
@@ -194,387 +242,70 @@ export const dailyLogResolvers = {
     },
   },
   Mutation: {
-    upsertDailyLog: async (
-      _parent: unknown,
-      args: {
-        input: { dateKey: string; memo?: string | null };
-      },
-      context: GraphQLContext
-    ) => {
-      const service = buildService(context);
-      const userId = getUserId(context);
-      const result = await service.upsertDailyLog({
-        userId,
-        dateKey: args.input.dateKey,
-        memo: args.input.memo,
-      });
-      await refreshReminderScheduleForUser({
-        prisma: context.prisma,
-        userId,
-        timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-      });
-      return result;
-    },
-    addTodo: async (
-      _parent: unknown,
-      args: {
-        input: {
-          dateKey: string;
-          content: string;
-          taskId?: string | null;
-          order?: number | null;
-        };
-      },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.addTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          content: args.input.content,
-          taskId: args.input.taskId,
-          order: args.input.order,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    addTodos: async (
-      _parent: unknown,
-      args: {
-        input: {
-          dateKey: string;
-          items: Array<{
-            content: string;
-            taskId?: string | null;
-            scheduledStartAt?: string | null;
-          }>;
-        };
-      },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.addTodos({
-          userId,
-          dateKey: args.input.dateKey,
-          items: args.input.items,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    startTodo: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.startTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    pauseTodo: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.pauseTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    resumeTodo: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.resumeTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    completeTodo: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.completeTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    resetTodo: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.resetTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    deleteTodo: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.deleteTodo({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    reorderTodos: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoIds: string[] } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.reorderTodos({
-          userId,
-          dateKey: args.input.dateKey,
-          todoIds: args.input.todoIds,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    updateTodoActualFocus: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string; actualFocusSeconds: number } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.updateTodoActualFocusSeconds({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-          actualFocusSeconds: args.input.actualFocusSeconds,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    updateTodoSchedule: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string; scheduledStartAt: string | null } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.updateTodoSchedule({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-          scheduledStartAt: args.input.scheduledStartAt,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    updateTodoTargetFocus: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string; targetFocusMinutes: number | null } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        return await service.updateTodoTargetFocus({
-          userId: getUserId(context),
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-          targetFocusMinutes: args.input.targetFocusMinutes ?? null,
-        });
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    muteTodoReminderToday: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.muteTodoReminderToday({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    unmuteTodoReminder: async (
-      _parent: unknown,
-      args: { input: { dateKey: string; todoId: string } },
-      context: GraphQLContext
-    ) => {
-      try {
-        const service = buildService(context);
-        const userId = getUserId(context);
-        const result = await service.unmuteTodoReminder({
-          userId,
-          dateKey: args.input.dateKey,
-          todoId: args.input.todoId,
-        });
-        await refreshReminderScheduleForUser({
-          prisma: context.prisma,
-          userId,
-          timezone: env.NOTIFICATION_BATCH_TIMEZONE,
-        });
-        return result;
-      } catch (error) {
-        rethrowMappedGraphQLError(error, dailyLogErrorMapping);
-      }
-    },
-    startRestSession: async (
-      _parent: unknown,
-      args: { input: { dateKey: string } },
-      context: GraphQLContext
-    ) => {
-      const service = buildService(context);
-      return service.startRestSession({
-        userId: getUserId(context),
-        dateKey: args.input.dateKey,
-      });
-    },
-    stopRestSession: async (
-      _parent: unknown,
-      args: { input: { dateKey: string } },
-      context: GraphQLContext
-    ) => {
-      const service = buildService(context);
-      return service.stopRestSession({
-        userId: getUserId(context),
-        dateKey: args.input.dateKey,
-      });
-    },
+    createTodoPage: async (_parent: unknown, args: { input: { dateKey: string } }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.createTodoPage({ ...args.input, userId })),
+    deleteTodoPage: async (_parent: unknown, args: { input: { dateKey: string; pageId: string } }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.deleteTodoPage({ ...args.input, userId })),
+    reorderTodoPages: async (_parent: unknown, args: { input: { dateKey: string; pageIds: string[] } }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.reorderTodoPages({ ...args.input, userId })),
+    reorderPageTodos: async (_parent: unknown, args: { input: { dateKey: string; pageId: string; todoIds: string[] } }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.reorderPageTodos({ ...args.input, userId })),
+    movePageTodos: async (_parent: unknown, args: { input: MovePageTodosInput }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.movePageTodos({ ...args.input, userId })),
+    addTodoToPage: async (_parent: unknown, args: { input: { dateKey: string; pageId?: string | null; content: string } }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.addTodoToPage({ ...args.input, userId })),
+    updateTodoContent: async (_parent: unknown, args: { input: { dateKey: string; todoId: string; content: string } }, context: GraphQLContext) =>
+      runPageMutation(context, (service, userId) => service.updateTodoContent({ ...args.input, userId })),
+
+    upsertDailyLog: async (_parent: unknown, args: { input: { dateKey: string; memo?: string | null } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.upsertDailyLog({ ...args.input, userId })),
+    addTodo: async (_parent: unknown, args: { input: { dateKey: string; content: string; taskId?: string | null; order?: number | null } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.addTodo({ ...args.input, userId })),
+    addTodos: async (_parent: unknown, args: { input: { dateKey: string; items: Array<{ content: string; taskId?: string | null; scheduledStartAt?: string | null }> } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.addTodos({ ...args.input, userId })),
+    startTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.startTodo({ ...args.input, userId })),
+    pauseTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.pauseTodo({ ...args.input, userId })),
+    resumeTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.resumeTodo({ ...args.input, userId })),
+    completeTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.completeTodo({ ...args.input, userId })),
+    resetTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.resetTodo({ ...args.input, userId })),
+    deleteTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.deleteTodo({ ...args.input, userId })),
+    reorderTodos: async (_parent: unknown, args: { input: { dateKey: string; todoIds: string[] } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.reorderTodos({ ...args.input, userId })),
+    updateTodoActualFocus: async (_parent: unknown, args: { input: { dateKey: string; todoId: string; actualFocusSeconds: number } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.updateTodoActualFocusSeconds({ ...args.input, userId })),
+    updateTodoSchedule: async (_parent: unknown, args: { input: { dateKey: string; todoId: string; scheduledStartAt: string | null } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.updateTodoSchedule({ ...args.input, userId })),
+    updateTodoTargetFocus: async (_parent: unknown, args: { input: { dateKey: string; todoId: string; targetFocusMinutes: number | null } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.updateTodoTargetFocus({ ...args.input, targetFocusMinutes: args.input.targetFocusMinutes ?? null, userId }), false),
+    muteTodoReminderToday: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.muteTodoReminderToday({ ...args.input, userId })),
+    unmuteTodoReminder: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.unmuteTodoReminder({ ...args.input, userId })),
+    startRestSession: async (_parent: unknown, args: { input: { dateKey: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.startRestSession({ ...args.input, userId }), false),
+    stopRestSession: async (_parent: unknown, args: { input: { dateKey: string } }, context: GraphQLContext) =>
+      runDateMutation(context, (service, userId) => service.stopRestSession({ ...args.input, userId }), false),
+  },
+  DailyPage: {
+    createdAt: (parent: { createdAt: Date }) => parent.createdAt.toISOString(),
   },
   DailyLog: {
+    revision: (parent: DailyLog) => parent.revision ?? 0,
+    todos: (parent: DailyLog) => normalizeDatePages(parent).todos,
+    pages: (parent: DailyLog) => {
+      const state = normalizeDatePages(parent);
+      return state.pages.map((page) => ({
+        ...page,
+        todoCount: state.todos.filter((todo) => todo.pageId === page.id).length,
+        doneCount: state.todos.filter((todo) => todo.pageId === page.id && todo.done).length,
+      }));
+    },
     createdAt: (parent: { createdAt: Date }) => parent.createdAt.toISOString(),
     updatedAt: (parent: { updatedAt: Date }) => parent.updatedAt.toISOString(),
     restStartedAt: (parent: { restStartedAt: Date | null }) => toISOStringOrNull(parent.restStartedAt),
@@ -593,4 +324,59 @@ export const dailyLogResolvers = {
 
 function getUserId(context: GraphQLContext) {
   return requireUserId(context);
+}
+
+/** 저장 이후 알림 일정 재계산의 실패가 이미 성공한 날짜 변경을 취소한 것처럼 보이지 않게 한다. */
+async function refreshReminderAfterCommit(context: GraphQLContext, userId: string) {
+  try {
+    await refreshReminderScheduleForUser({ prisma: context.prisma, userId, timezone: env.NOTIFICATION_BATCH_TIMEZONE });
+  } catch {
+    context.request.log.warn("Reminder schedule refresh failed after daily-log commit");
+  }
+}
+
+/** 레거시 Swift·Web 호출도 현재 세션과 날짜 쓰기를 동일 transaction에서 보호한다. */
+async function runDateMutation(
+  context: GraphQLContext, mutate: (service: DailyLogService, userId: string) => Promise<DailyLog>,
+  refreshReminders = true, requireRenewal = false,
+) {
+  try {
+    const userId = getUserId(context);
+    if (requireRenewal && !env.DAYLO_RENEWAL_ENABLED) throw new Error("DAYLO_RENEWAL_DISABLED");
+    const sessionToken = getBearerToken(context.request);
+    if (!sessionToken) throw new Error("UNAUTHORIZED");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await context.prisma.$transaction(async (tx) => {
+          await assertAuthenticatedWrite(tx, { userId, sessionToken });
+          return mutate(new DailyLogService(new DailyLogRepository(tx), env.NOTIFICATION_BATCH_TIMEZONE, env.DAYLO_RENEWAL_ENABLED, false), userId);
+        });
+        if (refreshReminders) await refreshReminderAfterCommit(context, userId);
+        return result;
+      } catch (error) {
+        if (!isDailyLogConflict(error)) throw error;
+        if (attempt === 2) throw new Error("DAILY_LOG_CONFLICT");
+      }
+    }
+    throw new Error("DAILY_LOG_CONFLICT");
+  } catch (error) {
+    throwDailyLogError(error, context);
+  }
+}
+
+async function runPageMutation(
+  context: GraphQLContext, mutate: (service: DailyLogService, userId: string) => Promise<DailyLog>,
+) {
+  return runDateMutation(context, mutate, true, true);
+}
+
+/** 저장 오류가 사용자 기록의 제목·내용·원본 DB 쿼리를 노출하지 않도록 고정된 코드만 반환한다. */
+function throwDailyLogError(error: unknown, context: GraphQLContext): never {
+  const code = error instanceof GraphQLError ? error.extensions.code : error instanceof Error ? error.message : null;
+  const mapping = dailyLogErrorMapping as Record<string, { message: string; code?: string }>;
+  if (typeof code === "string" && Object.hasOwn(mapping, code)) {
+    throw new GraphQLError(mapping[code].message, { extensions: { code: mapping[code].code ?? "BAD_USER_INPUT" } });
+  }
+  context.request.log.warn({ requestId: context.request.id, errorCode: "DAILY_LOG_ERROR" }, "daily log operation failed");
+  throw new GraphQLError("할 일을 처리하지 못했어요. 다시 시도해 주세요.", { extensions: { code: "DAILY_LOG_ERROR" } });
 }

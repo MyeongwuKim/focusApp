@@ -1,3 +1,4 @@
+import { assertCurrentAuthSession, captureAuthSession, isCurrentAuthSession, type AuthSessionSnapshot } from "../../api/authSession";
 import type { QueryClient } from "@tanstack/react-query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -49,6 +50,7 @@ type DailyLogMutationCacheSnapshot = {
 };
 type DailyLogMutationContext = {
   dateKey: string;
+  session: AuthSessionSnapshot;
   syncMonthCache: boolean;
   snapshot: DailyLogMutationCacheSnapshot;
 };
@@ -61,8 +63,12 @@ function toMonthlySnapshot(payload: DailyLogDetail, previous?: MonthlyLogSnapsho
     dateKey: payload.dateKey,
     monthKey: payload.dateKey.slice(0, 7),
     memo: payload.memo,
+    restAccumulatedSeconds: payload.restAccumulatedSeconds,
+    restStartedAt: payload.restStartedAt,
     todoCount: orderedTodos.length,
     doneCount: orderedTodos.filter((todo) => todo.done).length,
+    ...(payload.pages ? { pages: payload.pages } : {}),
+    ...(payload.revision !== undefined ? { revision: payload.revision } : {}),
     previewTodos: orderedTodos.map((todo) => todo.content).slice(0, 3),
     todos: orderedTodos.map((todo) => ({
       id: todo.id,
@@ -71,6 +77,12 @@ function toMonthlySnapshot(payload: DailyLogDetail, previous?: MonthlyLogSnapsho
       content: todo.content,
       done: todo.done,
       order: todo.order,
+      startedAt: todo.startedAt,
+      pausedAt: todo.pausedAt,
+      completedAt: todo.completedAt,
+      deviationSeconds: todo.deviationSeconds,
+      ...(todo.pageId !== undefined ? {pageId: todo.pageId} : {}),
+      ...(todo.actualFocusSeconds !== undefined ? {actualFocusSeconds: todo.actualFocusSeconds} : {}),
     })),
   };
 }
@@ -512,11 +524,13 @@ async function applyOptimisticDailyLogMutation<TInput extends DailyLogMutationIn
     optimisticUpdater?: (payload: DailyLogDetail, input: TInput) => DailyLogDetail;
   }
 ): Promise<DailyLogMutationContext> {
+  const session = captureAuthSession();
   await cancelDailyLogQueries(queryClient, input.dateKey, options.syncMonthCache);
-
+  if (!isCurrentAuthSession(session)) throw new DOMException("Login session changed", "AbortError");
   const snapshot = captureDailyLogMutationSnapshot(queryClient, input.dateKey, options.syncMonthCache);
   const basePayload = snapshot.dailyLogByDate ?? snapshot.statsDailyDetail;
-  if (basePayload && options.optimisticUpdater) {
+  // 페이지 기반 작업은 revision으로 서버가 확인한 상태를 반영한다. 낙관적 배열 교체와 외부 mutation이 경쟁하지 않게 한다.
+  if (basePayload && basePayload.revision === undefined && options.optimisticUpdater) {
     const optimisticPayload = options.optimisticUpdater(cloneDailyLogDetail(basePayload), input);
     syncDailyLogDetailCaches(queryClient, optimisticPayload);
     if (options.syncMonthCache) {
@@ -526,6 +540,7 @@ async function applyOptimisticDailyLogMutation<TInput extends DailyLogMutationIn
 
   return {
     dateKey: input.dateKey,
+    session,
     syncMonthCache: options.syncMonthCache,
     snapshot,
   };
@@ -539,19 +554,21 @@ function useOptimisticDailyLogMutation<TInput extends DailyLogMutationInputBase>
 }) {
   const queryClient = useQueryClient();
   const syncMonthCache = options.syncMonthCache ?? false;
+  const renderSession = captureAuthSession();
 
   return useMutation<DailyLogDetail, unknown, TInput, DailyLogMutationContext>({
-    mutationFn: options.mutationFn,
-    onMutate: async (input) =>
-      applyOptimisticDailyLogMutation(queryClient, input, {
-        syncMonthCache,
-        optimisticUpdater: options.optimisticUpdater,
-      }),
+    mutationFn: (input) => { assertCurrentAuthSession(renderSession); return options.mutationFn(input); },
+    onMutate: async (input) => {
+      assertCurrentAuthSession(renderSession);
+      return applyOptimisticDailyLogMutation(queryClient, input, {syncMonthCache, optimisticUpdater: options.optimisticUpdater});
+    },
     onError: (_error, _input, context) => {
-      if (!context) {
+      if (!context || !isCurrentAuthSession(context.session)) {
         return;
       }
-      restoreDailyLogMutationSnapshot(queryClient, context);
+      const current = queryClient.getQueryData<DailyLogDetail | null>(dailyLogByDateQueryKey(context.dateKey));
+      if (current?.revision === undefined) restoreDailyLogMutationSnapshot(queryClient, context);
+      else void queryClient.invalidateQueries({queryKey: dailyLogByDateQueryKey(context.dateKey), exact: true});
       void queryClient.invalidateQueries({
         queryKey: statsDailyDetailQueryKey(context.dateKey),
         exact: true,
@@ -566,6 +583,7 @@ function useOptimisticDailyLogMutation<TInput extends DailyLogMutationInputBase>
       }
     },
     onSuccess: (data, input, context) => {
+      if (!context || !isCurrentAuthSession(context.session)) return;
       applyDailyLogMutationCacheSync(queryClient, data, {
         syncMonthCache,
       });
@@ -579,7 +597,16 @@ function applyDailyLogMutationCacheSync(
   payload: DailyLogDetail,
   options?: { syncMonthCache?: boolean }
 ) {
+  // 앞서 시작된 서버 응답이나 레거시 Swift snapshot으로 최신 페이지 포함 데이터를 덮어쓰지 않는다.
+  const existing = queryClient.getQueryData<DailyLogDetail | null>(dailyLogByDateQueryKey(payload.dateKey));
+  const stats = queryClient.getQueryData<DailyLogDetail | null>(statsDailyDetailQueryKey(payload.dateKey));
+  const newestRevision = Math.max(existing?.revision ?? -1, stats?.revision ?? -1);
+  if (newestRevision >= 0 && (payload.revision === undefined || payload.revision < newestRevision)) {
+    void queryClient.invalidateQueries({ queryKey: dailyLogByDateQueryKey(payload.dateKey), exact: true });
+    return;
+  }
   syncDailyLogDetailCaches(queryClient, payload);
+  if (payload.revision !== undefined) void queryClient.invalidateQueries({queryKey:["daylo-page-completion"]});
 
   if (options?.syncMonthCache) {
     syncDailyLogsByMonthCache(queryClient, payload);
@@ -608,17 +635,22 @@ export async function syncExternalDailyLogPayload(
   payload: DailyLogDetailPayload,
   options?: { syncMonthCache?: boolean }
 ) {
+  const session = captureAuthSession();
   const syncMonthCache = options?.syncMonthCache ?? true;
   await cancelDailyLogQueries(queryClient, payload.dateKey, syncMonthCache);
+  if (!isCurrentAuthSession(session)) return;
   applyDailyLogMutationCacheSync(queryClient, payload, { syncMonthCache });
 }
 
 export function useUpsertDailyLogMemoMutation(dateKey: string) {
   const queryClient = useQueryClient();
 
+  const renderSession = captureAuthSession();
   return useMutation({
-    mutationFn: (memo: string) => upsertDailyLogMemo({ dateKey, memo }),
-    onSuccess: (data) => {
+    mutationFn: (memo: string) => {assertCurrentAuthSession(renderSession);return upsertDailyLogMemo({ dateKey, memo });},
+    onMutate: () => {assertCurrentAuthSession(renderSession);return renderSession;},
+    onSuccess: (data, _memo, session) => {
+      if (!session || !isCurrentAuthSession(session)) return;
       const updatedDateKey = data.dateKey;
       const updatedMemo = data.memo ?? null;
       const monthKey = updatedDateKey.slice(0, 7);

@@ -1,0 +1,86 @@
+import { useSortableItem } from "../../hooks/useSortableItem";
+import { useId } from "react";
+import { FiCheck, FiPause, FiPlay } from "react-icons/fi";
+import type { DailyLogTodo } from "../../api/dailyLogApi";
+import { DayloPageComplete, DayloPageHeading } from "./DayloPageChrome";
+import type { TaskItem } from "../todo/types";
+
+function timeLabel(item: TaskItem, todo?: DailyLogTodo) {
+  if (item.startedAt && (item.status === "in_progress" || item.status === "paused")) {
+    const endMs = todo?.pausedAt ? Date.parse(todo.pausedAt) : Date.now();
+    const seconds = Math.max(0, Math.floor((endMs - item.startedAt) / 1000) - (item.deviationSeconds ?? 0));
+    return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+  if (item.status === "done" && item.completedDurationMs) return `집중 ${Math.round(item.completedDurationMs / 60000)}분`;
+  if (item.scheduledStartAt !== null) return new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false }).format(item.scheduledStartAt);
+  return null;
+}
+
+type Props = {
+  item: TaskItem;
+  todo?: DailyLogTodo;
+  disabled: boolean;
+  sortable: boolean;
+  selected?: boolean;
+  onSelect: () => void;
+  canFocus: boolean;
+  onCheck: () => void;
+  onFocus: () => void;
+  onMenu: () => void;
+};
+
+/** 실제 할 일 행을 표시하며 Flow의 도착 위치와 접근성 포커스가 참조할 안정적인 ID를 제공한다. */
+export function DayloTaskRow({ item, todo, disabled, sortable, selected, onSelect, canFocus, onCheck, onFocus, onMenu }: Props) {
+  const canDrag = sortable && !disabled;
+  const { setNodeRef, setActivatorNodeRef, style, isDragging, attributes, listeners } = useSortableItem({
+    id: item.id, disabled: !canDrag, stylePreset: "elevateOnDrag",
+  });
+  const done = item.status === "done";
+  const running = item.status === "in_progress";
+  const timeId = useId();
+  const time = timeLabel(item, todo);
+  return (
+    <div ref={setNodeRef} style={style} data-selected={selected} data-dragging={isDragging} tabIndex={-1} data-daylo-todo-id={item.id} className={`daylo-task-row ${done ? "is-done" : ""}`}>
+      {selected !== undefined ? (
+        <button className="daylo-check daylo-select" aria-label={`${item.label} 선택`} aria-pressed={selected} disabled={disabled} onClick={onSelect}>
+          <span>{selected && <FiCheck />}</span>
+        </button>
+      ) : <button className={`daylo-check ${done ? "is-done" : ""}`} role="checkbox" aria-checked={done} aria-label={`${item.label} ${done ? "완료 취소" : "완료"}`} disabled={disabled} onClick={onCheck}>
+        <span>{done && <FiCheck />}</span>
+      </button>}
+      <button ref={setActivatorNodeRef} className="daylo-task-detail" aria-label={selected === undefined ? `${item.label} 메뉴` : item.label} aria-haspopup={selected === undefined ? "dialog" : undefined} aria-pressed={selected}
+        aria-describedby={[time && timeId, canDrag && attributes["aria-describedby"]].filter(Boolean).join(" ") || undefined}
+        disabled={disabled} onClick={selected === undefined ? onMenu : onSelect} {...listeners}
+        onKeyDown={event => { if (selected === undefined && event.code === "Space") listeners?.onKeyDown?.(event); }}>
+        <span className="daylo-task-title" data-daylo-todo-title>{item.label}</span>
+        {time && <span className="daylo-task-time" id={timeId}>{running ? "집중 중 · " : item.status === "paused" ? "일시정지 · " : ""}{time}</span>}
+      </button>
+      {(running || item.status === "paused") && canFocus && selected === undefined && (
+        <button className={`daylo-icon-button ${running ? "daylo-active-control" : ""}`} aria-label={`${item.label} ${running ? "집중 일시정지" : "집중 재개"}`} onClick={onFocus}>
+          {running ? <FiPause /> : <FiPlay />}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 전환 중에만 렌더링되는 이웃 페이지 미리보기. 조작 버튼과 Flow 포커스 대상은 포함하지 않는다. */
+export function DayloPagePreview({ number, items }: { number: number; items: TaskItem[] }) {
+  const done = items.filter(item => item.status === "done").length;
+  return (
+    <div className="daylo-page daylo-page-preview" aria-hidden="true" inert>
+      <DayloPageHeading number={number} done={done} total={items.length} />
+      <div className="daylo-task-list">
+        {items.map(item => (
+          <div key={item.id} className={`daylo-task-row ${item.status === "done" ? "is-done" : ""}`}>
+            <span className={`daylo-check ${item.status === "done" ? "is-done" : ""}`}>
+              <span>{item.status === "done" && <FiCheck />}</span>
+            </span>
+            <span className="daylo-task-title">{item.label}</span>
+          </div>
+        ))}
+      </div>
+      {done > 0 && done === items.length && <DayloPageComplete />}
+    </div>
+  );
+}

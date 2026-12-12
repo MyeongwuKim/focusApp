@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DailyLogRepository, type TodoItemRecord } from "./daily-log.repository.js";
+import { assertSameIds, isPageComplete, normalizeDatePages, orderTodosByPages } from "./daily-log.pages.js";
 
 interface BaseInput {
   userId: string;
@@ -30,6 +31,17 @@ interface ReorderTodosInput extends BaseInput {
   todoIds: string[];
 }
 
+export interface MovePageTodosInput {
+  dateKey: string;
+  sourcePageId: string;
+  targetPageId?: string | null;
+  todoIds: string[];
+  beforeTodoId?: string | null;
+  expectedRevision: number;
+  targetOrderIds?: string[] | null;
+  removeEmptySource?: boolean | null;
+}
+
 interface RestSessionInput extends BaseInput {}
 
 interface UpdateTodoActualFocusInput extends BaseInput {
@@ -50,7 +62,9 @@ interface UpdateTodoTargetFocusInput extends BaseInput {
 export class DailyLogService {
   constructor(
     private readonly repository: DailyLogRepository,
-    private readonly timezone = "Asia/Seoul"
+    private readonly timezone = "Asia/Seoul",
+    private readonly recordPageCompletionEvents = true,
+    private readonly retryConflicts = true
   ) {}
 
   getDailyLog(userId: string, dateKey: string) {
@@ -92,121 +106,45 @@ export class DailyLogService {
   }
 
   upsertDailyLog(input: BaseInput & { memo?: string | null }) {
-    return this.repository.upsertDailyLog({
+    return this.retryWrite(() => this.repository.upsertDailyLog({
       userId: input.userId,
       dateKey: input.dateKey,
       monthKey: getMonthKey(input.dateKey),
       memo: input.memo
-    });
+    }));
   }
 
   async addTodo(input: AddTodoInput) {
-    const log = await this.repository.upsertDailyLog({
-      userId: input.userId,
-      dateKey: input.dateKey,
-      monthKey: getMonthKey(input.dateKey)
-    });
+    return this.retryWrite(async () => {
+      const log = await this.repository.upsertDailyLog({
+        userId: input.userId,
+        dateKey: input.dateKey,
+        monthKey: getMonthKey(input.dateKey)
+      });
 
-    let linkedTaskTitle: string | null = null;
-    if (input.taskId) {
-      const linkedTask = await this.repository.findTaskById(input.userId, input.taskId);
-      if (!linkedTask) {
-        throw new Error("TASK_NOT_FOUND");
-      }
-      linkedTaskTitle = linkedTask.title;
-    }
-
-    const createdAt = new Date();
-    const todo: TodoItemRecord = {
-      id: randomUUID(),
-      taskId: input.taskId ?? null,
-      titleSnapshot: linkedTaskTitle,
-      content: input.content,
-      done: false,
-      order: input.order ?? log.todos.length,
-      createdAt,
-      startedAt: null,
-      scheduledStartAt: null,
-      targetFocusMinutes: null,
-      pausedAt: null,
-      completedAt: null,
-      deviationSeconds: 0,
-      resumeCount: 0,
-      actualFocusSeconds: null,
-      muteReminderDateKey: null,
-    };
-
-    const nextTodos = [...log.todos, todo];
-    const nextLog = await this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
-
-    if (input.taskId) {
-      await this.repository.updateTaskLastUsedAt(input.userId, input.taskId, createdAt);
-    }
-
-    return nextLog;
-  }
-
-  async addTodos(input: AddTodosInput) {
-    const log = await this.repository.upsertDailyLog({
-      userId: input.userId,
-      dateKey: input.dateKey,
-      monthKey: getMonthKey(input.dateKey)
-    });
-
-    const uniqueTaskIds = Array.from(
-      new Set(
-        input.items
-          .map((item) => item.taskId ?? null)
-          .filter((taskId): taskId is string => typeof taskId === "string" && taskId.length > 0)
-      )
-    );
-
-    const taskById = new Map<string, { id: string; title: string }>();
-    if (uniqueTaskIds.length > 0) {
-      const tasks = await this.repository.findTasksByIds(input.userId, uniqueTaskIds);
-      for (const task of tasks) {
-        taskById.set(task.id, { id: task.id, title: task.title });
-      }
-    }
-
-    const existingTaskIdSet = new Set(
-      log.todos
-        .map((todo) => todo.taskId ?? null)
-        .filter((taskId): taskId is string => typeof taskId === "string" && taskId.length > 0)
-    );
-    const existingContentSet = new Set(
-      log.todos.map((todo) => todo.content.trim().toLowerCase()).filter((content) => content.length > 0)
-    );
-
-    const createdAt = new Date();
-    const appendedTodos: TodoItemRecord[] = [];
-    for (const item of input.items) {
-      const content = item.content.trim();
-      if (!content) {
-        continue;
+      let linkedTaskTitle: string | null = null;
+      if (input.taskId) {
+        const linkedTask = await this.repository.findTaskById(input.userId, input.taskId);
+        if (!linkedTask) {
+          throw new Error("TASK_NOT_FOUND");
+        }
+        linkedTaskTitle = linkedTask.title;
       }
 
-      const normalizedContent = content.toLowerCase();
-      const rawTaskId = item.taskId ?? null;
-      const taskId = rawTaskId && taskById.has(rawTaskId) ? rawTaskId : null;
-
-      if (taskId && existingTaskIdSet.has(taskId)) {
-        continue;
-      }
-      if (!taskId && existingContentSet.has(normalizedContent)) {
-        continue;
-      }
-
-      appendedTodos.push({
+      const state = normalizeDatePages(log);
+      const createdAt = new Date();
+      const pages = state.pages.length ? state.pages : [{ id: randomUUID(), order: 0, createdAt }];
+      const todo: TodoItemRecord = {
+        pageId: pages[0].id,
         id: randomUUID(),
-        taskId,
-        titleSnapshot: taskId ? taskById.get(taskId)?.title ?? null : null,
-        content,
+        taskId: input.taskId ?? null,
+        titleSnapshot: linkedTaskTitle,
+        content: input.content,
         done: false,
-        order: log.todos.length + appendedTodos.length,
+        order: input.order ?? nextTodoOrder(state.todos),
         createdAt,
         startedAt: null,
-        scheduledStartAt: parseScheduledStartAt(item.scheduledStartAt),
+        scheduledStartAt: null,
         targetFocusMinutes: null,
         pausedAt: null,
         completedAt: null,
@@ -214,463 +152,741 @@ export class DailyLogService {
         resumeCount: 0,
         actualFocusSeconds: null,
         muteReminderDateKey: null,
+      };
+
+      const nextTodos = pages.length > 1
+        ? orderTodosByPages(pages, [...state.todos, todo])
+        : [...state.todos, todo];
+      const nextLog = await this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log, pages);
+
+      if (input.taskId) {
+        await this.repository.updateTaskLastUsedAt(input.userId, input.taskId, createdAt);
+      }
+
+      return nextLog;
+    });
+  }
+
+  async addTodos(input: AddTodosInput) {
+    return this.retryWrite(async () => {
+      const log = await this.repository.upsertDailyLog({
+        userId: input.userId,
+        dateKey: input.dateKey,
+        monthKey: getMonthKey(input.dateKey)
       });
 
-      if (taskId) {
-        existingTaskIdSet.add(taskId);
-      } else {
-        existingContentSet.add(normalizedContent);
+      const uniqueTaskIds = Array.from(
+        new Set(
+          input.items
+            .map((item) => item.taskId ?? null)
+            .filter((taskId): taskId is string => typeof taskId === "string" && taskId.length > 0)
+        )
+      );
+
+      const taskById = new Map<string, { id: string; title: string }>();
+      if (uniqueTaskIds.length > 0) {
+        const tasks = await this.repository.findTasksByIds(input.userId, uniqueTaskIds);
+        for (const task of tasks) {
+          taskById.set(task.id, { id: task.id, title: task.title });
+        }
       }
-    }
 
-    if (appendedTodos.length === 0) {
-      return log;
-    }
+      const existingTaskIdSet = new Set(
+        log.todos
+          .map((todo) => todo.taskId ?? null)
+          .filter((taskId): taskId is string => typeof taskId === "string" && taskId.length > 0)
+      );
+      const existingContentSet = new Set(
+        log.todos.map((todo) => todo.content.trim().toLowerCase()).filter((content) => content.length > 0)
+      );
 
-    const nextLog = await this.repository.replaceTodos(input.userId, input.dateKey, [
-      ...log.todos,
-      ...appendedTodos
-    ]);
+      const state = normalizeDatePages(log);
+      const createdAt = new Date();
+      const pages = state.pages.length ? state.pages : [{ id: randomUUID(), order: 0, createdAt }];
+      const appendedTodos: TodoItemRecord[] = [];
+      for (const item of input.items) {
+        const content = item.content.trim();
+        if (!content) {
+          continue;
+        }
 
-    await Promise.all(
-      Array.from(
-        new Set(appendedTodos.map((todo) => todo.taskId ?? null).filter((taskId): taskId is string => Boolean(taskId)))
-      ).map((taskId) => this.repository.updateTaskLastUsedAt(input.userId, taskId, createdAt))
-    );
+        const normalizedContent = content.toLowerCase();
+        const rawTaskId = item.taskId ?? null;
+        const taskId = rawTaskId && taskById.has(rawTaskId) ? rawTaskId : null;
 
-    return nextLog;
+        if (taskId && existingTaskIdSet.has(taskId)) {
+          continue;
+        }
+        if (!taskId && existingContentSet.has(normalizedContent)) {
+          continue;
+        }
+
+        appendedTodos.push({
+          pageId: pages[0].id,
+          id: randomUUID(),
+          taskId,
+          titleSnapshot: taskId ? taskById.get(taskId)?.title ?? null : null,
+          content,
+          done: false,
+          order: nextTodoOrder(state.todos) + appendedTodos.length,
+          createdAt,
+          startedAt: null,
+          scheduledStartAt: parseScheduledStartAt(item.scheduledStartAt),
+          targetFocusMinutes: null,
+          pausedAt: null,
+          completedAt: null,
+          deviationSeconds: 0,
+          resumeCount: 0,
+          actualFocusSeconds: null,
+          muteReminderDateKey: null,
+        });
+
+        if (taskId) {
+          existingTaskIdSet.add(taskId);
+        } else {
+          existingContentSet.add(normalizedContent);
+        }
+      }
+
+      if (appendedTodos.length === 0) {
+        return log;
+      }
+
+      const allTodos = [...state.todos, ...appendedTodos];
+      const nextLog = await this.repository.replaceTodos(
+        input.userId, input.dateKey, pages.length > 1 ? orderTodosByPages(pages, allTodos) : allTodos, log, pages,
+      );
+
+      await Promise.all(
+        Array.from(
+          new Set(appendedTodos.map((todo) => todo.taskId ?? null).filter((taskId): taskId is string => Boolean(taskId)))
+        ).map((taskId) => this.repository.updateTaskLastUsedAt(input.userId, taskId, createdAt))
+      );
+
+      return nextLog;
+    });
   }
 
   async startTodo(input: CompleteTodoInput) {
-    if (isFutureDateKey(input.dateKey, new Date(), this.timezone)) {
-      throw new Error("FUTURE_TODO_CANNOT_START");
-    }
+    return this.retryWrite(async () => {
+      if (isFutureDateKey(input.dateKey, new Date(), this.timezone)) {
+        throw new Error("FUTURE_TODO_CANNOT_START");
+      }
 
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
-    if (hasAnotherInProgressTodo(log.todos, input.todoId)) {
-      throw new Error("ANOTHER_TODO_ALREADY_IN_PROGRESS");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
+      if (hasAnotherInProgressTodo(log.todos, input.todoId)) {
+        throw new Error("ANOTHER_TODO_ALREADY_IN_PROGRESS");
+      }
 
-    const nextTodos = [...log.todos];
-    const targetTodo = nextTodos[targetIndex];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      done: false,
-      startedAt: targetTodo.startedAt ?? new Date(),
-      scheduledStartAt: null,
-      pausedAt: null,
-      completedAt: null,
-      actualFocusSeconds: null
-    };
+      const nextTodos = [...log.todos];
+      const targetTodo = nextTodos[targetIndex];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        done: false,
+        startedAt: targetTodo.startedAt ?? new Date(),
+        scheduledStartAt: null,
+        pausedAt: null,
+        completedAt: null,
+        actualFocusSeconds: null
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async pauseTodo(input: CompleteTodoInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    const targetTodo = log.todos[targetIndex];
-    if (targetTodo.done) {
-      throw new Error("TODO_NOT_IN_PROGRESS");
-    }
-    if (!targetTodo.startedAt) {
-      throw new Error("TODO_NOT_IN_PROGRESS");
-    }
-    if (targetTodo.pausedAt) {
-      return log;
-    }
+      const targetTodo = log.todos[targetIndex];
+      if (targetTodo.done) {
+        throw new Error("TODO_NOT_IN_PROGRESS");
+      }
+      if (!targetTodo.startedAt) {
+        throw new Error("TODO_NOT_IN_PROGRESS");
+      }
+      if (targetTodo.pausedAt) {
+        return log;
+      }
 
-    const nextTodos = [...log.todos];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      pausedAt: new Date()
-    };
+      const nextTodos = [...log.todos];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        pausedAt: new Date()
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async resumeTodo(input: CompleteTodoInput) {
-    if (isFutureDateKey(input.dateKey, new Date(), this.timezone)) {
-      throw new Error("FUTURE_TODO_CANNOT_START");
-    }
+    return this.retryWrite(async () => {
+      if (isFutureDateKey(input.dateKey, new Date(), this.timezone)) {
+        throw new Error("FUTURE_TODO_CANNOT_START");
+      }
 
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
-    if (hasAnotherInProgressTodo(log.todos, input.todoId)) {
-      throw new Error("ANOTHER_TODO_ALREADY_IN_PROGRESS");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
+      if (hasAnotherInProgressTodo(log.todos, input.todoId)) {
+        throw new Error("ANOTHER_TODO_ALREADY_IN_PROGRESS");
+      }
 
-    const targetTodo = log.todos[targetIndex];
-    if (targetTodo.done) {
-      throw new Error("TODO_NOT_IN_PROGRESS");
-    }
-    if (!targetTodo.startedAt || !targetTodo.pausedAt) {
-      throw new Error("TODO_NOT_IN_PROGRESS");
-    }
+      const targetTodo = log.todos[targetIndex];
+      if (targetTodo.done) {
+        throw new Error("TODO_NOT_IN_PROGRESS");
+      }
+      if (!targetTodo.startedAt || !targetTodo.pausedAt) {
+        throw new Error("TODO_NOT_IN_PROGRESS");
+      }
 
-    const pausedSeconds = Math.max(
-      Math.floor((Date.now() - targetTodo.pausedAt.getTime()) / 1000),
-      0
-    );
+      const pausedSeconds = Math.max(
+        Math.floor((Date.now() - targetTodo.pausedAt.getTime()) / 1000),
+        0
+      );
 
-    const nextTodos = [...log.todos];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      pausedAt: null,
-      scheduledStartAt: null,
-      deviationSeconds: targetTodo.deviationSeconds + pausedSeconds,
-      resumeCount: Math.max(targetTodo.resumeCount ?? 0, 0) + 1,
-    };
+      const nextTodos = [...log.todos];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        pausedAt: null,
+        scheduledStartAt: null,
+        deviationSeconds: targetTodo.deviationSeconds + pausedSeconds,
+        resumeCount: Math.max(targetTodo.resumeCount ?? 0, 0) + 1,
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async completeTodo(input: CompleteTodoInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    const now = new Date();
-    const nextTodos = [...log.todos];
-    const targetTodo = nextTodos[targetIndex];
-    const pausedSeconds = targetTodo.pausedAt
-      ? Math.max(Math.floor((now.getTime() - targetTodo.pausedAt.getTime()) / 1000), 0)
-      : 0;
-    const startedAt = targetTodo.startedAt ?? now;
-    const totalElapsedSeconds = Math.max(
-      Math.floor((now.getTime() - startedAt.getTime()) / 1000),
-      0
-    );
-    const actualFocusSeconds = Math.max(
-      totalElapsedSeconds - (targetTodo.deviationSeconds + pausedSeconds),
-      0
-    );
+      const now = new Date();
+      const state = normalizeDatePages(log);
+      const nextTodos = [...state.todos];
+      const targetTodo = nextTodos[targetIndex];
+      if (targetTodo.done) return log;
+      const pausedSeconds = targetTodo.pausedAt
+        ? Math.max(Math.floor((now.getTime() - targetTodo.pausedAt.getTime()) / 1000), 0)
+        : 0;
+      const startedAt = targetTodo.startedAt ?? now;
+      const totalElapsedSeconds = Math.max(
+        Math.floor((now.getTime() - startedAt.getTime()) / 1000),
+        0
+      );
+      const actualFocusSeconds = Math.max(
+        totalElapsedSeconds - (targetTodo.deviationSeconds + pausedSeconds),
+        0
+      );
 
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      done: true,
-      startedAt,
-      scheduledStartAt: null,
-      pausedAt: null,
-      completedAt: now,
-      deviationSeconds: targetTodo.deviationSeconds + pausedSeconds,
-      actualFocusSeconds
-    };
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        done: true,
+        startedAt,
+        scheduledStartAt: null,
+        pausedAt: null,
+        completedAt: now,
+        deviationSeconds: targetTodo.deviationSeconds + pausedSeconds,
+        actualFocusSeconds
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      const pageId = targetTodo.pageId!;
+      const completion = this.recordPageCompletionEvents && !isPageComplete(state.todos, pageId) && isPageComplete(nextTodos, pageId)
+        ? { pageId, occurredAt: now, occurrenceDateKey: dateKeyInTimezone(now, this.timezone) }
+        : undefined;
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log, state.pages, completion);
+    });
   }
 
   async resetTodo(input: CompleteTodoInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    const targetTodo = log.todos[targetIndex];
-    if (
-      !targetTodo.done &&
-      !targetTodo.startedAt &&
-      !targetTodo.pausedAt &&
-      !targetTodo.completedAt &&
-      targetTodo.targetFocusMinutes === null &&
-      targetTodo.deviationSeconds === 0 &&
-      (targetTodo.resumeCount ?? 0) === 0 &&
-      targetTodo.actualFocusSeconds === null
-    ) {
-      return log;
-    }
+      const targetTodo = log.todos[targetIndex];
+      if (
+        !targetTodo.done &&
+        !targetTodo.startedAt &&
+        !targetTodo.pausedAt &&
+        !targetTodo.completedAt &&
+        targetTodo.targetFocusMinutes === null &&
+        targetTodo.deviationSeconds === 0 &&
+        (targetTodo.resumeCount ?? 0) === 0 &&
+        targetTodo.actualFocusSeconds === null
+      ) {
+        return log;
+      }
 
-    const nextTodos = [...log.todos];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      done: false,
-      startedAt: null,
-      targetFocusMinutes: null,
-      pausedAt: null,
-      completedAt: null,
-      deviationSeconds: 0,
-      resumeCount: 0,
-      actualFocusSeconds: null
-    };
+      const nextTodos = [...log.todos];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        done: false,
+        startedAt: null,
+        targetFocusMinutes: null,
+        pausedAt: null,
+        completedAt: null,
+        deviationSeconds: 0,
+        resumeCount: 0,
+        actualFocusSeconds: null
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async deleteTodo(input: CompleteTodoInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    const nextTodos = log.todos
-      .filter((todo) => todo.id !== input.todoId)
-      .map((todo, index) => ({
-        ...todo,
-        order: index,
-      }));
+      const nextTodos = log.todos
+        .filter((todo) => todo.id !== input.todoId)
+        .map((todo, index) => ({
+          ...todo,
+          order: index,
+        }));
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async reorderTodos(input: ReorderTodosInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const todoIds = input.todoIds;
-    const currentTodos = log.todos;
-    if (todoIds.length !== currentTodos.length) {
-      throw new Error("INVALID_TODO_ORDER_IDS");
-    }
-
-    const uniqueIds = new Set(todoIds);
-    if (uniqueIds.size !== todoIds.length) {
-      throw new Error("INVALID_TODO_ORDER_IDS");
-    }
-
-    const todoById = new Map(currentTodos.map((todo) => [todo.id, todo] as const));
-    const reorderedTodos = todoIds.map((todoId, index) => {
-      const targetTodo = todoById.get(todoId);
-      if (!targetTodo) {
+      const todoIds = input.todoIds;
+      const state = normalizeDatePages(log);
+      const currentTodos = state.todos;
+      if (todoIds.length !== currentTodos.length) {
         throw new Error("INVALID_TODO_ORDER_IDS");
       }
-      return {
-        ...targetTodo,
-        order: index,
-      };
-    });
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, reorderedTodos);
+      const uniqueIds = new Set(todoIds);
+      if (uniqueIds.size !== todoIds.length) {
+        throw new Error("INVALID_TODO_ORDER_IDS");
+      }
+
+      const todoById = new Map(currentTodos.map((todo) => [todo.id, todo] as const));
+      const reorderedTodos = todoIds.map((todoId, index) => {
+        const targetTodo = todoById.get(todoId);
+        if (!targetTodo) {
+          throw new Error("INVALID_TODO_ORDER_IDS");
+        }
+        return {
+          ...targetTodo,
+          order: index,
+        };
+      });
+
+      return this.repository.replaceTodos(input.userId, input.dateKey, orderTodosByPages(state.pages, reorderedTodos), log, state.pages);
+    });
   }
 
   async updateTodoActualFocusSeconds(input: UpdateTodoActualFocusInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    if (!Number.isFinite(input.actualFocusSeconds)) {
-      throw new Error("INVALID_ACTUAL_FOCUS_SECONDS");
-    }
-    const nextActualFocusSeconds = Math.max(Math.floor(input.actualFocusSeconds), 0);
+      if (!Number.isFinite(input.actualFocusSeconds)) {
+        throw new Error("INVALID_ACTUAL_FOCUS_SECONDS");
+      }
+      const nextActualFocusSeconds = Math.max(Math.floor(input.actualFocusSeconds), 0);
 
-    const nextTodos = [...log.todos];
-    const targetTodo = nextTodos[targetIndex];
-    if (!targetTodo.done) {
-      throw new Error("TODO_NOT_DONE");
-    }
+      const nextTodos = [...log.todos];
+      const targetTodo = nextTodos[targetIndex];
+      if (!targetTodo.done) {
+        throw new Error("TODO_NOT_DONE");
+      }
 
-    const startedAt = targetTodo.startedAt ?? targetTodo.completedAt ?? new Date();
-    const deviationSeconds = Math.max(targetTodo.deviationSeconds, 0);
-    const nextCompletedAt = new Date(
-      startedAt.getTime() + (nextActualFocusSeconds + deviationSeconds) * 1000
-    );
+      const startedAt = targetTodo.startedAt ?? targetTodo.completedAt ?? new Date();
+      const deviationSeconds = Math.max(targetTodo.deviationSeconds, 0);
+      const nextCompletedAt = new Date(
+        startedAt.getTime() + (nextActualFocusSeconds + deviationSeconds) * 1000
+      );
 
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      startedAt,
-      pausedAt: null,
-      completedAt: nextCompletedAt,
-      actualFocusSeconds: nextActualFocusSeconds
-    };
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        startedAt,
+        pausedAt: null,
+        completedAt: nextCompletedAt,
+        actualFocusSeconds: nextActualFocusSeconds
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async updateTodoSchedule(input: UpdateTodoScheduleInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
-
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
-
-    let nextScheduledStartAt: Date | null = null;
-    if (input.scheduledStartAt) {
-      nextScheduledStartAt = new Date(input.scheduledStartAt);
-      if (Number.isNaN(nextScheduledStartAt.getTime())) {
-        throw new Error("INVALID_SCHEDULED_START_AT");
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
       }
 
-      if (input.dateKey === getTodayDateKey() && nextScheduledStartAt.getTime() <= Date.now()) {
-        throw new Error("SCHEDULE_MUST_BE_FUTURE_FOR_TODAY");
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
       }
-    }
 
-    const nextTodos = [...log.todos];
-    const targetTodo = nextTodos[targetIndex];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      scheduledStartAt: nextScheduledStartAt,
-    };
+      let nextScheduledStartAt: Date | null = null;
+      if (input.scheduledStartAt) {
+        nextScheduledStartAt = new Date(input.scheduledStartAt);
+        if (Number.isNaN(nextScheduledStartAt.getTime())) {
+          throw new Error("INVALID_SCHEDULED_START_AT");
+        }
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+        if (input.dateKey === getTodayDateKey() && nextScheduledStartAt.getTime() <= Date.now()) {
+          throw new Error("SCHEDULE_MUST_BE_FUTURE_FOR_TODAY");
+        }
+      }
+
+      const nextTodos = [...log.todos];
+      const targetTodo = nextTodos[targetIndex];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        scheduledStartAt: nextScheduledStartAt,
+      };
+
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async updateTodoTargetFocus(input: UpdateTodoTargetFocusInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
-
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
-
-    let nextTargetFocusMinutes: number | null = null;
-    if (input.targetFocusMinutes !== null) {
-      if (!Number.isFinite(input.targetFocusMinutes)) {
-        throw new Error("INVALID_TARGET_FOCUS_MINUTES");
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
       }
-      nextTargetFocusMinutes = Math.floor(input.targetFocusMinutes);
-      if (nextTargetFocusMinutes < 1) {
-        throw new Error("INVALID_TARGET_FOCUS_MINUTES");
+
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
       }
-    }
 
-    const nextTodos = [...log.todos];
-    const targetTodo = nextTodos[targetIndex];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      targetFocusMinutes: nextTargetFocusMinutes,
-    };
+      let nextTargetFocusMinutes: number | null = null;
+      if (input.targetFocusMinutes !== null) {
+        if (!Number.isFinite(input.targetFocusMinutes)) {
+          throw new Error("INVALID_TARGET_FOCUS_MINUTES");
+        }
+        nextTargetFocusMinutes = Math.floor(input.targetFocusMinutes);
+        if (nextTargetFocusMinutes < 1) {
+          throw new Error("INVALID_TARGET_FOCUS_MINUTES");
+        }
+      }
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      const nextTodos = [...log.todos];
+      const targetTodo = nextTodos[targetIndex];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        targetFocusMinutes: nextTargetFocusMinutes,
+      };
+
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async muteTodoReminderToday(input: CompleteTodoInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    const todayDateKey = getTodayDateKey();
-    const nextTodos = [...log.todos];
-    const targetTodo = nextTodos[targetIndex];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      muteReminderDateKey: todayDateKey,
-    };
+      const todayDateKey = getTodayDateKey();
+      const nextTodos = [...log.todos];
+      const targetTodo = nextTodos[targetIndex];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        muteReminderDateKey: todayDateKey,
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async unmuteTodoReminder(input: CompleteTodoInput) {
-    const log = await this.repository.findByDate(input.userId, input.dateKey);
-    if (!log) {
-      throw new Error("DAILY_LOG_NOT_FOUND");
-    }
+    return this.retryWrite(async () => {
+      const log = await this.repository.findByDate(input.userId, input.dateKey);
+      if (!log) {
+        throw new Error("DAILY_LOG_NOT_FOUND");
+      }
 
-    const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
-    if (targetIndex < 0) {
-      throw new Error("TODO_NOT_FOUND");
-    }
+      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      if (targetIndex < 0) {
+        throw new Error("TODO_NOT_FOUND");
+      }
 
-    const targetTodo = log.todos[targetIndex];
-    if (!targetTodo.muteReminderDateKey) {
-      return log;
-    }
+      const targetTodo = log.todos[targetIndex];
+      if (!targetTodo.muteReminderDateKey) {
+        return log;
+      }
 
-    const nextTodos = [...log.todos];
-    nextTodos[targetIndex] = {
-      ...targetTodo,
-      muteReminderDateKey: null,
-    };
+      const nextTodos = [...log.todos];
+      nextTodos[targetIndex] = {
+        ...targetTodo,
+        muteReminderDateKey: null,
+      };
 
-    return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos);
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+    });
   }
 
   async startRestSession(input: RestSessionInput) {
-    const log = await this.repository.upsertDailyLog({
-      userId: input.userId,
-      dateKey: input.dateKey,
-      monthKey: getMonthKey(input.dateKey)
+    return this.retryWrite(async () => {
+      const log = await this.repository.upsertDailyLog({
+        userId: input.userId,
+        dateKey: input.dateKey,
+        monthKey: getMonthKey(input.dateKey)
+      });
+
+      if (log.restStartedAt) {
+        return log;
+      }
+
+      return this.repository.startRestSession(input.userId, input.dateKey, new Date(), log);
     });
-
-    if (log.restStartedAt) {
-      return log;
-    }
-
-    return this.repository.startRestSession(input.userId, input.dateKey, new Date());
   }
 
   async stopRestSession(input: RestSessionInput) {
-    const log = await this.repository.upsertDailyLog({
-      userId: input.userId,
-      dateKey: input.dateKey,
-      monthKey: getMonthKey(input.dateKey)
+    return this.retryWrite(async () => {
+      const log = await this.repository.upsertDailyLog({
+        userId: input.userId,
+        dateKey: input.dateKey,
+        monthKey: getMonthKey(input.dateKey)
+      });
+
+      if (!log.restStartedAt) {
+        return log;
+      }
+
+      const elapsedSeconds = Math.max(
+        Math.floor((Date.now() - log.restStartedAt.getTime()) / 1000),
+        0
+      );
+      const nextAccumulatedSeconds = log.restAccumulatedSeconds + elapsedSeconds;
+
+      return this.repository.stopRestSession(
+        input.userId,
+        input.dateKey,
+        nextAccumulatedSeconds,
+        log
+      );
     });
-
-    if (!log.restStartedAt) {
-      return log;
-    }
-
-    const elapsedSeconds = Math.max(
-      Math.floor((Date.now() - log.restStartedAt.getTime()) / 1000),
-      0
-    );
-    const nextAccumulatedSeconds = log.restAccumulatedSeconds + elapsedSeconds;
-
-    return this.repository.stopRestSession(
-      input.userId,
-      input.dateKey,
-      nextAccumulatedSeconds
-    );
   }
+
+  /** revision 충돌을 받으면 이전 배열을 재전송하지 않고 작업의 읽기·검증부터 다시 수행한다. */
+  private async retryWrite<T>(operation: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "DAILY_LOG_CONFLICT" || !this.retryConflicts || attempt >= 2) throw error;
+      }
+    }
+  }
+
+  /** 명시적으로 빈 페이지를 추가한다. 빈 날짜에 대한 일반 조회는 이 동작을 수행하지 않는다. */
+  createTodoPage(input: BaseInput) {
+    validateDateKey(input.dateKey);
+    return this.retryWrite(async () => {
+      const log = await this.repository.upsertDailyLog({ ...input, monthKey: getMonthKey(input.dateKey) });
+      const state = normalizeDatePages(log);
+      const pages = [...state.pages, { id: randomUUID(), order: (state.pages.at(-1)?.order ?? -1) + 1, createdAt: new Date() }];
+      return this.repository.replaceTodos(input.userId, input.dateKey, state.todos, log, pages);
+    });
+  }
+
+  /** 확인된 특정 페이지의 항목만 제거한다. 진행/일시정지된 집중 항목은 삭제하지 않는다. */
+  deleteTodoPage(input: BaseInput & { pageId: string }) {
+    validateDateKey(input.dateKey);
+    return this.retryWrite(async () => {
+      const log = await this.requireDate(input);
+      const state = normalizeDatePages(log);
+      if (!state.pages.some((page) => page.id === input.pageId)) throw new Error("PAGE_NOT_FOUND");
+      if (state.todos.some((todo) => todo.pageId === input.pageId && !todo.done && todo.startedAt)) {
+        throw new Error("PAGE_HAS_ACTIVE_TODO");
+      }
+      const pages = state.pages.filter((page) => page.id !== input.pageId).map((page, order) => ({ ...page, order }));
+      const todos = orderTodosByPages(pages, state.todos.filter((todo) => todo.pageId !== input.pageId));
+      return this.repository.replaceTodos(input.userId, input.dateKey, todos, log, pages);
+    });
+  }
+
+  /** 현재 날짜의 전체 페이지 ID 순서를 검증한 뒤 페이지와 flat todo 순서를 함께 바꾼다. */
+  reorderTodoPages(input: BaseInput & { pageIds: string[] }) {
+    validateDateKey(input.dateKey);
+    return this.retryWrite(async () => {
+      const log = await this.requireDate(input);
+      const state = normalizeDatePages(log);
+      assertSameIds(state.pages.map((page) => page.id), input.pageIds, "INVALID_PAGE_ORDER_IDS");
+      const byId = new Map(state.pages.map((page) => [page.id, page]));
+      const pages = input.pageIds.map((id, order) => ({ ...byId.get(id)!, order }));
+      return this.repository.replaceTodos(input.userId, input.dateKey, orderTodosByPages(pages, state.todos), log, pages);
+    });
+  }
+
+  /** 다른 페이지의 소속이나 순서에 영향을 주지 않고 지정 페이지의 항목만 재정렬한다. */
+  reorderPageTodos(input: BaseInput & { pageId: string; todoIds: string[] }) {
+    validateDateKey(input.dateKey);
+    return this.retryWrite(async () => {
+      const log = await this.requireDate(input);
+      const state = normalizeDatePages(log);
+      if (!state.pages.some((page) => page.id === input.pageId)) throw new Error("PAGE_NOT_FOUND");
+      const members = state.todos.filter((todo) => todo.pageId === input.pageId);
+      assertSameIds(members.map((todo) => todo.id), input.todoIds, "INVALID_TODO_ORDER_IDS");
+      const positions = new Map(input.todoIds.map((id, order) => [id, order]));
+      const todos = state.todos.map((todo) => todo.pageId === input.pageId ? { ...todo, order: positions.get(todo.id)! } : todo);
+      return this.repository.replaceTodos(input.userId, input.dateKey, orderTodosByPages(state.pages, todos), log, state.pages);
+    });
+  }
+
+  /** 드래그를 시작한 날짜 버전에서만 묶음을 옮기고 페이지와 할 일 순서를 함께 저장한다. */
+  async movePageTodos(input: MovePageTodosInput & BaseInput) {
+    validateDateKey(input.dateKey);
+    const log = await this.requireDate(input);
+    if ((log.revision ?? 0) !== input.expectedRevision) throw new Error("DAILY_LOG_CONFLICT");
+    const { pages, todos } = normalizeDatePages(log);
+    const { sourcePageId, beforeTodoId, todoIds, targetOrderIds, removeEmptySource } = input;
+    const targetPageId = input.targetPageId ?? randomUUID();
+    if (!pages.some(page => page.id === sourcePageId) ||
+        (input.targetPageId != null && !pages.some(page => page.id === targetPageId))) {
+      throw new Error("PAGE_NOT_FOUND");
+    }
+    if (sourcePageId === targetPageId || !todoIds.length ||
+        new Set(todos.map(todo => todo.id)).size !== todos.length) throw new Error("INVALID_PAGE_MOVE");
+
+    // 선택한 순서와 무관하게 화면에 보이던 상대 순서대로 삽입한다.
+    const selected = new Set(todoIds);
+    todos.sort((a, b) => a.order - b.order);
+    const moving = todos.filter(todo => todo.pageId === sourcePageId && selected.has(todo.id));
+    assertSameIds(moving.map(todo => todo.id), todoIds, "INVALID_PAGE_MOVE");
+    const destination = todos.filter(todo => todo.pageId === targetPageId);
+    const at = beforeTodoId == null ? destination.length : destination.findIndex(todo => todo.id === beforeTodoId);
+    if (at < 0) throw new Error("INVALID_PAGE_MOVE");
+    const order = [...destination.slice(0, at), ...moving, ...destination.slice(at)].map(todo => todo.id);
+    // 실행 취소 시 원래 페이지의 전체 ID 집합을 검증한 뒤 비연속 선택의 간격까지 복원한다.
+    if (targetOrderIds != null) {
+      if (input.targetPageId == null || beforeTodoId != null) throw new Error("INVALID_PAGE_MOVE");
+      assertSameIds(order, targetOrderIds, "INVALID_PAGE_MOVE");
+    }
+    const positions = new Map((targetOrderIds ?? order).map((id, index) => [id, index]));
+    const next = todos.map(todo => {
+      const index = positions.get(todo.id);
+      return index === undefined ? todo : { ...todo, pageId: targetPageId, order: index };
+    });
+    if (removeEmptySource) {
+      // 원래 순서를 복원하면서 마지막 장을 모두 비울 때만 그 장을 제거한다.
+      if (targetOrderIds == null || pages.at(-1)?.id !== sourcePageId || next.some(todo => todo.pageId === sourcePageId)) {
+        throw new Error("INVALID_PAGE_MOVE");
+      }
+      pages.pop();
+    } else if (input.targetPageId == null) {
+      pages.push({ id: targetPageId, order: (pages.at(-1)?.order ?? -1) + 1, createdAt: new Date() });
+    }
+    return this.repository.replaceTodos(input.userId, input.dateKey, orderTodosByPages(pages, next), log, pages);
+  }
+
+  /** AI 없이 제목을 작성해 선택 페이지에 추가한다. 페이지가 없는 날짜에서만 첫 페이지를 만든다. */
+  addTodoToPage(input: BaseInput & { pageId?: string | null; content: string }) {
+    validateDateKey(input.dateKey);
+    const content = validateContent(input.content);
+    return this.retryWrite(async () => {
+      const log = input.pageId != null
+        ? await this.repository.findByDate(input.userId, input.dateKey)
+        : await this.repository.upsertDailyLog({ userId: input.userId, dateKey: input.dateKey, monthKey: getMonthKey(input.dateKey) });
+      if (!log) throw new Error("PAGE_NOT_FOUND");
+      const state = normalizeDatePages(log);
+      const pageId = input.pageId ?? state.pages[0]?.id ?? randomUUID();
+      if (input.pageId != null && !state.pages.some((page) => page.id === input.pageId)) throw new Error("PAGE_NOT_FOUND");
+      const pages = state.pages.length ? state.pages : [{ id: pageId, order: 0, createdAt: new Date() }];
+      const todo: TodoItemRecord = {
+        id: randomUUID(), pageId, content, taskId: null, titleSnapshot: null,
+        done: false, order: nextTodoOrder(state.todos), createdAt: new Date(), startedAt: null,
+        scheduledStartAt: null, targetFocusMinutes: null, pausedAt: null, completedAt: null,
+        deviationSeconds: 0, resumeCount: 0, actualFocusSeconds: null, muteReminderDateKey: null,
+      };
+      return this.repository.replaceTodos(input.userId, input.dateKey, orderTodosByPages(pages, [...state.todos, todo]), log, pages);
+    });
+  }
+
+  /** 날짜의 할 일 제목만 수정한다. 원래 ID, Task 연결 및 집중·완료 기록은 유지한다. */
+  updateTodoContent(input: CompleteTodoInput & { content: string }) {
+    validateDateKey(input.dateKey);
+    const content = validateContent(input.content);
+    return this.retryWrite(async () => {
+      const log = await this.requireDate(input);
+      if (!log.todos.some((todo) => todo.id === input.todoId)) throw new Error("TODO_NOT_FOUND");
+      const todos = log.todos.map((todo) => todo.id === input.todoId ? { ...todo, content } : todo);
+      return this.repository.replaceTodos(input.userId, input.dateKey, todos, log);
+    });
+  }
+
+  private async requireDate(input: BaseInput) {
+    const log = await this.repository.findByDate(input.userId, input.dateKey);
+    if (!log) throw new Error("DAILY_LOG_NOT_FOUND");
+    return log;
+  }
+
 }
 
 function hasAnotherInProgressTodo(todos: TodoItemRecord[], excludeTodoId: string) {
@@ -683,7 +899,7 @@ function getMonthKey(dateKey: string) {
   return dateKey.slice(0, 7);
 }
 
-function isFutureDateKey(dateKey: string, now: Date, timezone: string) {
+function dateKeyInTimezone(now: Date, timezone: string) {
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
@@ -693,8 +909,11 @@ function isFutureDateKey(dateKey: string, now: Date, timezone: string) {
   const parts = formatter.formatToParts(now);
   const partValue = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
-  const todayKey = `${partValue("year")}-${partValue("month")}-${partValue("day")}`;
-  return dateKey > todayKey;
+  return `${partValue("year")}-${partValue("month")}-${partValue("day")}`;
+}
+
+function isFutureDateKey(dateKey: string, now: Date, timezone: string) {
+  return dateKey > dateKeyInTimezone(now, timezone);
 }
 
 function getTodayDateKey() {
@@ -715,4 +934,23 @@ function parseScheduledStartAt(value?: string | null) {
   }
 
   return parsed;
+}
+
+function validateDateKey(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("INVALID_DATE_KEY");
+  const date = new Date(value + "T00:00:00.000Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new Error("INVALID_DATE_KEY");
+  }
+}
+
+function validateContent(value: string) {
+  const content = value.trim();
+  if (!content || content.length > 160) throw new Error("INVALID_TODO_CONTENT");
+  return content;
+}
+
+/** 순서 값에 빈 구간이 있어도 새 할 일은 기존 목록의 마지막 순서 이후에 둔다. */
+function nextTodoOrder(todos: TodoItemRecord[]) {
+  return todos.reduce((latest, todo) => Math.max(latest, todo.order), -1) + 1;
 }

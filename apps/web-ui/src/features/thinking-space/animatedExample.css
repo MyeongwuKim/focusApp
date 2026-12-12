@@ -1,0 +1,43 @@
+.daylo-type-example {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  padding: 2px 0 16px;
+  font: var(--daylo-type-editor);
+  letter-spacing: var(--daylo-track-heading);
+  color: var(--daylo-muted);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .daylo-type-example[data-typing]::after {
+    content: "";
+    display: inline-block;
+    vertical-align: -.08em;
+    height: 1em;
+    width: 2px;
+    margin-right: -2px;
+    transform: translateX(1px);
+    border-radius: 1px;
+    background: var(--daylo-primary);
+    animation: daylo-example-caret 1s ease-in-out infinite;
+  }
+
+  .daylo-type-example[data-fading] {
+    animation-name: daylo-example-out;
+    animation-timing-function: ease-out;
+    animation-fill-mode: both;
+  }
+}
+
+@keyframes daylo-example-caret {
+  0%, 35%, 100% { opacity: 1; }
+  60%, 75% { opacity: 0; }
+}
+
+@keyframes daylo-example-out {
+  to { opacity: 0; filter: blur(3px); }
+}

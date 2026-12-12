@@ -73,28 +73,32 @@ test("목적지 충돌이나 잘못된 이름은 기존 프로젝트를 변경�
   });
 });
 
-test("Pods 재생성이 실패하면 다음 동기화에서 재시도하고 완료 후에는 다시 실행하지 않는다", () => {
-  withFixture(({ root, projectFiles, read }) => {
-    syncIosProjectName(root, projectFiles("dailoT"), "dailo");
-    const bin = path.join(root, "bin");
-    fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "pod"), `#!/bin/sh
+for (const version of [70, 71]) {
+  test(`objectVersion ${version}에서 Pods 재생성 실패 시 재시도하고 완료 후에는 다시 실행하지 않는다`, () => {
+    withFixture(({ root, projectFiles, read }) => {
+      syncIosProjectName(root, projectFiles("dailoT"), "dailo");
+      const project = "dailo.xcodeproj/project.pbxproj";
+      fs.writeFileSync(path.join(root, project), read(project).replace("objectVersion = 70;", `objectVersion = ${version};`));
+      const bin = path.join(root, "bin");
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, "pod"), `#!/bin/sh
 echo "$APP_VARIANT $APP_PLATFORM $*" >> pod-attempts.txt
 if [ ! -f allow-pods ]; then exit 1; fi
 mkdir -p 'Pods/Target Support Files/Pods-dailo'
 touch 'Pods/Target Support Files/Pods-dailo/Pods-dailo.debug.xcconfig'
 `, { mode: 0o755 });
-    const previousPath = process.env.PATH;
-    process.env.PATH = `${bin}:${previousPath}`;
-    try {
-      assert.throws(() => syncIosProjectPods(root, "dailo", "prod"), /CocoaPods install failed/);
-      assert.match(read("dailo.xcodeproj/project.pbxproj"), /objectVersion = 77; compatibilityVersion = "Xcode 16.0";/);
-      assert.equal(fs.existsSync(path.join(root, ".native-project-name-pods-pending")), true);
-      fs.writeFileSync(path.join(root, "allow-pods"), "");
-      syncIosProjectPods(root, "dailo", "prod");
-      syncIosProjectPods(root, "dailo", "prod");
-      assert.equal(fs.existsSync(path.join(root, ".native-project-name-pods-pending")), false);
-      assert.equal(read("pod-attempts.txt"), "prod ios install --no-repo-update\nprod ios install --no-repo-update\n");
-    } finally { process.env.PATH = previousPath; }
+      const previousPath = process.env.PATH;
+      process.env.PATH = `${bin}:${previousPath}`;
+      try {
+        assert.throws(() => syncIosProjectPods(root, "dailo", "prod"), /CocoaPods install failed/);
+        assert.match(read("dailo.xcodeproj/project.pbxproj"), /objectVersion = 77; compatibilityVersion = "Xcode 16.0";/);
+        assert.equal(fs.existsSync(path.join(root, ".native-project-name-pods-pending")), true);
+        fs.writeFileSync(path.join(root, "allow-pods"), "");
+        syncIosProjectPods(root, "dailo", "prod");
+        syncIosProjectPods(root, "dailo", "prod");
+        assert.equal(fs.existsSync(path.join(root, ".native-project-name-pods-pending")), false);
+        assert.equal(read("pod-attempts.txt"), "prod ios install --no-repo-update\nprod ios install --no-repo-update\n");
+      } finally { process.env.PATH = previousPath; }
+    });
   });
-});
+}

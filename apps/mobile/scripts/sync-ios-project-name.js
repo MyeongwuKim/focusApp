@@ -69,20 +69,22 @@ function syncIosProjectName(iosRoot, projectFiles, projectName) {
 /**
  * 프로젝트 이름 변경으로 달라진 CocoaPods 타깃과 지원 파일을 variant 환경에서 재생성한다.
  * 완료 표시가 남아 있거나 타깃 설정 파일이 없을 때만 실행하며, 실패 시 표시를 유지해 다음 동기화에서 재시도한다.
- * 기존 objectVersion 70은 CocoaPods가 지원하는 Xcode 16 형식(77)으로 정리하고 동기화 폴더·타깃은 유지한다.
+ * 기존 objectVersion 70과 71은 CocoaPods가 지원하는 Xcode 16 형식(77)으로 정리하고 동기화 폴더·타깃은 유지한다.
  */
 function syncIosProjectPods(iosRoot, projectName, variant) {
   const pendingFile = path.join(iosRoot, PODS_PENDING_FILE);
   if (!fs.existsSync(path.join(iosRoot, "Podfile"))) return;
   const targetConfig = path.join(iosRoot, "Pods", "Target Support Files", `Pods-${projectName}`, `Pods-${projectName}.debug.xcconfig`);
-  if (!fs.existsSync(pendingFile) && fs.existsSync(targetConfig)) return;
+  const lock = path.join(iosRoot, "Pods", "Manifest.lock");
+  const oldLogins = fs.existsSync(lock) && /(?:kakao-login|naver-login) \(/i.test(fs.readFileSync(lock, "utf8"));
+  if (!oldLogins && !fs.existsSync(pendingFile) && fs.existsSync(targetConfig)) return;
 
-  // Xcodeproj 1.27은 objectVersion 70의 호환성 이름을 제공하지 않아 Pods 생성에 실패한다.
+  // Xcodeproj 1.27은 objectVersion 70과 71의 호환성 이름을 제공하지 않아 Pods 생성에 실패한다.
   const projectPath = path.join(iosRoot, `${projectName}.xcodeproj`, "project.pbxproj");
   const projectContent = fs.readFileSync(projectPath, "utf8");
-  if (/\bobjectVersion = 70;/.test(projectContent)) {
+  if (/\bobjectVersion = 7[01];/.test(projectContent)) {
     fs.writeFileSync(projectPath, projectContent
-      .replace(/\bobjectVersion = 70;/, "objectVersion = 77;")
+      .replace(/\bobjectVersion = 7[01];/, "objectVersion = 77;")
       .replace(/\bcompatibilityVersion = "[^"]+";/, 'compatibilityVersion = "Xcode 16.0";'));
   }
 

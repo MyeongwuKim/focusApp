@@ -1,0 +1,102 @@
+/* body에 렌더링되는 집중 설정, 드래그와 Flow에도 같은 시맨틱 색상을 전달한다. */
+html[data-preset] {
+  --color-base-100:var(--daylo-surface); --color-base-200:var(--daylo-canvas);
+  --color-base-300:var(--daylo-stroke); --color-base-content:var(--daylo-text);
+  --color-primary:var(--daylo-primary); --color-primary-content:var(--daylo-on-primary);
+  --color-error:var(--daylo-error); --color-error-content:#fff; --color-warning:var(--daylo-warning); --color-success:var(--daylo-primary);
+  background:var(--daylo-canvas); color:var(--daylo-text);
+}
+html[data-preset][data-scheme=dark] { --color-error-content:#351417; }
+html[data-preset] body { background:var(--daylo-canvas); font-family:var(--daylo-sans); }
+html[data-preset] :is(.daylo-shell,.daylo-overlay:not(.daylo-calendar-overlay),.daylo-thought-archive) {
+  background-image:var(--style-texture);
+}
+html[data-preset] .daylo-pop-trigger {
+  border-radius:var(--style-button-radius);
+  box-shadow:0 6px 16px -5px color-mix(in srgb,var(--daylo-primary) 44%,transparent);
+}
+html[data-preset] .daylo-carry-check input[type=checkbox],
+html[data-preset] [data-plan-preview] li::before { border-radius:var(--style-check-radius); }
+html[data-preset] .pref-group { border-color:var(--daylo-stroke); }
+html[data-preset] .pref-group > * + *::before { background:var(--daylo-stroke); }
+html[data-preset] .pref-group + :is(.pref-group,.pref-label) { margin-top:var(--style-section); }
+html[data-preset] .pref-row:first-child { border-top-left-radius:inherit; border-top-right-radius:inherit; }
+html[data-preset] .pref-row:last-child { border-bottom-left-radius:inherit; border-bottom-right-radius:inherit; }
+html[data-preset] .notification-switch[aria-checked=true] > span::after { background:var(--daylo-on-primary); }
+html[data-preset] .daylo-capture { background:var(--daylo-scrim); }
+.daylo-focus-overlay { background:var(--daylo-scrim); }
+.daylo-focus-surface {
+  background:var(--daylo-surface) var(--style-texture); color:var(--daylo-text);
+  border-radius:var(--style-page-radius); box-shadow:var(--style-shadow);
+}
+.daylo-focus-surface input { font-family:var(--daylo-numbers); }
+html[data-preset]:not([data-preset=original]) :is(
+  .daylo-calendar-sheet,.daylo-thinking-sheet,.daylo-carry-sheet,.daylo-plan-preview,
+  .action-sheet-panel,.todo-focus-sheet
+) { border-radius:var(--style-page-radius) var(--style-page-radius) 0 0; }
+html[data-preset]:not([data-preset=original]) :is(
+  .activity-recap,.pref-group,.toast-card,.confirm-modal,[data-plan-preview]
+),
+html[data-preset]:not([data-preset=original]) .plan-stack::before,
+html[data-preset]:not([data-preset=original]) .plan-stack::after { border-radius:var(--style-page-radius); box-shadow:var(--style-shadow); }
+html[data-preset]:not([data-preset=original]) :is(
+  .daylo-pop-item,.daylo-primary-button,.daylo-archive-action,.daylo-icon-button,
+  .daylo-thought-submit,.daylo-thought-secondary,.daylo-thought-notice,.daylo-move-undo,
+  .confirm-modal__button,.todo-focus-sheet__button,.action-sheet-panel__item,.time-picker-sheet__button,
+  .timer-presets button,.timer-stepper button,.daylo-move-targets button,.day-index-row,.daylo-focus-surface button
+) { border-radius:var(--style-button-radius); }
+html[data-preset]:not([data-preset=original]) :is(
+  .notification-options,.notification-options button,.daylo-carry-sheet select,.plan-choice input[type=text],
+  .todo-focus-sheet__input,.daylo-focus-surface input
+),
+html[data-preset]:not([data-preset=original]) .daylo-task-row[data-selected=true]::after { border-radius:var(--style-input-radius); }
+
+/* Studio는 면의 그림자 대신 판형과 기준선을 강조한다. */
+html[data-preset=studio] .daylo-pop-trigger,
+html[data-preset=studio] .daylo-page-stage::before,
+html[data-preset=studio] .daylo-page-stage::after { box-shadow:none; }
+html[data-preset=studio] :is(.daylo-pop-item,.activity-recap,.daylo-calendar-sheet,.daylo-thinking-sheet,
+  .action-sheet-panel,.confirm-modal,.pref-group,.daylo-plan-preview,.daylo-carry-sheet) {
+  border:1px solid var(--style-border);
+}
+html[data-preset=studio] :is(.daylo-rail-pending i,.daylo-rail-fill,.daylo-rail-joining,.daylo-dot-mark,
+  .activity-rail i,.activity-rail strong),
+.style-mini[data-preset=studio] .style-mini-progress i,
+.style-mini[data-preset=studio] .style-mini-progress i::after { border-radius:1px; }
+html[data-preset=studio] .daylo-rail-pending i + i { box-shadow:inset 1px 0 var(--daylo-canvas); }
+html[data-preset=studio] .daylo-page-head { border-bottom:2px solid var(--daylo-text); }
+html[data-preset=studio] .daylo-page-number::after { display:none; }
+html[data-preset=studio] .daylo-check > span { width:25px; height:25px; border-width:2px; }
+html[data-preset=studio] .daylo-page-stage { perspective:8000px; }
+
+/* Soft Form의 체크 행은 사각형 터치 영역을 유지하면서 안쪽 여백을 둔다. */
+html[data-preset=soft] .daylo-task-list { gap:8px; }
+html[data-preset=soft] .daylo-task-row:not([data-selected],[data-daylo-deep-linked]) {
+  background:var(--style-row-bg); border-radius:32px;
+}
+html[data-preset=soft] .daylo-task-row { padding-inline:20px 14px; }
+html[data-preset=soft] .daylo-page-head { padding-inline:26px; }
+html[data-preset=soft] .daylo-page-stage::after { transform:rotate(.65deg); }
+html[data-preset=soft] .daylo-page-stage::before { transform:rotate(-.65deg); }
+html[data-preset=soft] .daylo-check:active > span { transform:scale(.82); }
+
+/* Folio는 회전하는 앞장과 뒷장에 같은 결을 입힌다. */
+html[data-preset=folio] :is(.daylo-page,.pref-group,.daylo-thinking-sheet,.daylo-calendar-sheet,
+  .daylo-pop-item,.activity-recap,.daylo-plan,.action-sheet-panel,.confirm-modal,[data-plan-preview]) {
+  background-image:var(--style-texture);
+}
+html[data-preset=folio] .daylo-page-stage { perspective:1500px; }
+html[data-preset=folio] .daylo-page-stage::after { transform:rotate(.55deg); }
+html[data-preset=folio] .daylo-page-stage::before { transform:rotate(1.1deg); }
+html[data-preset=folio] .daylo-check > span { width:24px; height:24px; border-width:1px; }
+html[data-preset=folio] .daylo-page-number::after { width:42px; height:1px; background:var(--daylo-primary); }
+html[data-preset=folio] .daylo-current-page::after {
+  background:linear-gradient(var(--daylo-turn-shadow,to left),rgb(84 52 20 / 23%),transparent 34%,rgb(150 100 43 / 10%));
+}
+html[data-preset]:not([data-preset=original]) :is(.daylo-move-layer,.daylo-move-front) {
+  border-radius:var(--style-input-radius);
+  border:var(--style-border-width) solid var(--style-border);
+  box-shadow:var(--style-shadow);
+}
+html[data-preset=studio] .daylo-page-stage[data-edge="1"] .daylo-current-page { box-shadow:inset -4px 0 var(--daylo-primary); }
+html[data-preset=studio] .daylo-page-stage[data-edge="-1"] .daylo-current-page { box-shadow:inset 4px 0 var(--daylo-primary); }

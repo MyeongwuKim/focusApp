@@ -1,0 +1,153 @@
+/* 페이지 높이를 유지하고 Pop 자리에는 드롭 버튼을 배치하지 않는다. */
+.daylo-move-targets {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  height: clamp(128px, 15vh, 146px);
+  flex: none;
+  padding-top: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.daylo-move-destinations,
+.daylo-move-pages,
+.daylo-move-selection {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.daylo-move-pages {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+.daylo-move-targets button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+  border-radius: 12px;
+  font-weight: var(--daylo-weight-action);
+  color: var(--daylo-primary-ink);
+}
+.daylo-move-destinations button {
+  background: var(--daylo-surface);
+  transition: background 130ms, color 130ms;
+}
+.daylo-move-pages button:focus-visible { outline-offset: -3px; }
+.daylo-move-pages button[aria-current]:disabled {
+  opacity: 1;
+  background: transparent;
+  color: var(--daylo-muted);
+}
+.daylo-move-destinations button[data-hover=true]:enabled,
+.daylo-move-destinations button:active:enabled {
+  color: var(--daylo-on-primary);
+  background: var(--daylo-primary);
+}
+.daylo-move-destinations > button { background: var(--daylo-accent); }
+.daylo-move-selection {
+  color: var(--daylo-muted);
+  font: var(--daylo-type-label);
+  white-space: nowrap;
+}
+
+.daylo-move-stack {
+  width: 100%;
+  position: relative;
+  pointer-events: none;
+  isolation: isolate;
+}
+.daylo-move-front, .daylo-move-layer {
+  border-radius: 16px;
+  background: var(--daylo-surface, #fff);
+  box-shadow: 0 6px 20px rgb(40 32 79 / 15%);
+}
+.daylo-move-layer {
+  position: absolute;
+  z-index: -1;
+  inset: 7px 7px -7px;
+  animation: daylo-stack-in 170ms var(--daylo-ease);
+}
+.daylo-move-layer.is-back { inset: 14px 14px -14px; z-index: -2; }
+.daylo-move-front {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 14px 10px 18px;
+}
+.daylo-move-front .daylo-task-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.daylo-move-badge {
+  background: var(--daylo-primary, #6352e8);
+  color: var(--daylo-on-primary);
+  min-width: 28px;
+  padding: 0 7px;
+  text-align: center;
+  font: var(--daylo-type-label);
+  line-height: 28px;
+  font-weight: var(--daylo-weight-action);
+  border-radius: 20px;
+  animation: daylo-count-in 220ms var(--daylo-ease);
+}
+.daylo-page.daylo-move-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  transform-origin: right center;
+  --move-angle: 72deg;
+  animation: daylo-move-flip 245ms var(--daylo-ease);
+}
+.daylo-move-preview[data-direction="-1"] {
+  transform-origin: left center;
+  --move-angle: -72deg;
+}
+.daylo-move-preview .daylo-task-row, .daylo-move-end { position: relative; }
+.daylo-move-preview [data-insert=true]::before, .daylo-move-end::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--daylo-primary);
+  border-radius: 3px;
+}
+
+@keyframes daylo-move-flip {
+  from { transform: rotateY(var(--move-angle)); }
+  to { transform: rotateY(0); }
+}
+@keyframes daylo-stack-in {
+  from { transform: translateY(-10px); }
+}
+@keyframes daylo-count-in {
+  from { transform: scale(.74); }
+  65% { transform: scale(1.1); }
+}
+@media (max-height: 670px) {
+  .daylo-move-targets {
+    height: 92px;
+    flex-direction: row;
+    justify-content: center;
+    padding: 20px 72px 0 0;
+    gap: 4px;
+  }
+  .daylo-move-selection { flex: none; gap: 0; font: var(--daylo-type-note); }
+  .daylo-move-selection span { max-width: 4.25rem; white-space: normal; }
+}
+@media (max-height: 510px) {
+  .daylo-move-targets { height: 70px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .daylo-page.daylo-move-preview, .daylo-move-layer, .daylo-move-badge { animation: none; }
+  .daylo-move-destinations button { transition: none; }
+}

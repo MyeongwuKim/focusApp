@@ -1,0 +1,39 @@
+.daylo-thought-flow-layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 9990;
+}
+.daylo-thought-flight {
+  position: absolute;
+  transform-origin: top left;
+  will-change: transform;
+}
+.daylo-thought-flight-source {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  white-space: pre;
+}
+.daylo-thought-flight-source > span {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  border-radius: 3px;
+  color: var(--daylo-primary-ink);
+  background: var(--daylo-accent);
+}
+.daylo-thought-flight-target {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  text-align: left;
+  transform-origin: top left;
+}
+/* 실제 행은 공간을 유지하고, 착지 시 제목과 체크박스가 순차적으로 드러난다. */
+[data-daylo-flow-pending] .daylo-task-detail { opacity: 0; }
+[data-daylo-flow-pending] { pointer-events: none; }

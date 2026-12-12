@@ -1,0 +1,38 @@
+.pref-timer + .pref-timer { margin-top: 24px; }
+.timer-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8% 22px;
+}
+.timer-stepper button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--daylo-accent);
+  color: var(--daylo-primary-ink);
+  font-size: 22px;
+}
+.timer-stepper button:disabled { background: var(--daylo-canvas); color: var(--daylo-muted); }
+.timer-stepper output { display: flex; align-items: center; min-height: 48px; font-size: 18px; font-weight: 500; line-height: 44px; color: var(--daylo-muted); }
+.timer-stepper output .pref-number {
+  color: var(--daylo-text);
+  font-size: 36px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -.04em;
+  margin-right: 4px;
+}
+.timer-presets { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; }
+.timer-presets button {
+  min-height: 44px;
+  padding: 0;
+  background: var(--daylo-canvas);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.timer-presets button[aria-pressed=true] { background: var(--daylo-primary); color: var(--daylo-on-primary); }
+.timer-note { color: var(--daylo-muted); font-size: 13px; line-height: 1.55; margin: 12px 8px; word-break: keep-all; }

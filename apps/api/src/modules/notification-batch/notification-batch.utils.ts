@@ -117,14 +117,15 @@ export function pickFirstOpenTodo(todos: TodoReminderEntry[], dateKey: string) {
 }
 
 export function getTodoLabel(todo: TodoReminderEntry) {
-  const snapshot = todo.titleSnapshot?.trim();
-  if (snapshot) {
-    return snapshot;
-  }
-
   const content = todo.content?.trim();
   if (content) {
     return content;
+  }
+
+  // 연결된 원래 task의 제목 스냅샷은 보존하되 수정된 현재 할 일 제목을 우선한다.
+  const snapshot = todo.titleSnapshot?.trim();
+  if (snapshot) {
+    return snapshot;
   }
 
   return "미완료 작업";
@@ -157,7 +158,7 @@ export function pickDueScheduledTodos(input: {
       continue;
     }
 
-    const label = todo.titleSnapshot?.trim() || todo.content?.trim() || "할일";
+    const label = todo.content?.trim() || todo.titleSnapshot?.trim() || "할일";
     matches.push({
       label,
       todoId: todo.id ?? label,

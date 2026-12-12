@@ -1,0 +1,48 @@
+query RecapDates($monthKey: String!) {
+  recapDates(monthKey: $monthKey)
+}
+
+query ActivityDates($monthKey: String!) {
+  activityDates(monthKey: $monthKey)
+}
+
+fragment ActivityRecap on DailyRecap {
+  dateKey
+  reflection { id sourceText dateKey days title }
+  summary
+  stale
+  suggestions { id todoId title }
+  generatedAt
+}
+
+query DailyRecap($dateKey: String!) {
+  dailyRecap(dateKey: $dateKey) { ...ActivityRecap }
+}
+
+mutation GenerateDailyRecap($dateKey: String!) {
+  generateDailyRecap(dateKey: $dateKey, includePastIdeas: true) { ...ActivityRecap }
+}
+
+fragment ActivityCarry on TodoCarry {
+  id
+  dateKey
+  targetDateKey
+  targetPageId
+  titles
+  thoughtSuggestionId
+  sourceTodoIds
+  undone
+  canUndo
+}
+
+query TodoCarries($dateKey: String!) {
+  todoCarries(dateKey: $dateKey) { ...ActivityCarry }
+}
+
+mutation CarryTodos($input: CarryTodosInput!) {
+  carryTodos(input: $input) { ...ActivityCarry }
+}
+
+mutation UndoTodoCarry($id: ID!) {
+  undoTodoCarry(id: $id) { ...ActivityCarry }
+}

@@ -39,22 +39,17 @@ function SettingsRouteFallback({ pathname = "/settings" }: { pathname?: string }
     >
       <LoadingStatus label="설정" />
       {isHome ? (
-        <section className="space-y-5 rounded-2xl border border-base-300 bg-base-200/50 p-4">
-          <div className="space-y-2.5">
-            {Array.from({ length: 3 }, (_, index) => (
-              <div
-                key={index}
-                className="flex h-[61px] items-center gap-3 rounded-xl border border-base-300/80 bg-base-100/75 px-3 py-3.5"
-              >
-                <SkeletonBlock className="h-8 w-8 shrink-0" />
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <SkeletonBlock className="h-3.5 w-20 border-0" />
-                  <SkeletonBlock className="h-2.5 w-36 max-w-full border-0" />
+        <section className="space-y-5 px-4 pt-3">
+          {[1, 4, 2].map(count => (
+            <div key={count} className="rounded-2xl bg-base-100 px-4">
+              {Array.from({ length: count }, (_, index) => (
+                <div key={index} className="flex h-14 items-center justify-between">
+                  <SkeletonBlock className="h-3.5 w-28 border-0" />
+                  <SkeletonBlock className="h-3 w-12 border-0" />
                 </div>
-                <SkeletonBlock className="h-4 w-4 shrink-0 border-0" />
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ))}
         </section>
       ) : (
         <section className="mt-1 rounded-2xl border border-base-300 bg-base-200/50 p-4">
@@ -270,10 +265,13 @@ export function RoutePageFallback({ route, forcedPathname }: RoutePageFallbackPr
       return <TaskManagementRouteFallback pathname={forcedPathname} />;
     case "stats":
       return <StatsRouteFallback />;
+    case "later":
+      return <p className="daylo-state" role="status">불러오는 중…</p>;
     case "memo":
       return <MemoRouteFallback />;
     case "dateTasks":
     case "calendar":
+    case "thinking":
       return null;
     default: {
       const exhaustiveRoute: never = route;

@@ -1,10 +1,16 @@
 import ActivityKit
 import AppIntents
+import CryptoKit
 import Foundation
 
 struct FocusLiveActivityCredentialSnapshot {
   let token: String
   let apiOrigin: String
+
+  // 이벤트에 토큰 자체를 노출하지 않고 같은 인증 범위인지 확인한다.
+  var scopeIdentifier: String {
+    SHA256.hash(data: Data("\(apiOrigin)\n\(token)".utf8)).map { String(format: "%02x", $0) }.joined()
+  }
 }
 
 private enum FocusLiveActivitySharedDefaults {
@@ -64,12 +70,13 @@ struct FocusLiveActivityControlEvent: Codable {
   let dateKey: String
   let occurredAt: String
   let dailyLog: FocusLiveActivityDailyLogResponse
+  let ownerScope: String
 }
 
 enum FocusLiveActivityControlEvents {
   private static let eventKey = "focus-live-activity.pending-control-event"
 
-  static func record(action: String, todoId: String, dateKey: String, dailyLog: FocusLiveActivityDailyLogResponse) {
+  static func record(action: String, todoId: String, dateKey: String, dailyLog: FocusLiveActivityDailyLogResponse, credentials: FocusLiveActivityCredentialSnapshot) {
     guard let defaults = FocusLiveActivitySharedDefaults.read() else {
       return
     }
@@ -80,7 +87,8 @@ enum FocusLiveActivityControlEvents {
       todoId: todoId,
       dateKey: dateKey,
       occurredAt: isoString(from: Date()),
-      dailyLog: dailyLog
+      dailyLog: dailyLog,
+      ownerScope: credentials.scopeIdentifier
     )
 
     guard let data = try? JSONEncoder().encode(event) else {
@@ -102,12 +110,19 @@ enum FocusLiveActivityControlEvents {
     defaults.removeObject(forKey: eventKey)
     guard
       let object = try? JSONSerialization.jsonObject(with: data),
-      let dictionary = object as? [String: Any]
+      var dictionary = object as? [String: Any],
+      let credentials = FocusLiveActivityCredentials.read(),
+      dictionary["ownerScope"] as? String == credentials.scopeIdentifier
     else {
       return nil
     }
 
+    dictionary.removeValue(forKey: "ownerScope")
     return dictionary as NSDictionary
+  }
+
+  static func clear() {
+    FocusLiveActivitySharedDefaults.read()?.removeObject(forKey: eventKey)
   }
 
   private static func isoString(from date: Date) -> String {
@@ -190,19 +205,25 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
       throw FocusLiveActivityControlError.authenticationRequired
     }
 
-    let previousState = try await updateActivityOptimistically()
+    let scope = credentials.scopeIdentifier
+    let previousState = try await updateActivityOptimistically(ownerScope: scope)
 
     do {
+      guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else { return .result() }
       let result = try await updateTodo(credentials: credentials)
-      try await updateActivity(todo: result.todo)
+      guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else { return .result() }
+      try await updateActivity(todo: result.todo, ownerScope: scope)
       FocusLiveActivityControlEvents.record(
         action: shouldResume ? "resume" : "pause",
         todoId: todoId,
         dateKey: dateKey,
-        dailyLog: result.dailyLog
+        dailyLog: result.dailyLog,
+        credentials: credentials
       )
     } catch {
-      await restoreActivity(state: previousState)
+      if FocusLiveActivityCredentials.read()?.scopeIdentifier == scope {
+        await restoreActivity(state: previousState, ownerScope: scope)
+      }
       throw error
     }
 
@@ -277,10 +298,11 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
     return FocusLiveActivityToggleResult(todo: todo, dailyLog: dailyLog)
   }
 
-  private func updateActivityOptimistically() async throws -> FocusActivityAttributes.ContentState {
+  private func updateActivityOptimistically(ownerScope: String) async throws -> FocusActivityAttributes.ContentState {
     guard
+      FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope,
       let activity = Activity<FocusActivityAttributes>.activities.first(where: {
-        $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
+        $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
       })
     else {
       throw FocusLiveActivityControlError.activityUnavailable
@@ -316,10 +338,11 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
     return previousState
   }
 
-  private func updateActivity(todo: FocusLiveActivityTodoResponse) async throws {
+  private func updateActivity(todo: FocusLiveActivityTodoResponse, ownerScope: String) async throws {
     guard
+      FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope,
       let activity = Activity<FocusActivityAttributes>.activities.first(where: {
-        $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
+        $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
       }),
       let startedAt = parseDate(todo.startedAt)
     else {
@@ -344,10 +367,11 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
     await updateActivity(activity, state: state)
   }
 
-  private func restoreActivity(state: FocusActivityAttributes.ContentState) async {
+  private func restoreActivity(state: FocusActivityAttributes.ContentState, ownerScope: String) async {
     guard
+      FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope,
       let activity = Activity<FocusActivityAttributes>.activities.first(where: {
-        $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
+        $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
       })
     else {
       return

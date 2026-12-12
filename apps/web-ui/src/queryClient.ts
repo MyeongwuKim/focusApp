@@ -1,7 +1,8 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
-import { toast, useAuthStore } from "./stores";
+import { toast, useAuthStore, useToastStore, useConfirmStore, useActionSheetStore } from "./stores";
 import { getUserFacingErrorMessage } from "./utils/errorMessage";
 import { getSentryEnabled, Sentry } from "./sentry";
+import { retainLatestDailyLog, retainLatestMonthlyLogs } from "./queries/daily-log/revision";
 import { isBackendAvailabilityError } from "./api/backendConnectivity";
 
 type GlobalErrorMeta = {
@@ -95,4 +96,20 @@ export const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
     },
   },
+});
+
+// 페이지/AI mutation 직후 오래된 조회가 도착해도 날짜와 월 요약의 revision이 감소하지 않는다.
+queryClient.setQueryDefaults(["daily-log-by-date"],{structuralSharing:retainLatestDailyLog});
+queryClient.setQueryDefaults(["stats-daily-detail"],{structuralSharing:retainLatestDailyLog});
+queryClient.setQueryDefaults(["daily-logs"],{structuralSharing:retainLatestMonthlyLogs});
+
+// 로그인 세대가 바뀌는 즉시 이전 계정의 조회·mutation 캐시를 폐기한다.
+// 화면 effect보다 먼저 실행되어 새 화면이 과거 계정 데이터를 읽지 못한다.
+useAuthStore.subscribe((next, previous) => {
+  if (next.token === previous.token && next.apiOrigin === previous.apiOrigin) return;
+  void queryClient.cancelQueries();
+  queryClient.clear();
+  useToastStore.getState().clearToasts();
+  useConfirmStore.getState().clearRequests();
+  useActionSheetStore.getState().clearRequests();
 });

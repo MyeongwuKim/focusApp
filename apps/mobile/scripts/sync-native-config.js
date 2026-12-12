@@ -78,12 +78,17 @@ function loadEnvFileIfExists(filePath, loadedKeys, options = {}) {
   }
 }
 
-/** targetVariant의 환경값을 process.env에 적용한다. dev는 development 파일을 우선하고, base 프로필은 .env만 적용한다. */
+/** targetVariant의 환경값을 process.env에 적용한다. dev는 development 파일을 우선하고, base 프로필은 .env와 개발용 Google ID를 적용한다. */
 function loadMobileEnvFiles(targetVariant = variant) {
   const loadedKeys = new Set();
 
   if (process.env.MOBILE_ENV_PROFILE === "base") {
     loadEnvFileIfExists(path.join(appRoot, ".env"), loadedKeys, { overrideExisting: true });
+    if (targetVariant === "dev") {
+      const file = path.join(appRoot, ".env.development");
+      const values = fs.existsSync(file) ? parseEnvFile(file) : {};
+      process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID = values.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? "";
+    }
     return;
   }
 
@@ -432,25 +437,24 @@ function resolveNativeIdentity(appJson, variantConfig) {
   };
 }
 
-function resolveProviderIdentity() {
-  const naverUrlScheme = readConfigString(process.env.EXPO_PUBLIC_NAVER_URL_SCHEME);
-  const kakaoAppKey = readConfigString(process.env.EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY);
-
-  if (!naverUrlScheme) {
-    throw new Error("EXPO_PUBLIC_NAVER_URL_SCHEME is missing.");
-  }
-  if (!kakaoAppKey) {
-    throw new Error("EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY is missing.");
-  }
-
+/** 기존 prebuild가 생성한 로그인 전용 설정만 걷어 내고 Expo 및 일반 앱 링크는 유지한다. */
+function cleanLegacyLogin(plist, delegate) {
   return {
-    naverUrlScheme,
-    kakaoAppKey,
+    plist: plist
+      .replace(/\s*<dict>\s*<key>CFBundleURLName<\/key>\s*<string>naver<\/string>\s*<key>CFBundleURLSchemes<\/key>\s*<array>[^]*?<\/array>\s*<\/dict>/g, "")
+      .replace(/\s*<dict>\s*<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>kakao[^<]*<\/string>\s*<\/array>\s*<\/dict>/g, "")
+      .replace(/\s*<key>KAKAO_APP_KEY<\/key>\s*<string>[^<]*<\/string>/g, "")
+      .replace(/\s*<string>(?:naversearchapp|naversearchthirdlogin|kakaokompassauth|storykompassauth|kakaolink)<\/string>/g, "")
+      .replace(/\s*<key>LSApplicationQueriesSchemes<\/key>\s*<array>\s*<\/array>/g, ""),
+    delegate: delegate
+      .replace(/^import (?:kakao_login|NaverThirdPartyLogin)\r?\n/gm, "")
+      .replace(/^ *if kakao_login\.RNKakaoLogins\.isKakaoTalkLoginUrl[^\n]*\n/gm, "")
+      .replace(/^ *if \(url\.scheme == "[^"]+"\) \{\s*return NaverThirdPartyLoginConnection[^\n]+\s*\}\n/gm, ""),
   };
 }
 
-/** 환경별 프로젝트 이름·앱 버전·식별자·로그인 설정을 iOS에 반영하고 필요한 Pods 참조를 재생성한다. Xcode 빌드 번호는 유지한다. */
-function syncIos(input) {
+/** 환경별 프로젝트 이름·앱 버전·식별자·로그인 설정과 공통 브랜드 에셋을 iOS에 반영하고 필요한 Pods 참조를 재생성한다. Xcode 빌드 번호는 유지한다. */
+async function syncIos(input) {
   let iosProjectFiles = resolveIosProjectFiles();
   if (!iosProjectFiles) {
     console.log("[native-sync] iOS project not found. Skipped.");
@@ -460,6 +464,8 @@ function syncIos(input) {
   const iosRoot = path.join(appRoot, "ios");
   const didRenameProject = syncIosProjectName(iosRoot, iosProjectFiles, input.projectName);
   if (didRenameProject) iosProjectFiles = resolveIosProjectFiles();
+  const { syncIosBrandAssets } = require("./sync-brand-assets");
+  await syncIosBrandAssets(path.dirname(iosProjectFiles.plistPath));
 
   let projectContent = fs.readFileSync(iosProjectFiles.projectPath, "utf8");
   projectContent = replaceRequired(
@@ -478,13 +484,14 @@ function syncIos(input) {
   const escapedAppName = escapeXml(input.appName);
   const escapedAppScheme = escapeXml(input.appScheme);
   const escapedBundleIdentifier = escapeXml(input.bundleIdentifier);
-  const escapedNaverUrlScheme = escapeXml(input.naverUrlScheme);
-  const escapedKakaoAppKey = escapeXml(input.kakaoAppKey);
-  const escapedKakaoUrlScheme = escapeXml(`kakao${input.kakaoAppKey}`);
+  const clientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim() || input.googleClientId;
+  if (!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId)) throw new Error("Invalid Google iOS client ID.");
+  const googleScheme = clientId.split(".").reverse().join(".");
   const appUrlSchemesBlock = [
     "",
     `          <string>${escapedAppScheme}</string>`,
     `          <string>${escapedBundleIdentifier}</string>`,
+    `          <string>${googleScheme}</string>`,
     "        ",
   ].join("\n");
 
@@ -513,34 +520,9 @@ function syncIos(input) {
     `$1${appUrlSchemesBlock}$2`,
     "iOS app URL schemes"
   );
-  plistContent = replaceRequired(
-    plistContent,
-    /(<key>CFBundleURLName<\/key>\s*<string>naver<\/string>\s*<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>)[^<]+(<\/string>)/,
-    `$1${escapedNaverUrlScheme}$2`,
-    "iOS Naver URL scheme"
-  );
-  plistContent = replaceRequired(
-    plistContent,
-    /(<dict>\s*<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>)kakao[^<]+(<\/string>\s*<\/array>\s*<\/dict>)/,
-    `$1${escapedKakaoUrlScheme}$2`,
-    "iOS Kakao URL scheme"
-  );
-  plistContent = replaceRequired(
-    plistContent,
-    /(<key>KAKAO_APP_KEY<\/key>\s*<string>)[^<]+(<\/string>)/,
-    `$1${escapedKakaoAppKey}$2`,
-    "iOS Kakao app key"
-  );
-  const didUpdatePlist = writeIfChanged(iosProjectFiles.plistPath, plistContent);
-
-  let appDelegateContent = fs.readFileSync(iosProjectFiles.appDelegatePath, "utf8");
-  appDelegateContent = replaceRequired(
-    appDelegateContent,
-    /(url\.scheme == ")[^"]+(")/,
-    `$1${input.naverUrlScheme}$2`,
-    "iOS Naver AppDelegate URL scheme"
-  );
-  const didUpdateAppDelegate = writeIfChanged(iosProjectFiles.appDelegatePath, appDelegateContent);
+  const cleaned = cleanLegacyLogin(plistContent, fs.readFileSync(iosProjectFiles.appDelegatePath, "utf8"));
+  const didUpdatePlist = writeIfChanged(iosProjectFiles.plistPath, cleaned.plist);
+  const didUpdateAppDelegate = writeIfChanged(iosProjectFiles.appDelegatePath, cleaned.delegate);
   const appGroup = `group.${input.bundleIdentifier}.focus-live-activity`;
   const didUpdateAppEntitlements = syncAppGroupEntitlements(
     iosProjectFiles.appEntitlementsPath,
@@ -566,11 +548,12 @@ function syncIos(input) {
         : "already synced"
     } (${iosProjectFiles.projectName}): ${
       input.bundleIdentifier
-    }, ${input.appScheme}, ${input.naverUrlScheme}, ${input.version}`
+    }, ${input.appScheme}, ${input.version}`
   );
 }
 
-function syncAndroid(input) {
+/** Android 빌드 전에 앱 아이콘과 실행 화면을 동기화하고 환경별 버전 및 식별자를 반영한다. */
+async function syncAndroid(input) {
   const gradlePath = path.join(appRoot, "android", "app", "build.gradle");
   const manifestPath = path.join(appRoot, "android", "app", "src", "main", "AndroidManifest.xml");
   const stringsPath = path.join(appRoot, "android", "app", "src", "main", "res", "values", "strings.xml");
@@ -579,6 +562,8 @@ function syncAndroid(input) {
     return;
   }
 
+  const { syncAndroidBrandAssets } = require("./sync-brand-assets");
+  await syncAndroidBrandAssets();
   const versionCode = input.androidConfig?.versionCode;
   let gradleContent = fs.readFileSync(gradlePath, "utf8");
   gradleContent = replaceRequired(
@@ -638,7 +623,6 @@ async function main() {
   const appVersionConfig = readJson(appVersionPath);
   const variantConfig = resolveVariantConfig(nativeConfig);
   const identity = resolveNativeIdentity(appJson, variantConfig);
-  const providerIdentity = resolveProviderIdentity();
   const environment = resolveVersionEnvironment();
   const targetPlatform = resolveTargetPlatform();
   const iosVersion = resolveAppVersion(appVersionConfig, "ios");
@@ -662,19 +646,18 @@ async function main() {
   }
 
   if (!targetPlatform || targetPlatform === "ios") {
-    syncIos({
+    await syncIos({
       projectName: readConfigString(variantConfig.projectName),
       version: iosVersion,
       appName: identity.appName,
       appScheme: identity.appScheme,
       bundleIdentifier: identity.iosBundleIdentifier,
-      naverUrlScheme: providerIdentity.naverUrlScheme,
-      kakaoAppKey: providerIdentity.kakaoAppKey,
+      googleClientId: variantConfig.ios?.googleClientId,
     });
   }
 
   if (!targetPlatform || targetPlatform === "android") {
-    syncAndroid({
+    await syncAndroid({
       version: androidVersion,
       androidConfig: variantConfig.android,
       appName: identity.appName,
@@ -685,7 +668,7 @@ async function main() {
 }
 
 // 빌드 명령 실행기에서도 같은 환경 로딩 순서를 사용하며, 모듈을 읽을 때 설정 동기화는 실행하지 않는다.
-module.exports = { loadMobileEnvFiles };
+module.exports = { loadMobileEnvFiles, cleanLegacyLogin };
 
 if (require.main === module) {
   main().catch((error) => {

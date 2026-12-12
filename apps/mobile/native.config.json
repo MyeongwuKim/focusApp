@@ -4,7 +4,8 @@
     "appName": "데일로(T)",
     "appScheme": "mobile-test",
     "ios": {
-      "bundleIdentifier": "com.myeongwu.focushybrid.t"
+      "bundleIdentifier": "com.myeongwu.focushybrid.t",
+      "googleClientId": "113352245460-fo2mjbu37d6jn6sp7m2qpqosgda68b2g.apps.googleusercontent.com"
     },
     "android": {
       "package": "com.myeongwu.focushybrid.t",
@@ -16,7 +17,8 @@
     "appName": "데일로",
     "appScheme": "mobile",
     "ios": {
-      "bundleIdentifier": "com.myeongwu.focushybrid"
+      "bundleIdentifier": "com.myeongwu.focushybrid",
+      "googleClientId": "113352245460-i9tg9rt4luv49ebh0p69oh75c12qgpcc.apps.googleusercontent.com"
     },
     "android": {
       "package": "com.myeongwu.focushybrid",

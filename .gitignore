@@ -7,6 +7,13 @@ apps/*/node_modules/
 apps/web-ui/dist/
 apps/api/dist/
 apps/mobile/web-dist/
+output/daylo-renewal-qa/
+output/style-ios/
+output/style-web/
+output/style-native/
+output/thinking-micro-web/
+output/thinking-micro-ios/
+output/align-pop-ios/
 
 # Expo / React Native local artifacts
 apps/mobile/.expo/

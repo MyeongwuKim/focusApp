@@ -1,0 +1,186 @@
+.style-picker .pref-label { margin-inline-start: 4px; }
+.style-picker [role=alert] { color: var(--daylo-error); font: var(--daylo-type-label); }
+.style-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  margin-bottom: 22px;
+  border-radius: var(--style-button-radius);
+  border: 1px solid var(--daylo-stroke);
+  background: var(--daylo-surface);
+}
+.daylo-root .style-modes button {
+  min-height: 44px;
+  border-radius: max(1px, calc(var(--style-button-radius) - 4px));
+  font: var(--daylo-type-menu);
+  color: var(--daylo-muted);
+}
+.style-modes button[aria-pressed=true] {
+  background: var(--daylo-primary);
+  color: var(--daylo-on-primary);
+}
+.style-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px clamp(10px, 3.6vw, 18px);
+}
+.daylo-root .style-gallery button {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+  border-radius: var(--style-button-radius);
+  color: var(--daylo-text);
+}
+.style-caption {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 4px;
+  padding: 9px 4px 0;
+}
+.style-caption strong { font-size: 1rem; font-weight: var(--daylo-weight-heading); }
+.style-caption svg {
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  color: var(--daylo-on-primary);
+  background: var(--daylo-primary);
+  border-radius: 50%;
+  stroke-width: 3;
+}
+.style-caption span { grid-column: 1 / -1; color: var(--daylo-muted); font: var(--daylo-type-note); }
+
+/* 미리보기 레이아웃은 각 열의 실제 폭에 맞춘다. 선택 테두리는 현재 앱의 강조색을 사용한다. */
+.style-mini {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  isolation: isolate;
+  width: 100%;
+  aspect-ratio: .94;
+  padding: 7% 6% 4%;
+  border-radius: inherit;
+  border: 1px solid var(--daylo-stroke);
+  background-color: var(--daylo-canvas);
+  background-image: var(--style-texture);
+  color: var(--daylo-text);
+  overflow: hidden;
+  pointer-events: none;
+}
+.style-gallery button { position: relative; }
+.style-gallery button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 100%;
+  aspect-ratio: .94;
+  border-radius: inherit;
+  border: 2px solid var(--daylo-primary);
+  pointer-events: none;
+}
+.style-mini-head, .style-mini-number {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 500 4.5cqw/1.2 var(--daylo-numbers);
+  color: var(--daylo-muted);
+}
+.style-mini-head { padding: 0 3% 8%; }
+.style-mini-head b, .style-mini-number b {
+  display: block;
+  color: var(--daylo-text);
+  font-weight: var(--style-number-weight);
+  font-size: 13cqw;
+  letter-spacing: var(--style-digit-spacing);
+}
+.style-mini-progress { width: 43%; color: var(--daylo-text); font-size: 6cqw; }
+.style-mini-progress i {
+  display: block;
+  height: 4.3cqw;
+  margin-top: 1.8cqw;
+  border-radius: 5cqw;
+  background: var(--daylo-accent);
+}
+.style-mini-progress i::after {
+  content: "";
+  display: block;
+  width: 66.67%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--daylo-progress);
+}
+.style-mini-stack { position: relative; flex: 1; }
+.style-mini-stack::before, .style-mini-stack::after, .style-mini-page {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--daylo-surface);
+  background-image: var(--style-texture);
+  border: var(--style-border-width) solid var(--style-border);
+  border-radius: calc(var(--style-page-radius) * .4);
+}
+.style-mini-stack::before { inset: -4cqw -1cqw 5cqw 6cqw; }
+.style-mini-stack::after { inset: -2cqw -.5cqw 3cqw 3cqw; }
+.style-mini-page { z-index: 1; padding: 5% 6%; box-shadow: var(--style-shadow); }
+.style-mini-number { margin-bottom: 2cqw; }
+.style-mini-number b { font: var(--style-weight) 8cqw/1.2 var(--daylo-sans); }
+.style-mini-task {
+  display: flex;
+  align-items: center;
+  gap: 6cqw;
+  height: 15cqw;
+  font: var(--style-task) 5.2cqw/1.2 var(--daylo-sans);
+  letter-spacing: var(--style-tracking);
+  background-color: var(--style-row-bg);
+}
+.style-mini-task + .style-mini-task {
+  background-image: linear-gradient(var(--daylo-stroke), var(--daylo-stroke));
+  background-position: right top;
+  background-size: calc(100% - 14cqw) 1px;
+  background-repeat: no-repeat;
+}
+.style-mini[data-preset=soft] .style-mini-task {
+  height: 14cqw;
+  margin-bottom: 1.5cqw;
+  padding-inline: 3cqw;
+  border-radius: 8cqw;
+  background-image: none;
+}
+.style-mini-task span {
+  width: 8cqw;
+  height: 8cqw;
+  display: grid;
+  place-items: center;
+  color: var(--daylo-on-primary);
+  border-radius: var(--style-check-radius);
+  border: 1px solid var(--daylo-control);
+}
+.style-mini[data-preset=folio] .style-mini-task span { border-radius: calc(var(--style-check-radius) * .45); }
+.style-mini-task:has(svg) { color: var(--daylo-muted); text-decoration: line-through; }
+.style-mini-task:has(svg) span { background: var(--daylo-primary); border: none; }
+.style-mini-task svg { stroke-width: 3; }
+.style-mini-pop {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 4%;
+  bottom: 5%;
+  width: 15cqw;
+  height: 15cqw;
+  border-radius: calc(var(--style-button-radius) * .4);
+  background: var(--daylo-primary);
+  color: var(--daylo-on-primary);
+}
+.style-mini-pop svg { width: 60%; }
+.style-mini-dots {
+  width: 2.2cqw;
+  height: 2.2cqw;
+  margin: 3cqw auto 0;
+  border-radius: 50%;
+  background: var(--daylo-primary);
+  box-shadow: 4cqw 0 var(--daylo-stroke);
+  transform: translateX(-2cqw);
+}

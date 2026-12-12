@@ -1,3 +1,4 @@
+import * as SplashScreen from "expo-splash-screen";
 import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -12,12 +13,8 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import {
-  buildAuthCallbackHash,
-  createNativeAuthBridgeDeps,
-  resolveAuthCallbackHashFromUrl,
-  resolveProviderFromBridgeLoginResultType,
-} from "../src/features/auth/nativeAuthBridge";
+import { createAuthDocument } from "../src/features/auth/authDocument";
+import { createNativeAuthBridgeDeps, supportsGoogleLogin } from "../src/features/auth/nativeAuthBridge";
 import { createNativeLocationBridgeDeps } from "../src/features/location/nativeLocationBridge";
 import {
   callFocusLiveActivityModule,
@@ -41,19 +38,12 @@ import {
   openNativeAppMarket,
   resolveNativeAppVersion,
 } from "../src/features/version/nativeAppRuntime";
-import {
-  applyNativeWeatherSettings,
-  NativeWeatherLayer,
-} from "../src/features/weather/components/NativeWeatherLayer";
-import {
-  fetchNativeWeatherSnapshot,
-  WEATHER_REFRESH_MS,
-  type NativeWeatherSnapshot,
-} from "../src/features/weather/nativeWeather";
 import { routeWebViewBridgeMessage } from "../src/features/bridge/routeWebViewBridgeMessage";
-import { useWebWeatherBridge } from "../src/features/weather/hooks/useWebWeatherBridge";
+import { createNativeHapticBridgeHandler } from "../src/features/bridge/nativeHapticBridge";
+import { StatusBar } from "expo-status-bar";
+import { useNativeStyle } from "../src/features/bridge/useNativeStyle";
 import type { RouteWebViewBridgeDeps } from "../src/features/bridge/routeWebViewBridgeMessage";
-import type { TodoViewSyncPayload } from "../src/features/bridge/handlers/syncBridgeHandlers";
+import type { AuthStateSyncPayload, TodoViewSyncPayload } from "../src/features/bridge/handlers/syncBridgeHandlers";
 import {
   buildWebUiUriWithHash,
   convertCalendarSheetPathToDateTasksPath,
@@ -79,11 +69,8 @@ import {
   resolveWebUiReleaseChannel,
   type WebUiVersionProgress,
 } from "../src/features/webui/webUiVersionWorker";
-import {
-  FocusLaunchOverlay,
-  resolveLaunchProgressPercent,
-} from "../src/features/webui/components/FocusLaunchOverlay";
-import { showWebUiStartupErrorAlert } from "../src/features/webui/nativeWebUiStartup";
+import { FocusLaunchOverlay } from "../src/features/webui/components/FocusLaunchOverlay";
+import { resolveLaunchFailure, showWebUiStartupErrorAlert } from "../src/features/webui/nativeWebUiStartup";
 import { readUnknownRecord, readUnknownString } from "../src/shared/nativeValues";
 
 const BASE_WIDTH = 390;
@@ -97,10 +84,12 @@ function clamp(value: number, min: number, max: number) {
 }
 
 export default function WebViewScreen() {
+  const { ready: styleReady, syncStyle, script: styleScript, statusBar, palette } = useNativeStyle();
+  const canvas = { backgroundColor: palette.canvas };
   const pendingNotificationPathRef = useRef<string | null>(null);
-  const pendingAuthCallbackHashRef = useRef<string | null>(null);
   const isWebViewReadyRef = useRef(false);
   const webViewRef = useRef<WebView>(null);
+  const [authDocument] = useState(() => createAuthDocument(() => webViewRef.current));
   const [canGoBack, setCanGoBack] = useState(false);
   const [isExternalNavigation, setIsExternalNavigation] = useState(false);
   const [isPermissionIntroReady, setIsPermissionIntroReady] = useState(false);
@@ -115,8 +104,11 @@ export default function WebViewScreen() {
     dateKey: null,
     routePath: null,
   });
-  const pendingWeatherSnapshotRef = useRef<NativeWeatherSnapshot | null>(null);
+  const [handleHapticBridge] = useState(() => createNativeHapticBridgeHandler());
   const pendingFocusLiveActivityControlEventRef = useRef<Record<string, unknown> | null>(null);
+  const focusAuthIdentityRef = useRef<{ token: string; origin: string } | null>(null);
+  const focusAuthReadyRef = useRef(false);
+  const focusAuthGenerationRef = useRef(0);
   const lastFocusLiveActivitySnapshotKeyRef = useRef<string | null>(null);
   const focusLiveActivitySnapshotRefreshUntilRef = useRef(0);
   const hasShownFatalStartupAlertRef = useRef(false);
@@ -126,30 +118,6 @@ export default function WebViewScreen() {
   const [webViewUri, setWebViewUri] = useState<string | null>(null);
   const nativeAppScheme = useMemo(() => resolveNativeAppScheme(), []);
   const nativePlatform = useMemo(() => resolveNativePlatform(), []);
-
-  const navigateWebViewToAuthCallbackHash = useCallback(
-    (callbackHash: string) => {
-      const activeEntryUri = webUiEntryUri ?? localFileUri;
-      const normalizedHash = callbackHash.startsWith("#") ? callbackHash : `#${callbackHash}`;
-      if (!activeEntryUri) {
-        pendingAuthCallbackHashRef.current = normalizedHash;
-        return false;
-      }
-
-      pendingAuthCallbackHashRef.current = null;
-      if (webViewRef.current && isWebViewReadyRef.current) {
-        webViewRef.current.injectJavaScript(
-          `(() => { window.location.hash = ${JSON.stringify(normalizedHash)}; })(); true;`
-        );
-        return true;
-      }
-
-      const nextUri = buildWebUiUriWithHash(activeEntryUri, normalizedHash);
-      setWebViewUri((prev) => (prev === nextUri ? prev : nextUri));
-      return true;
-    },
-    [localFileUri, webUiEntryUri]
-  );
 
   const navigateWebViewByTargetPath = useCallback((targetPath: string) => {
     if (!targetPath.startsWith("/")) {
@@ -191,8 +159,15 @@ export default function WebViewScreen() {
     },
     []
   );
-  const { dispatchCurrentWeatherVisualState, handleWeatherVisualStateChange } = useWebWeatherBridge(dispatchNativeBridgeEvent);
+  // 구 Web 번들에서 날씨 상태를 요청해도 더 이상 효과를 표시하지 않는다.
+  const dispatchCurrentWeatherVisualState = useCallback(() => {
+    return dispatchNativeBridgeEvent({
+      type: "RN_PAPER_WEATHER_STATE",
+      payload: { effect: null, mood: "dreamy", particleClarity: 70 },
+    });
+  }, [dispatchNativeBridgeEvent]);
   const dispatchPendingFocusLiveActivityControlEvent = useCallback(() => {
+    if (!focusAuthReadyRef.current) return;
     const pendingEvent = pendingFocusLiveActivityControlEventRef.current;
     if (!pendingEvent) {
       return;
@@ -215,13 +190,16 @@ export default function WebViewScreen() {
   }, []);
 
   const consumeAndDispatchPendingFocusLiveActivityControlEvent = useCallback(async () => {
+    if (!focusAuthReadyRef.current) return;
     dispatchPendingFocusLiveActivityControlEvent();
     if (pendingFocusLiveActivityControlEventRef.current) {
       return;
     }
 
     try {
+      const generation = focusAuthGenerationRef.current;
       const event = await consumePendingFocusLiveActivityControlEvent();
+      if (!focusAuthReadyRef.current || generation !== focusAuthGenerationRef.current) return;
       const eventRecord = readUnknownRecord(event);
       if (!eventRecord) {
         return;
@@ -236,8 +214,11 @@ export default function WebViewScreen() {
 
   const dispatchCurrentFocusLiveActivitySnapshot = useCallback(
     async (options?: { force?: boolean }) => {
+      if (!focusAuthReadyRef.current) return;
       try {
+        const generation = focusAuthGenerationRef.current;
         const snapshot = readUnknownRecord(await getCurrentFocusLiveActivitySnapshot());
+        if (!focusAuthReadyRef.current || generation !== focusAuthGenerationRef.current) return;
         if (!snapshot) {
           lastFocusLiveActivitySnapshotKeyRef.current = null;
           return;
@@ -281,61 +262,12 @@ export default function WebViewScreen() {
 
   const sendBridgeResult = useCallback(
     (message: { type: string; requestId?: string | null; payload?: unknown }) => {
-      const loginProvider = resolveProviderFromBridgeLoginResultType(message.type);
-      const payload = readUnknownRecord(message.payload);
-      const token = readUnknownString(payload?.token);
-      const userId = readUnknownString(payload?.userId);
-      const authCallbackHash =
-        loginProvider && token
-          ? buildAuthCallbackHash({
-              token,
-              userId: userId || null,
-              provider: loginProvider,
-            })
-          : null;
-
-      if (!webViewRef.current) {
-        if (authCallbackHash) {
-          navigateWebViewToAuthCallbackHash(authCallbackHash);
-        }
-        return;
-      }
-
-      const bridgeMessage = JSON.stringify(message);
-      const fallbackAuthCallbackHash = JSON.stringify(authCallbackHash);
-      webViewRef.current.injectJavaScript(
-        `(() => {
-          const initialHash = window.location.hash;
-          window.dispatchEvent(new CustomEvent('focus-hybrid-native-bridge', { detail: ${bridgeMessage} }));
-          const fallbackHash = ${fallbackAuthCallbackHash};
-          if (fallbackHash) {
-            window.setTimeout(() => {
-              const currentHash = window.location.hash || '';
-              if (currentHash === initialHash || currentHash.includes('/login')) {
-                window.location.hash = fallbackHash;
-              }
-            }, 300);
-          }
-        })(); true;`
+      webViewRef.current?.injectJavaScript(
+        `window.dispatchEvent(new CustomEvent('focus-hybrid-native-bridge', { detail: ${JSON.stringify(message)} })); true;`
       );
     },
-    [navigateWebViewToAuthCallbackHash]
+    []
   );
-
-  const dispatchPendingWeatherSnapshot = useCallback(() => {
-    const pendingSnapshot = pendingWeatherSnapshotRef.current;
-    if (!pendingSnapshot) {
-      return;
-    }
-
-    const isDispatched = dispatchNativeBridgeEvent({
-      type: "RN_WEATHER_SNAPSHOT",
-      payload: pendingSnapshot as unknown as Record<string, unknown>,
-    });
-    if (isDispatched) {
-      pendingWeatherSnapshotRef.current = null;
-    }
-  }, [dispatchNativeBridgeEvent]);
 
   const shouldInlineTodoPromptInForeground = useCallback(
     (targetPath: string, promptType: "start_todo" | "focus_target_elapsed") => {
@@ -390,6 +322,19 @@ export default function WebViewScreen() {
     "초기 번들 준비중..."
   );
   const [hasInitialWebViewLoaded, setHasInitialWebViewLoaded] = useState(false);
+  const [launchAttempt, setLaunchAttempt] = useState(0);
+  const [launchFailure, setLaunchFailure] = useState<string>();
+  const [markReady, setMarkReady] = useState(false);
+  const handleMarkReady = useCallback(() => {
+    SplashScreen.hide();
+    setMarkReady(true);
+  }, []);
+  // 일부 호스트에서 이미지 완료 이벤트가 누락돼도 오류 안내와 재시도는 노출해야 한다.
+  useEffect(() => {
+    if (markReady) return;
+    const fallback = setTimeout(handleMarkReady, 1500);
+    return () => clearTimeout(fallback);
+  }, [markReady, handleMarkReady]);
   const [hasLaunchOverlayMinElapsed, setHasLaunchOverlayMinElapsed] = useState(false);
   const [hasLaunchOverlayExited, setHasLaunchOverlayExited] = useState(false);
   const { width, fontScale } = useWindowDimensions();
@@ -500,117 +445,35 @@ export default function WebViewScreen() {
           window.addEventListener('resize', syncViewportHeight, { passive: true });
           window.addEventListener('orientationchange', syncViewportHeight, { passive: true });
         }
-        root.style.background = 'transparent';
-        if (document.body) {
-          document.body.style.background = 'transparent';
-        }
-        const styleId = 'native-transparent-weather-background';
-        if (!document.getElementById(styleId)) {
-          const styleEl = document.createElement('style');
-          styleEl.id = styleId;
-          styleEl.textContent = [
-            'html, body, #root, #app, #__next, main { background: transparent !important; }',
-            '#root > div, #app > div, #__next > div, main > div { background: transparent !important; }',
-            'body::before, body::after, #root::before, #root::after { background: transparent !important; }',
-          ].join('\\n');
-          document.head?.appendChild(styleEl);
-        }
       })(); true;`,
     [calendarLayoutVars, nativeSafeAreaBottomPx, nativeSafeAreaTopPx, uiScale]
   );
   const webDebugBridgeScript = useMemo(
     () => `(() => {
-      const post = (type, payload) => {
+      const post = (type) => {
         try {
-          window.ReactNativeWebView?.postMessage(JSON.stringify({ __wvDebug: true, type, payload }));
+          window.ReactNativeWebView?.postMessage(JSON.stringify({ __wvDebug: true, type }));
         } catch {}
       };
-      window.addEventListener('error', (event) => {
-        post('window-error', {
-          message: event?.message,
-          filename: event?.filename,
-          lineno: event?.lineno,
-          colno: event?.colno,
-        });
-      });
-      window.addEventListener('unhandledrejection', (event) => {
-        post('unhandledrejection', {
-          reason:
-            typeof event?.reason === 'string'
-              ? event.reason
-              : event?.reason?.message || String(event?.reason),
-        });
-      });
-      const wrap = (level) => {
-        const original = console[level];
-        console[level] = (...args) => {
-          post('console-' + level, {
-            args: args.map((arg) => {
-              if (typeof arg === 'string') return arg;
-              try {
-                return JSON.stringify(arg);
-              } catch {
-                return String(arg);
-              }
-            }),
-          });
-          original?.apply(console, args);
-        };
-      };
-      wrap('log');
-      wrap('warn');
-      wrap('error');
+      // AI 입력이나 인증 토큰이 포함될 수 있는 오류 스택·콘솔 인자를 네이티브 로그로 복사하지 않는다.
+      window.addEventListener('error', () => post('window-error'));
+      window.addEventListener('unhandledrejection', () => post('unhandledrejection'));
       window.__HYBRID_API_ORIGIN__ = ${JSON.stringify(hybridApiOrigin)};
       window.__HYBRID_APP_SCHEME__ = ${JSON.stringify(nativeAppScheme)};
+      window.__HYBRID_GOOGLE_LOGIN__ = ${JSON.stringify(supportsGoogleLogin)};
       window.__HYBRID_NATIVE_PLATFORM__ = ${JSON.stringify(nativePlatform)};
-      post('bridge-ready', {
-        href: location.href,
-        appScheme: window.__HYBRID_APP_SCHEME__,
-        platform: window.__HYBRID_NATIVE_PLATFORM__,
-      });
+      post('bridge-ready');
     })(); true;`,
     [hybridApiOrigin, nativeAppScheme, nativePlatform]
   );
   const injectedBeforeContentLoaded = useMemo(
-    () => `${webDebugBridgeScript}\n${applyScaleScript}`,
-    [webDebugBridgeScript, applyScaleScript]
+    () => `${styleScript}\n${webDebugBridgeScript}\n${applyScaleScript}`,
+    [styleScript, webDebugBridgeScript, applyScaleScript]
   );
 
   const refreshNativeWeatherSnapshot = useCallback(async () => {
-    try {
-      const snapshot = await fetchNativeWeatherSnapshot();
-      if (!snapshot) {
-        pendingWeatherSnapshotRef.current = null;
-        dispatchNativeBridgeEvent({ type: "RN_WEATHER_SNAPSHOT", payload: {} });
-        return;
-      }
-      pendingWeatherSnapshotRef.current = snapshot;
-      dispatchPendingWeatherSnapshot();
-    } catch (error) {
-      console.log("Failed to fetch native weather snapshot:", error);
-    }
-  }, [dispatchNativeBridgeEvent, dispatchPendingWeatherSnapshot]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadNativeWeather = async () => {
-      await refreshNativeWeatherSnapshot();
-      if (cancelled) {
-        return;
-      }
-    };
-
-    void loadNativeWeather();
-    const intervalId = setInterval(() => {
-      void loadNativeWeather();
-    }, WEATHER_REFRESH_MS);
-
-    return () => {
-      cancelled = true;
-      clearInterval(intervalId);
-    };
-  }, [refreshNativeWeatherSnapshot]);
+    dispatchNativeBridgeEvent({ type: "RN_WEATHER_SNAPSHOT", payload: {} });
+  }, [dispatchNativeBridgeEvent]);
 
   useEffect(() => {
     // 권한 인트로는 앱 첫 진입 시점에서 노출
@@ -705,7 +568,9 @@ export default function WebViewScreen() {
           manifestUrl: webUiManifestUrl,
           fallbackCurrentVersion: nativeAppVersion,
           forceEmbeddedRefresh: __DEV__,
-          onProgress: setLaunchStatusMessage,
+          onProgress: status => {
+            if (!cancelled) setLaunchStatusMessage(status);
+          },
         });
 
         if (cancelled) {
@@ -725,7 +590,8 @@ export default function WebViewScreen() {
         console.log("Failed to prepare local web-ui file:", error);
         if (!cancelled && !hasShownFatalStartupAlertRef.current) {
           hasShownFatalStartupAlertRef.current = true;
-          showWebUiStartupErrorAlert(error);
+          if (hasPreparedEmbeddedWebUiRef.current) showWebUiStartupErrorAlert(error);
+          else setLaunchFailure(resolveLaunchFailure(error));
         }
       } finally {
         if (!cancelled) {
@@ -740,6 +606,7 @@ export default function WebViewScreen() {
     };
   }, [
     embeddedWebUiBundleHash,
+    launchAttempt,
     nativeAppVersionPolicyUrl,
     nativePlatform,
     webUiManifestUrl,
@@ -822,22 +689,7 @@ export default function WebViewScreen() {
   }, [consumeAndDispatchPendingFocusLiveActivityControlEvent, dispatchCurrentFocusLiveActivitySnapshot]);
 
   useEffect(() => {
-    const callbackHash = pendingAuthCallbackHashRef.current;
-    if (!callbackHash) {
-      return;
-    }
-
-    navigateWebViewToAuthCallbackHash(callbackHash);
-  }, [localFileUri, navigateWebViewToAuthCallbackHash, webUiEntryUri]);
-
-  useEffect(() => {
     const handleDeepLink = (event: { url: string }) => {
-      const callbackHash = resolveAuthCallbackHashFromUrl(event.url, nativeAppScheme);
-      if (callbackHash) {
-        navigateWebViewToAuthCallbackHash(callbackHash);
-        return;
-      }
-
       const nativeRoutePath = resolveNativeRoutePathFromUrl(event.url, nativeAppScheme);
       if (nativeRoutePath) {
         navigateWebViewByTargetPath(nativeRoutePath);
@@ -851,14 +703,14 @@ export default function WebViewScreen() {
           handleDeepLink({ url });
         }
       })
-      .catch((error) => {
-        console.log("Failed to read initial auth callback URL:", error);
+      .catch(() => {
+        console.log("Failed to read initial URL");
       });
 
     return () => {
       subscription.remove();
     };
-  }, [nativeAppScheme, navigateWebViewByTargetPath, navigateWebViewToAuthCallbackHash]);
+  }, [nativeAppScheme, navigateWebViewByTargetPath]);
 
   useEffect(() => {
     if (!webUiEntryUri || !webViewRef.current) {
@@ -872,17 +724,35 @@ export default function WebViewScreen() {
     webViewRef.current.injectJavaScript(applyScaleScript);
   }, [webUiEntryUri, webViewUri, applyScaleScript]);
 
-  const source = webViewUri ? { uri: webViewUri } : null;
-  const applyWeatherSettingsSync = useCallback(
-    (payload: { enabled?: unknown; mood?: unknown; particleClarity?: unknown }) => {
-      applyNativeWeatherSettings({
-        enabled: typeof payload.enabled === "boolean" ? payload.enabled : undefined,
-        mood: typeof payload.mood === "string" ? payload.mood : undefined,
-        particleClarity: typeof payload.particleClarity === "number" ? payload.particleClarity : undefined,
-      });
-    },
-    []
-  );
+  const source = useMemo(() => webViewUri ? { uri: webViewUri } : null, [webViewUri]);
+  const applyWeatherSettingsSync = useCallback(() => {
+    dispatchCurrentWeatherVisualState();
+  }, [dispatchCurrentWeatherVisualState]);
+
+  /** 이전 계정에서 받은 잠금화면 이벤트가 새 Web 인증 범위로 전달되지 않게 한다. */
+  const syncFocusLiveActivityAuth = useCallback(async (payload: AuthStateSyncPayload) => {
+    const token = readUnknownString(payload.token);
+    const origin = readUnknownString(payload.apiOrigin);
+    const next = payload.loggedIn === true && token && origin ? { token, origin } : null;
+    const previous = focusAuthIdentityRef.current;
+    if (previous?.token !== next?.token || previous?.origin !== next?.origin) {
+      focusAuthGenerationRef.current++;
+      focusAuthReadyRef.current = false;
+      pendingFocusLiveActivityControlEventRef.current = null;
+      lastFocusLiveActivitySnapshotKeyRef.current = null;
+      focusLiveActivitySnapshotRefreshUntilRef.current = 0;
+    }
+    focusAuthIdentityRef.current = next;
+    const generation = focusAuthGenerationRef.current;
+    const result = await callFocusLiveActivityModule("configure", payload);
+    if (generation !== focusAuthGenerationRef.current) return result;
+    focusAuthReadyRef.current = Boolean(next);
+    if (next) {
+      void consumeAndDispatchPendingFocusLiveActivityControlEvent();
+      void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
+    }
+    return result;
+  }, [consumeAndDispatchPendingFocusLiveActivityControlEvent, dispatchCurrentFocusLiveActivitySnapshot]);
 
   const bridgeDeps = useMemo<RouteWebViewBridgeDeps>(
     () => ({
@@ -891,8 +761,7 @@ export default function WebViewScreen() {
         applyWeatherSettingsSync,
         refreshNativeWeatherSnapshot,
         dispatchCurrentWeatherVisualState,
-        syncFocusLiveActivityAuth: (payload) =>
-          callFocusLiveActivityModule("configure", payload),
+        syncFocusLiveActivityAuth,
       },
       notification: {
         sendBridgeResult,
@@ -913,21 +782,24 @@ export default function WebViewScreen() {
         webUiReleaseChannel,
         platform: nativePlatform,
       }),
-      auth: createNativeAuthBridgeDeps({ sendBridgeResult, hybridApiOrigin }),
       focusLiveActivity: createNativeFocusLiveActivityBridgeDeps(
         ackPendingFocusLiveActivityControlEvent
       ),
+      syncStyle,
+      haptics: handleHapticBridge,
     }),
     [
       ackPendingFocusLiveActivityControlEvent,
       applyWeatherSettingsSync,
       getRestExpoPushTokenSnapshot,
       getRestNotificationPermissionSnapshot,
+      syncStyle,
+      handleHapticBridge,
       handleTodoViewSync,
-      hybridApiOrigin,
       nativePlatform,
       refreshNativeWeatherSnapshot,
       dispatchCurrentWeatherVisualState,
+      syncFocusLiveActivityAuth,
       requestRestNotificationPermission,
       sendBridgeResult,
       webUiReleaseChannel,
@@ -940,10 +812,19 @@ export default function WebViewScreen() {
     try {
       const parsedData = JSON.parse(data);
       if (parsedData?.__wvDebug) {
-        console.log("[WebView debug]", parsedData.type, parsedData.payload);
+        if (__DEV__ && ["window-error", "unhandledrejection", "bridge-ready"].includes(parsedData.type)) {
+          console.log("[WebView debug]", parsedData.type);
+        }
         return;
       }
-      const isHandledBridgeMessage = await routeWebViewBridgeMessage(parsedData, bridgeDeps);
+      // 인증 전용 송신자는 요청을 받은 시점에만 만들고 다른 브릿지 동작에는 적용하지 않는다.
+      const isLogin = parsedData?.type === "REST_AUTH_GOOGLE_LOGIN_REQUEST" ||
+        parsedData?.type === "REST_AUTH_APPLE_LOGIN_REQUEST";
+      const sendAuthResult = isLogin ? authDocument.capture(event.nativeEvent.url) : null;
+      if (isLogin && !sendAuthResult) return;
+      const isHandledBridgeMessage = await routeWebViewBridgeMessage(parsedData, sendAuthResult
+        ? { ...bridgeDeps, auth: createNativeAuthBridgeDeps({ sendBridgeResult: sendAuthResult, hybridApiOrigin }) }
+        : bridgeDeps);
       if (isHandledBridgeMessage) {
         return;
       }
@@ -952,10 +833,9 @@ export default function WebViewScreen() {
       if (isHandledNotificationBridgeMessage) {
         return;
       }
-      console.log("Message from web-ui:", parsedData);
-    } catch (error) {
-      console.log("Failed to parse web message:", data, error);
-      console.log("[WebView raw message]", data);
+      // 처리하지 않는 새 메시지는 구 브릿지와 호환되도록 무시한다.
+    } catch {
+      console.log("Failed to handle web bridge message");
     }
   };
 
@@ -976,12 +856,17 @@ export default function WebViewScreen() {
     };
   }, []);
 
-  const launchProgressPercent = useMemo(
-    () => resolveLaunchProgressPercent(launchStatusMessage),
-    [launchStatusMessage]
-  );
+  const retryLaunch = useCallback(() => {
+    if (!hasShownFatalStartupAlertRef.current) return;
+    hasShownFatalStartupAlertRef.current = false;
+    setLaunchFailure(undefined);
+    setIsCheckingNativeVersion(true);
+    setLaunchAttempt(value => value + 1);
+  }, []);
   const shouldShowLaunchOverlay =
     isCheckingNativeVersion ||
+    !markReady ||
+    Boolean(launchFailure) ||
     FORCE_LAUNCH_OVERLAY_FOR_TEST ||
     isPreparingLocalFile ||
     !hasLaunchOverlayMinElapsed ||
@@ -991,170 +876,143 @@ export default function WebViewScreen() {
   }, []);
 
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
+    <View style={styles.container}>
+      <StatusBar style={hasLaunchOverlayExited ? statusBar : "dark"} />
       {!hasLaunchOverlayExited ? (
         <FocusLaunchOverlay
-          statusMessage={launchStatusMessage}
-          progressPercent={launchProgressPercent}
-          showProgress={!isCheckingNativeVersion}
+          statusMessage={isCheckingNativeVersion ? "버전 체크중..." : launchStatusMessage}
+          onMarkReady={handleMarkReady}
+          errorMessage={launchFailure}
+          onRetry={retryLaunch}
           isReady={!shouldShowLaunchOverlay}
           onExitComplete={handleLaunchOverlayExitComplete}
         />
       ) : null}
-      {source && !isCheckingNativeVersion && !showPermissionIntro && !isNativeUpdateRequired ? (
-        <View style={styles.webViewContainer}>
-          <View
-            pointerEvents="none"
-            style={styles.weatherLayer}>
-            <NativeWeatherLayer renderWeatherInWeb onWeatherVisualStateChange={handleWeatherVisualStateChange} />
-          </View>
-	          <WebView
-            ref={webViewRef}
-            style={styles.webView}
-            source={source}
-            originWhitelist={["*"]}
-            javaScriptEnabled
-            domStorageEnabled
-            hideKeyboardAccessoryView
-            allowsBackForwardNavigationGestures={isExternalNavigation}
-            bounces={false}
-            overScrollMode="never"
-            injectedJavaScriptBeforeContentLoaded={injectedBeforeContentLoaded}
-            allowingReadAccessToURL={`${FileSystem.cacheDirectory}web-ui/`}
-            allowFileAccess
-            allowFileAccessFromFileURLs
-            allowUniversalAccessFromFileURLs
-            onShouldStartLoadWithRequest={(request) => {
-              console.log("WebView should start request:", request.url);
-
-              if (hasNativeAppProtocol(request.url, nativeAppScheme)) {
-                const callbackHash = resolveAuthCallbackHashFromUrl(request.url, nativeAppScheme);
-                if (callbackHash) {
-                  navigateWebViewToAuthCallbackHash(callbackHash);
+      <SafeAreaView style={[styles.container, canvas]} edges={["top"]}>
+        {styleReady && source && !isCheckingNativeVersion && !showPermissionIntro && !isNativeUpdateRequired ? (
+          <View style={[styles.webViewContainer, canvas]}>
+            <WebView
+              ref={webViewRef}
+              style={[styles.webView, canvas]}
+              source={source}
+              originWhitelist={["*"]}
+              javaScriptEnabled
+              domStorageEnabled
+              hideKeyboardAccessoryView
+              allowsBackForwardNavigationGestures={isExternalNavigation}
+              bounces={false}
+              overScrollMode="never"
+              injectedJavaScriptBeforeContentLoaded={injectedBeforeContentLoaded}
+              allowingReadAccessToURL={`${FileSystem.cacheDirectory}web-ui/`}
+              allowFileAccess
+              allowFileAccessFromFileURLs
+              allowUniversalAccessFromFileURLs
+              onShouldStartLoadWithRequest={(request) => {
+                if (hasNativeAppProtocol(request.url, nativeAppScheme)) {
+                  const nativeRoutePath = resolveNativeRoutePathFromUrl(request.url, nativeAppScheme);
+                  if (nativeRoutePath) {
+                    navigateWebViewByTargetPath(nativeRoutePath);
+                  }
                   return false;
                 }
 
-                const nativeRoutePath = resolveNativeRoutePathFromUrl(request.url, nativeAppScheme);
-                if (nativeRoutePath) {
-                  navigateWebViewByTargetPath(nativeRoutePath);
-                }
-                return false;
-              }
-
-              const callbackHash = resolveAuthCallbackHashFromUrl(request.url, nativeAppScheme);
-              if (callbackHash) {
-                if (request.url.includes("#/auth/callback") && request.url.includes("token=")) {
-                  return true;
+                if (
+                  isMainFrameWebViewRequest(request) &&
+                  shouldOpenUrlOutsideWebView(request.url, [webUiEntryUri, localFileUri])
+                ) {
+                  void openUrlOutsideWebView(request.url);
+                  return false;
                 }
 
-                navigateWebViewToAuthCallbackHash(callbackHash);
-                return false;
-              }
-
-              if (
-                isMainFrameWebViewRequest(request) &&
-                shouldOpenUrlOutsideWebView(request.url, [webUiEntryUri, localFileUri])
-              ) {
-                void openUrlOutsideWebView(request.url);
-                return false;
-              }
-
-              return true;
+                return true;
+              }}
+              onLoadStart={() => {
+                authDocument.invalidate();
+                if (__DEV__) console.log("WebView load start");
+                isWebViewReadyRef.current = false;
+              }}
+              onLoad={event => authDocument.loaded(event.nativeEvent.url, webUiEntryUri)}
+              onLoadEnd={() => {
+                if (__DEV__) console.log("WebView load end");
+                isWebViewReadyRef.current = true;
+                setHasInitialWebViewLoaded(true);
+                if (webViewRef.current) {
+                  webViewRef.current.injectJavaScript(applyScaleScript);
+                }
+                void refreshNativeWeatherSnapshot();
+                dispatchCurrentWeatherVisualState();
+                void consumeAndDispatchPendingFocusLiveActivityControlEvent();
+                void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
+                const pendingTargetPath = pendingNotificationPathRef.current;
+                if (pendingTargetPath) {
+                  const hashPath = `#${pendingTargetPath}`;
+                  webViewRef.current?.injectJavaScript(
+                    `(() => { window.location.hash = ${JSON.stringify(hashPath)}; })(); true;`
+                  );
+                  pendingNotificationPathRef.current = null;
+                }
+              }}
+              onLoadProgress={(event) => {
+                console.log("WebView load progress:", event.nativeEvent.progress);
+              }}
+              onNavigationStateChange={(navState) => {
+                setCanGoBack(navState.canGoBack);
+                const nextUrl = navState.url ?? "";
+                setIsExternalNavigation(!nextUrl.startsWith("file://"));
+                nativeTodoViewRef.current = parseTodoViewSnapshotFromWebViewUrl(nextUrl);
+              }}
+              onMessage={handleMessage}
+              onHttpError={(event) => {
+                console.log("WebView HTTP error:", event.nativeEvent.statusCode);
+                setHasInitialWebViewLoaded(true);
+              }}
+              onRenderProcessGone={() => authDocument.invalidate()}
+              onContentProcessDidTerminate={() => {
+                authDocument.invalidate();
+                console.log("WebView content process terminated");
+                setHasInitialWebViewLoaded(true);
+              }}
+              onError={(event) => {
+                authDocument.invalidate();
+                const msg = event.nativeEvent.description || "Unknown WebView error";
+                console.log("WebView load failed");
+                setHasInitialWebViewLoaded(true);
+                Alert.alert("WebView Error", msg);
+              }}
+            />
+          </View>
+        ) : null}
+        {showPermissionIntro ? (
+          <PermissionIntroModal
+            palette={palette}
+            isRequestingNotificationPermission={isRequestingNotificationPermission}
+            onRequestNotificationPermission={handleRequestNotificationPermission}
+          />
+        ) : null}
+        {isNativeUpdateRequired ? (
+          <NativeUpdateRequiredModal
+            palette={palette}
+            onUpdatePress={() => {
+              void openNativeAppMarket(nativeUpdateStoreUrl).catch((openError) => {
+                console.log("Failed to open app market:", openError);
+              });
             }}
-            onLoadStart={() => {
-              console.log("WebView load start:", source?.uri);
-              isWebViewReadyRef.current = false;
-            }}
-            onLoadEnd={() => {
-              console.log("WebView load end:", source?.uri);
-              isWebViewReadyRef.current = true;
-              setHasInitialWebViewLoaded(true);
-              if (webViewRef.current) {
-                webViewRef.current.injectJavaScript(applyScaleScript);
-              }
-              dispatchPendingWeatherSnapshot();
-              dispatchCurrentWeatherVisualState();
-              void consumeAndDispatchPendingFocusLiveActivityControlEvent();
-              void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
-              const pendingTargetPath = pendingNotificationPathRef.current;
-              if (pendingTargetPath) {
-                const hashPath = `#${pendingTargetPath}`;
-                webViewRef.current?.injectJavaScript(
-                  `(() => { window.location.hash = ${JSON.stringify(hashPath)}; })(); true;`
-                );
-                pendingNotificationPathRef.current = null;
-              }
-            }}
-            onLoadProgress={(event) => {
-              console.log("WebView load progress:", event.nativeEvent.progress);
-            }}
-            onNavigationStateChange={(navState) => {
-              setCanGoBack(navState.canGoBack);
-              const nextUrl = navState.url ?? "";
-              setIsExternalNavigation(!nextUrl.startsWith("file://"));
-              nativeTodoViewRef.current = parseTodoViewSnapshotFromWebViewUrl(nextUrl);
-            }}
-            onMessage={handleMessage}
-            onHttpError={(event) => {
-              console.log("WebView HTTP error:", event.nativeEvent.statusCode, event.nativeEvent.description);
-              setHasInitialWebViewLoaded(true);
-            }}
-            onContentProcessDidTerminate={() => {
-              console.log("WebView content process terminated");
-              setHasInitialWebViewLoaded(true);
-            }}
-            onError={(event) => {
-              const msg = event.nativeEvent.description || "Unknown WebView error";
-              const callbackHash = resolveAuthCallbackHashFromUrl(
-                event.nativeEvent.url ?? "",
-                nativeAppScheme
-              );
-              if (callbackHash) {
-                navigateWebViewToAuthCallbackHash(callbackHash);
-                return;
-              }
-              console.log("WebView error:", msg);
-              setHasInitialWebViewLoaded(true);
-              Alert.alert("WebView Error", msg);
-            }}
-	          />
-	        </View>
-	      ) : null}
-      {showPermissionIntro ? (
-        <PermissionIntroModal
-          isRequestingNotificationPermission={isRequestingNotificationPermission}
-          onRequestNotificationPermission={handleRequestNotificationPermission}
-        />
-      ) : null}
-      {isNativeUpdateRequired ? (
-        <NativeUpdateRequiredModal
-          onUpdatePress={() => {
-            void openNativeAppMarket(nativeUpdateStoreUrl).catch((openError) => {
-              console.log("Failed to open app market:", openError);
-            });
-          }}
-        />
-      ) : null}
-    </SafeAreaView>
+          />
+        ) : null}
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8EDCA",
   },
   webViewContainer: {
     flex: 1,
-    backgroundColor: "transparent",
-  },
-  weatherLayer: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 2,
   },
   webView: {
     flex: 1,
-    backgroundColor: "transparent",
     zIndex: 1,
   },
 });

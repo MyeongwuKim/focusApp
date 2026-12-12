@@ -1,3 +1,6 @@
+import { carryResolvers } from "../modules/carry/carry.resolver.js";
+import { recapResolvers } from "../modules/recap/recap.resolver.js";
+import { activityResolvers, activityTypeDefs } from "../modules/activity/activity.resolver.js";
 import { gql } from "graphql-tag";
 import { dailyLogResolvers, dailyLogTypeDefs } from "../modules/daily-log/daily-log.resolver.js";
 import { userResolvers, userTypeDefs } from "../modules/user/user.resolver.js";
@@ -21,6 +24,7 @@ import {
   achievementResolvers,
   achievementTypeDefs,
 } from "../modules/achievement/achievement.resolver.js";
+import { thoughtResolvers, thoughtTypeDefs } from "../modules/thought/thought.resolver.js";
 
 type ResolverRecord = Record<string, Record<string, unknown>>;
 
@@ -55,6 +59,8 @@ export const typeDefs = [
   notificationSettingsTypeDefs,
   pushDeviceTokenTypeDefs,
   achievementTypeDefs,
+  thoughtTypeDefs,
+  activityTypeDefs,
 ];
 
 export const resolvers = mergeResolvers(
@@ -64,5 +70,9 @@ export const resolvers = mergeResolvers(
   routineTemplateResolvers,
   notificationSettingsResolvers,
   pushDeviceTokenResolvers,
-  achievementResolvers
+  achievementResolvers,
+  thoughtResolvers,
+  activityResolvers,
+  recapResolvers,
+  carryResolvers,
 );

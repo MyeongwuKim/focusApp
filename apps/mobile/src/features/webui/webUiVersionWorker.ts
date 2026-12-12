@@ -16,6 +16,8 @@ export type WebUiVersionProgress =
   | "초기 번들 준비중..."
   | "버전 체크중..."
   | "앱 번들 설치중..."
+  | { phase: "download"; receivedBytes: number; totalBytes: number | null }
+  | { phase: "verify" | "extract" }
   | "앱 시작중...";
 
 type WebUiManifest = {
@@ -130,20 +132,12 @@ export async function prepareWebUiBundleVersion(input: {
         }
 
         input.onProgress?.("앱 번들 설치중...");
-        const bundleResponse = await withTimeout(
-          fetch(remoteBundleUrl),
-          WEB_UI_BUNDLE_FETCH_TIMEOUT_MS,
-          "WEB_UI_BUNDLE_FETCH_TIMEOUT"
-        );
-        if (!bundleResponse.ok) {
-          throw new Error(`WEB_UI_BUNDLE_HTTP_${bundleResponse.status}`);
-        }
-
-        const zipArrayBuffer = await bundleResponse.arrayBuffer();
+        const zipArrayBuffer = await downloadWebUiZip(remoteBundleUrl, input.onProgress);
         try {
           await extractWebUiZipToDirectory({
             zipArrayBuffer,
             directoryUri: WEB_UI_STAGING_DIR,
+            onProgress: input.onProgress,
           });
         } catch {
           throw new Error("WEB_UI_BUNDLE_EXTRACT_FAILED");
@@ -364,13 +358,50 @@ async function writeEmbeddedWebUiToDirectory(
   await stripCrossoriginFromIndexHtml(indexUri);
 }
 
+/** React Native의 실제 수신 바이트만 전달하며 길이가 없는 응답은 백분율을 계산하지 않는다. */
+async function downloadWebUiZip(url: string, onProgress?: (event: WebUiVersionProgress) => void) {
+  const request = new XMLHttpRequest();
+  const download = new Promise<ArrayBuffer>((resolve, reject) => {
+    request.open("GET", url);
+    request.responseType = "arraybuffer";
+    request.onprogress = ({ loaded, total, lengthComputable }) => {
+      if (request.status < 200 || request.status >= 300) return;
+      const totalBytes = lengthComputable && total > 0 && total >= loaded ? total : null;
+      onProgress?.({ phase: "download", receivedBytes: loaded, totalBytes });
+    };
+    request.onload = () => {
+      if (request.status < 200 || request.status >= 300) {
+        reject(new Error(`WEB_UI_BUNDLE_HTTP_${request.status}`));
+        return;
+      }
+      resolve(request.response);
+    };
+    request.ontimeout = () => reject(new Error("WEB_UI_BUNDLE_FETCH_TIMEOUT"));
+    request.onabort = request.onerror = () => reject(new Error("WEB_UI_BUNDLE_FETCH_FAILED"));
+    onProgress?.({ phase: "download", receivedBytes: 0, totalBytes: null });
+    request.send();
+  });
+  try {
+    return await withTimeout(download, WEB_UI_BUNDLE_FETCH_TIMEOUT_MS, "WEB_UI_BUNDLE_FETCH_TIMEOUT");
+  } catch (error) {
+    // 제한 시간이 지난 요청의 진행 이벤트가 다음 시도와 섞이지 않도록 정리한다.
+    request.onprogress = null;
+    request.abort();
+    throw error;
+  }
+}
+
 async function extractWebUiZipToDirectory(input: {
   zipArrayBuffer: ArrayBuffer;
   directoryUri: string;
+  onProgress?: (event: WebUiVersionProgress) => void;
 }) {
+  // JSZip이 ZIP 구조를 읽은 뒤에 각 파일의 압축 해제와 저장을 시작한다.
+  input.onProgress?.({ phase: "verify" });
   await ensureCleanDirectory(input.directoryUri);
 
   const zip = await JSZip.loadAsync(input.zipArrayBuffer);
+  input.onProgress?.({ phase: "extract" });
   const writeTasks: Promise<void>[] = [];
 
   zip.forEach((relativePath, file) => {

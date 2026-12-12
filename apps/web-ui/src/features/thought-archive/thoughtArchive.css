@@ -1,0 +1,23 @@
+.daylo-thought-archive{flex:1;min-height:0;overflow:auto;padding:10px 22px 26px;background:var(--daylo-canvas);color:var(--daylo-text)}
+.daylo-archive-group{padding:15px 0 10px}
+.daylo-archive-group h2,.daylo-archive-detail h2{font:var(--daylo-type-menu);font-weight:var(--daylo-weight-heading);color:var(--daylo-text);margin:0 0 10px}
+.daylo-archive-preview{width:100%;min-height:76px;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:12px;border:0;border-bottom:1px solid var(--daylo-stroke);background:transparent;color:var(--daylo-muted);padding:13px 0;cursor:pointer}
+.daylo-archive-preview-main{display:flex;flex-direction:column;gap:6px;min-width:0}
+.daylo-archive-preview-text{font:var(--daylo-type-body);font-weight:var(--daylo-weight-medium);color:var(--daylo-text);white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.daylo-archive-metadata{font:var(--daylo-type-caption);color:var(--daylo-muted)}
+.daylo-archive-back,.daylo-archive-action{min-height:44px;background:none;border:0;border-radius:10px;color:var(--daylo-primary-ink);font:var(--daylo-type-label);font-weight:var(--daylo-weight-action);display:inline-flex;align-items:center;gap:8px;padding:8px 7px;cursor:pointer}
+.daylo-archive-action{justify-content:center;background:var(--daylo-accent);margin-top:14px;padding-inline:14px}
+.daylo-archive-preview:focus-visible,.daylo-archive-back:focus-visible,.daylo-archive-action:focus-visible,.daylo-archive-linked button:focus-visible{outline:2px solid var(--daylo-primary);outline-offset:3px}
+.daylo-archive-detail-date{font:var(--daylo-type-note);color:var(--daylo-muted);margin:16px 0 21px;line-height:1.6;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.daylo-archive-detail-date span{font:var(--daylo-type-caption);color:var(--daylo-primary-ink)}
+.daylo-archive-source{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;color:var(--daylo-text);min-height:100px;margin:0 0 28px}
+.daylo-archive-links{border-top:1px solid var(--daylo-stroke);padding-top:21px}
+.daylo-archive-links>p{font:var(--daylo-type-label);color:var(--daylo-muted)}
+.daylo-archive-linked{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--daylo-stroke);min-height:66px}
+.daylo-archive-linked-text{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:5px;overflow-wrap:anywhere;font:var(--daylo-type-body)}
+.daylo-archive-linked small{font:var(--daylo-type-caption);color:var(--daylo-muted)}
+.daylo-archive-linked button{min-width:44px;min-height:44px;color:var(--daylo-primary);background:transparent;border:none;display:grid;place-items:center;cursor:pointer}
+.daylo-archive-empty{min-height:200px;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;text-align:center;color:var(--daylo-muted);line-height:1.6;padding:35px 8px}
+.daylo-archive-empty h2{font:var(--daylo-type-heading);color:var(--daylo-text);margin:5px 0 0}
+.daylo-archive-empty p{font:var(--daylo-type-label);margin:0}
+@media(max-width:360px){.daylo-thought-archive{padding-inline:16px}}

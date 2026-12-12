@@ -1,262 +1,133 @@
-import { useEffect, useRef } from "react";
-import {
-  Animated,
-  Easing,
-  Image,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import Reanimated, { FadeIn, FadeOut } from "react-native-reanimated";
+import align from "../../../../assets/images/align.json";
+import { launchPresentation } from "../launchPresentation";
 import type { WebUiVersionProgress } from "../webUiVersionWorker";
-
-const UNDERLINE_TOP_RATIO = 0.532;
-const UNDERLINE_WIDTH_RATIO = 0.34;
-const UNDERLINE_ASPECT_RATIO = 2172 / 724;
-const VISUAL_CENTER_OFFSET = 16;
-const UNDERLINE_ROTATION = "-2deg";
-
-export function resolveLaunchProgressPercent(statusMessage: WebUiVersionProgress) {
-  switch (statusMessage) {
-    case "초기 번들 준비중...":
-      return 22;
-    case "버전 체크중...":
-      return 46;
-    case "앱 번들 설치중...":
-      return 78;
-    case "앱 시작중...":
-      return 100;
-    default:
-      return 0;
-  }
-}
-
-/** 로딩 내부 용어를 사용자가 보는 노트 준비 문구로 바꾼다. */
-export function resolveLaunchStatusCopy(statusMessage: string) {
-  switch (statusMessage) {
-    case "초기 번들 준비중...":
-      return "노트를 펼치는 중…";
-    case "버전 체크중...":
-      return "오늘의 기록을 불러오는 중…";
-    case "앱 번들 설치중...":
-      return "새 페이지를 정리하는 중…";
-    case "앱 시작중...":
-      return "오늘을 기록할 준비가 됐어요";
-    default:
-      return statusMessage;
-  }
-}
+import { AlignMark, MARK_SIZE } from "./AlignMark";
 
 type FocusLaunchOverlayProps = {
-  statusMessage: string;
-  progressPercent: number;
-  showProgress?: boolean;
+  statusMessage: WebUiVersionProgress;
   isReady: boolean;
   onExitComplete: () => void;
+  onMarkReady?: () => void;
+  errorMessage?: string;
+  onRetry?: () => void;
 };
 
-/**
- * 정적 스플래시와 같은 전면 노트 배경 위에서 WebView 준비 상태를 보여준다.
- * 스프링의 시각적 무게를 보정해 체크·밑줄·안내 문구의 중심을 오른쪽으로 맞춘다.
- * 체크 아래의 노란 크레파스 밑줄은 progressPercent에 맞춰 왼쪽부터 드러내고,
- * 준비가 끝나면 화면 전체를 부드럽게 밀어내며 onExitComplete를 호출한다.
- */
-export function FocusLaunchOverlay({
-  statusMessage,
-  progressPercent,
-  showProgress = true,
-  isReady,
-  onExitComplete,
-}: FocusLaunchOverlayProps) {
-  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
-  const introProgress = useRef(new Animated.Value(0)).current;
-  const drawingProgress = useRef(new Animated.Value(0)).current;
-  const exitProgress = useRef(new Animated.Value(0)).current;
-  const overlayOpacity = useRef(new Animated.Value(1)).current;
-  const hasStartedExitRef = useRef(false);
-
+/** 이동하는 경계 왼쪽은 연속된 면으로, 남은 구간은 캡슐로 표시한다. */
+function DownloadRail({ percent, reduceMotion }: { percent: number; reduceMotion: boolean }) {
+  const remaining = percent === 100 ? 0 : Math.max(1, Math.round((100 - percent) * 8 / 100));
+  const progress = useRef(new Animated.Value(percent)).current;
   useEffect(() => {
-    Animated.spring(introProgress, {
-      toValue: 1,
-      damping: 16,
-      stiffness: 115,
-      mass: 0.9,
-      useNativeDriver: true,
-    }).start();
-  }, [introProgress]);
-
-  useEffect(() => {
-    Animated.timing(drawingProgress, {
-      toValue: Math.max(0, Math.min(progressPercent, 100)) / 100,
-      duration: 360,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  }, [drawingProgress, progressPercent]);
-
-  useEffect(() => {
-    if (!isReady || hasStartedExitRef.current) {
+    if (reduceMotion) {
+      progress.setValue(percent);
       return;
     }
-
-    hasStartedExitRef.current = true;
-    Animated.sequence([
-      Animated.timing(drawingProgress, {
-        toValue: 1,
-        duration: 220,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }),
-      Animated.delay(130),
-      Animated.parallel([
-        Animated.timing(exitProgress, {
-          toValue: 1,
-          duration: 460,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(overlayOpacity, {
-          toValue: 0,
-          duration: 360,
-          delay: 170,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]),
-    ]).start(({ finished }) => {
-      if (finished) {
-        onExitComplete();
-      }
+    const motion = Animated.timing(progress, {
+      toValue:percent, duration:145, easing:Easing.out(Easing.cubic), useNativeDriver:false,
     });
-  }, [drawingProgress, exitProgress, isReady, onExitComplete, overlayOpacity]);
-
-  const underlineFullWidth = viewportWidth * UNDERLINE_WIDTH_RATIO;
-  const underlineLeft =
-    (viewportWidth - underlineFullWidth) / 2 + VISUAL_CENTER_OFFSET;
-  const underlineTop = viewportHeight * UNDERLINE_TOP_RATIO;
-  const underlineHeight = underlineFullWidth / UNDERLINE_ASPECT_RATIO;
-  const underlineWidth = drawingProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, underlineFullWidth],
-    extrapolate: "clamp",
-  });
-  const displayStatusMessage = resolveLaunchStatusCopy(statusMessage);
+    motion.start();
+    return () => motion.stop();
+  }, [percent, progress, reduceMotion]);
 
   return (
-    <Animated.View style={[styles.launchOverlay, { opacity: overlayOpacity }]}>
-      <Animated.View
-        style={[
-          StyleSheet.absoluteFillObject,
-          {
-            transform: [
-              {
-                translateX: exitProgress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0, -18],
-                }),
-              },
-              {
-                scale: exitProgress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [1, 1.015],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        <Image
-          source={require("../../../../assets/images/splash-full-base.png")}
-          style={styles.fullArtwork}
-          resizeMode="stretch"
-          accessibilityIgnoresInvertColors
-        />
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.underlineWindow,
-            {
-              left: underlineLeft,
-              top: underlineTop,
-              width: underlineWidth,
-              height: underlineHeight,
-              transform: [{ rotate: UNDERLINE_ROTATION }],
-            },
-          ]}
-        >
-          <Image
-            source={require("../../../../assets/images/splash-underline.png")}
-            style={{ width: underlineFullWidth, height: underlineHeight }}
-            resizeMode="contain"
-            accessibilityIgnoresInvertColors
-          />
-        </Animated.View>
-      </Animated.View>
-
-      <Animated.View
-        style={[
-          styles.launchCopy,
-          {
-            opacity: introProgress.interpolate({
-              inputRange: [0, 0.55, 1],
-              outputRange: [0, 0, 1],
-            }),
-            transform: [
-              { translateX: VISUAL_CENTER_OFFSET },
-              {
-                translateY: exitProgress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0, 10],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        {showProgress ? (
-          <View
-            accessible
-            accessibilityRole="progressbar"
-            accessibilityLabel={displayStatusMessage}
-            accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
-          >
-            <Text style={styles.launchStatusText}>{displayStatusMessage}</Text>
+    <View accessible accessibilityRole="progressbar" accessibilityLabel="다운로드 진행률"
+      accessibilityValue={{ min:0, max:100, now:percent }} style={styles.meter}>
+      <Text style={styles.percent}>{percent}%</Text>
+      <View style={styles.rail}>
+        <Animated.View style={[styles.fill, {
+          width:progress.interpolate({ inputRange:[0,100], outputRange:["0%","100%"] }),
+        }]} />
+        {remaining > 0 && (
+          <View style={[styles.remaining, { marginLeft:percent === 0 ? 0 : Math.min(6, 100 - percent) }]}>
+            {Array.from({ length:remaining }, (_, i) => <View key={i} style={styles.segment} />)}
           </View>
-        ) : null}
-      </Animated.View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** 아이콘은 창 중앙에 고정하고 그 아래에서만 준비 단계와 재시도를 전환한다. */
+export function FocusLaunchOverlay({
+  statusMessage, isReady, onExitComplete, onMarkReady, errorMessage, onRetry,
+}: FocusLaunchOverlayProps) {
+  const [reduceMotion, setReduceMotion] = useState(true);
+  const opacity = useRef(new Animated.Value(1)).current;
+  const { label, percent } = launchPresentation(statusMessage);
+  const checking = statusMessage === "버전 체크중..." && !errorMessage && !isReady;
+  const showStatus = Boolean(errorMessage || label) && !isReady;
+
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
+      if (active) setReduceMotion(enabled);
+    }).catch(() => undefined);
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isReady) {
+      opacity.setValue(1);
+      return;
+    }
+    if (reduceMotion) {
+      onExitComplete();
+      return;
+    }
+    const motion = Animated.timing(opacity, {
+      toValue:0, duration:220, easing:Easing.out(Easing.cubic), useNativeDriver:true,
+    });
+    motion.start(({ finished }) => { if (finished) onExitComplete(); });
+    return () => motion.stop();
+  }, [isReady, onExitComplete, opacity, reduceMotion]);
+
+  return (
+    <Animated.View style={[styles.overlay, { opacity }]} accessibilityViewIsModal>
+      <AlignMark checking={checking} reduceMotion={reduceMotion} onLoad={onMarkReady} />
+      {showStatus && (
+        <Reanimated.View style={styles.details}
+          entering={reduceMotion ? undefined : FadeIn.duration(140)}
+          exiting={reduceMotion ? undefined : FadeOut.duration(150)}>
+          <Text accessibilityLiveRegion="polite" style={styles.status} maxFontSizeMultiplier={1.4}>
+            {errorMessage || label}
+          </Text>
+          {errorMessage && onRetry ? (
+            <Pressable accessibilityRole="button" onPress={onRetry}
+              style={({ pressed }) => [styles.retry, pressed && styles.pressed]}>
+              <Text style={styles.retryText}>다시 시도</Text>
+            </Pressable>
+          ) : percent !== null && !errorMessage ? (
+            <DownloadRail percent={percent} reduceMotion={reduceMotion} />
+          ) : null}
+        </Reanimated.View>
+      )}
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  launchOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 30,
-    overflow: "hidden",
-    backgroundColor: "#F8EDCA",
+  overlay: {
+    ...StyleSheet.absoluteFillObject, zIndex:30, backgroundColor:align.canvas,
+    alignItems:"center", justifyContent:"center",
   },
-  fullArtwork: {
-    ...StyleSheet.absoluteFillObject,
-    width: "100%",
-    height: "100%",
+  details: {
+    position:"absolute", top:"50%", marginTop:MARK_SIZE / 2 + 32, left:16, right:16,
+    alignItems:"center", gap:16,
   },
-  underlineWindow: {
-    position: "absolute",
-    overflow: "hidden",
-  },
-  launchCopy: {
-    position: "absolute",
-    top: "60%",
-    right: 0,
-    left: 0,
-    alignItems: "center",
-    minHeight: 32,
-  },
-  launchStatusText: {
-    color: "rgba(91, 70, 43, 0.78)",
-    fontSize: 16,
-    fontWeight: "600",
-    letterSpacing: 0.25,
-    textAlign: "center",
-  },
+  status: { color:"#23232B", fontSize:21, lineHeight:29, fontWeight:"600", letterSpacing:-0.55, textAlign:"center" },
+  meter: { alignItems:"center", gap:20 },
+  percent: { color:"#23232B", fontSize:17, fontWeight:"500", fontVariant:["tabular-nums"] },
+  rail: { width:228, height:11, flexDirection:"row", overflow:"hidden" },
+  remaining: { flex:1, flexDirection:"row", gap:6, overflow:"hidden" },
+  segment: { flex:1, borderRadius:6, backgroundColor:"#EAE6FC" },
+  fill: { height:"100%", borderRadius:6, backgroundColor:align.iris },
+  retry: { backgroundColor:align.iris, paddingHorizontal:26, minHeight:48, borderRadius:18, justifyContent:"center" },
+  retryText: { fontSize:16, fontWeight:"600", color:align.paper },
+  pressed: { opacity:0.8 },
 });

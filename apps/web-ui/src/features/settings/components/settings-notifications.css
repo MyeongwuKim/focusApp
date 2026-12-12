@@ -1,0 +1,50 @@
+.daylo-root .notification-action { color: var(--daylo-primary-ink); }
+
+.notification-switch > span {
+  flex: 0 0 46px;
+  height: 28px;
+  border-radius: 20px;
+  background: var(--daylo-control);
+  padding: 3px;
+}
+.notification-switch > span::after {
+  content: "";
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--daylo-surface);
+}
+.notification-switch[aria-checked="true"] > span { background: var(--daylo-primary); }
+.notification-switch[aria-checked="true"] > span::after { transform: translateX(18px); }
+@media (prefers-reduced-motion: no-preference) {
+  .notification-switch > span { transition: background 160ms; }
+  .notification-switch > span::after { transition: transform 180ms var(--daylo-ease); }
+}
+
+.notification-options {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--daylo-canvas);
+}
+.pref-row .notification-options { width: min(150px, 70%); margin: 6px 0; }
+.daylo-root .notification-options button {
+  min-height: 44px;
+  border-radius: 11px;
+  font: var(--daylo-type-label);
+  font-weight: var(--daylo-weight-medium);
+  color: var(--daylo-muted);
+  word-break: keep-all;
+}
+.daylo-root .notification-options button[aria-pressed="true"] {
+  color: var(--daylo-on-primary);
+  background: var(--daylo-primary);
+}
+.notification-examples { margin: 0; }
+.notification-examples div { margin-top: 16px; }
+.notification-examples dt { font: var(--daylo-type-note); color: var(--daylo-muted); }
+.notification-examples dd { margin: 3px 0 0; font: var(--daylo-type-label); word-break: keep-all; }
+.notification-permission { color: var(--daylo-muted); font: var(--daylo-type-label); }

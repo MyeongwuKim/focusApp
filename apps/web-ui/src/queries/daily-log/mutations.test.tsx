@@ -122,6 +122,8 @@ function toMonthlySnapshot(payload: DailyLogDetail): MonthlyLogSnapshot {
     dateKey: payload.dateKey,
     monthKey: payload.dateKey.slice(0, 7),
     memo: payload.memo,
+    restAccumulatedSeconds: payload.restAccumulatedSeconds,
+    restStartedAt: payload.restStartedAt,
     todoCount: orderedTodos.length,
     doneCount: orderedTodos.filter((todo) => todo.done).length,
     previewTodos: orderedTodos.map((todo) => todo.content).slice(0, 3),
@@ -132,6 +134,10 @@ function toMonthlySnapshot(payload: DailyLogDetail): MonthlyLogSnapshot {
       content: todo.content,
       done: todo.done,
       order: todo.order,
+      startedAt: todo.startedAt,
+      pausedAt: todo.pausedAt,
+      completedAt: todo.completedAt,
+      deviationSeconds: todo.deviationSeconds,
     })),
   };
 }
@@ -217,6 +223,8 @@ describe("daily-log mutations optimistic cache flow", () => {
         dailyLogsByMonthQueryKey(monthKey)
       );
       expect(optimisticMonth?.[0]?.doneCount).toBe(1);
+      expect(optimisticMonth?.[0]?.todos[0]?.startedAt).toBe(initialLog.todos[0].startedAt);
+      expect(optimisticMonth?.[0]?.restAccumulatedSeconds).toBe(initialLog.restAccumulatedSeconds);
     });
 
     deferred.resolve(successLog);

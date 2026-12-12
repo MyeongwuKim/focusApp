@@ -25,6 +25,7 @@ export type NativeAppVersionInfo = {
   webUiVersion: string | null;
   webUiChannel: "dev" | "prod" | "none" | "unknown";
   platform: "ios" | "android" | "web" | "unknown";
+  capabilities?: string[];
 };
 
 export type NativeWeatherSettingsSyncPayload = {
@@ -84,6 +85,21 @@ export function postNativeBridgeMessage(type: string, payload?: Record<string, u
 
   bridge.postMessage(JSON.stringify({ type, ...payload }));
   return true;
+}
+
+let dayloHapticsEnabled = false;
+let actionSequence = 0;
+
+/** 신규 Native만 햅틱을 제공한다. 인증된 웹 화면 시작 시 기존 버전 메시지로 capability를 조회한다. */
+export async function prepareDayloHaptics() {
+  const info = await getNativeAppVersionInfo();
+  dayloHapticsEnabled = info.capabilities?.includes("haptics") === true;
+}
+
+/** 실제 조작 확정 후 선택적으로 햅틱을 요청한다. 구 Native·일반 브라우저에서는 아무 효과가 없다. */
+export function requestDayloHaptic(event: "check" | "pop" | "selection" | "flow") {
+  if (!dayloHapticsEnabled) return;
+  postNativeBridgeMessage("REST_HAPTIC_REQUEST", { requestId: `daylo-${Date.now()}-${++actionSequence}`, payload: { event } });
 }
 
 export function syncNativeWeatherSettings(payload: NativeWeatherSettingsSyncPayload) {
@@ -446,6 +462,7 @@ export async function getNativeAppVersionInfo(): Promise<NativeAppVersionInfo> {
             ? payload.webUiChannel
             : "unknown",
         platform: payload.platform === "ios" || payload.platform === "android" ? payload.platform : "unknown",
+        capabilities: Array.isArray(payload.capabilities) ? payload.capabilities.filter((item): item is string => typeof item === "string") : [],
       });
     };
 

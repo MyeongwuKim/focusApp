@@ -42,14 +42,14 @@ export function TodoTargetFocusModal({
   const content = (
     <div
       className={[
-        "sketchbook-floating-overlay fixed inset-0 z-[120] flex items-center justify-center p-4 transition-opacity duration-200",
+        "daylo-focus-overlay fixed inset-0 z-[120] flex items-center justify-center p-4 transition-opacity duration-200",
         isOpen ? "opacity-100" : "opacity-0",
       ].join(" ")}
       onClick={onClose}
     >
       <div
         className={[
-          "sketchbook-floating-surface w-full max-w-sm rounded-2xl border border-base-300/80 p-4 transition-transform duration-200",
+          "daylo-focus-surface w-full max-w-sm rounded-2xl border border-base-300/80 p-4 transition-transform duration-200",
           isOpen ? "translate-y-0" : "translate-y-2",
         ].join(" ")}
         onClick={(event) => event.stopPropagation()}
@@ -81,7 +81,7 @@ export function TodoTargetFocusModal({
             placeholder="목표 집중시간(최소 1분)"
           />
           <p className="m-0 text-xs text-base-content/60">최소 1분부터 설정할 수 있어요.</p>
-          <div className="flex justify-end gap-2">
+          <div className="daylo-focus-actions">
             <Button variant="ghost" size="sm" onClick={() => onSave(null)}>
               해제
             </Button>

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { PermissionToggleButton } from "../../../components/ui/PermissionToggleButton";
+import "./settings-notifications.css";
+import { captureAuthSession, isCurrentAuthSession } from "../../../api/authSession";
+import type { UpdateNotificationSettingsInput } from "../../../api/notificationSettingsApi";
 import {
   getNotificationPermissionStatus,
   requestNotificationPermission,
 } from "../../../utils/notifications";
-import { getNativeExpoPushToken, openAppPermissionSettings } from "../../../utils/nativeBridge";
-import { SettingsDetailShell } from "./SettingsDetailShell";
-import { SegmentedToggle } from "../../../components/SegmentedToggle";
+import { getNativeExpoPushToken, getNativeWebViewBridge, openAppPermissionSettings } from "../../../utils/nativeBridge";
 import { TimePickerBottomSheet } from "../../../components/TimePickerBottomSheet";
 import {
   useNotificationSettingsMutation,
@@ -45,6 +45,53 @@ const PREVIEW_COPY: Record<PreviewTone, Record<NotificationTypeKey, string>> = {
   },
 };
 
+// 상세 화면을 닫고 다시 열어도 같은 항목의 변경을 입력 순서대로 전송한다.
+let pendingSave = Promise.resolve();
+
+const notificationFields = {
+  restEnd: "typeRestEnd", incomplete: "typeIncomplete", focusStart: "typeFocusStart",
+} as const;
+
+const notificationLabels = [
+  ["restEnd", "휴식 종료"],
+  ["incomplete", "미완료 작업 리마인드"],
+  ["focusStart", "집중 시작 리마인드"],
+] as const;
+
+function NotificationSwitch({ label, checked, disabled, onToggle }: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button type="button" className="pref-row notification-switch" role="switch"
+      aria-checked={checked} disabled={disabled} onClick={onToggle}>
+      {label}
+      <span aria-hidden="true" />
+    </button>
+  );
+}
+
+function NotificationOptions<T extends string>({ label, value, options, disabled, onSelect }: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  disabled: boolean;
+  onSelect: (next: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="notification-options">
+      {options.map(([key, text]) => (
+        <button key={key} type="button" disabled={disabled} aria-pressed={value === key} onClick={() => onSelect(key)}>
+          <span className="pref-number">{text}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 기기의 알림 권한과 서버에 저장한 시간대, 유형, 말투를 함께 관리한다. */
 export function SettingsNotificationsView() {
   const { notificationSettingsQuery } = useNotificationSettingsQuery();
   const { updateNotificationSettingsMutation } = useNotificationSettingsMutation();
@@ -66,8 +113,6 @@ export function SettingsNotificationsView() {
   });
   const [hasHydratedFromServer, setHasHydratedFromServer] = useState(false);
   const [pushTokenRegistrationAttemptSeed, setPushTokenRegistrationAttemptSeed] = useState(0);
-  const lastSavedPayloadRef = useRef<string>("");
-  const lastFailedPayloadRef = useRef<string>("");
   const lastRegisteredPushTokenRef = useRef<string>("");
   const hasTriedPushTokenRegistrationRef = useRef(false);
   const pushTokenRetryTimeoutRef = useRef<number | null>(null);
@@ -126,34 +171,8 @@ export function SettingsNotificationsView() {
       incomplete: settings.typeIncomplete,
       focusStart: settings.typeFocusStart,
     });
-    setPermissionStatus(settings.systemPermission ?? "unknown");
-
-    lastSavedPayloadRef.current = JSON.stringify({
-      pushEnabled: settings.pushEnabled,
-      intervalMinutes: settings.intervalMinutes,
-      activeStartTime: settings.activeStartTime,
-      activeEndTime: settings.activeEndTime,
-      dayMode: normalizedDayMode,
-      typeRestEnd: settings.typeRestEnd,
-      typeIncomplete: settings.typeIncomplete,
-      typeFocusStart: settings.typeFocusStart,
-      tone: normalizedTone,
-      systemPermission: settings.systemPermission ?? "unknown",
-    });
-    lastFailedPayloadRef.current = "";
     setHasHydratedFromServer(true);
   }, [hasHydratedFromServer, notificationSettingsQuery.data]);
-
-  useEffect(() => {
-    if (!notificationSettingsQuery.isError || hasHydratedFromServer) {
-      return;
-    }
-
-    toast.error("알림 설정을 불러오지 못해 기본값으로 표시 중이에요.", "불러오기 실패");
-    lastSavedPayloadRef.current = "";
-    lastFailedPayloadRef.current = "";
-    setHasHydratedFromServer(true);
-  }, [hasHydratedFromServer, notificationSettingsQuery.isError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,9 +188,6 @@ export function SettingsNotificationsView() {
 
       const resolvedStatus = status.status || "unknown";
       setPermissionStatus(resolvedStatus);
-      if (!status.granted && (resolvedStatus === "denied" || resolvedStatus === "unsupported")) {
-        setIsOn(false);
-      }
       setIsPermissionLoading(false);
     };
 
@@ -188,63 +204,19 @@ export function SettingsNotificationsView() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!hasHydratedFromServer) {
-      return;
-    }
-
-    const payload = {
-      pushEnabled: isOn,
-      intervalMinutes: Number(reminderInterval),
-      activeStartTime,
-      activeEndTime,
-      dayMode: activeDayMode,
-      typeRestEnd: notificationTypes.restEnd,
-      typeIncomplete: notificationTypes.incomplete,
-      typeFocusStart: notificationTypes.focusStart,
-      tone: previewTone,
-      systemPermission: permissionStatus,
-    };
-
-    const serialized = JSON.stringify(payload);
-    if (serialized === lastSavedPayloadRef.current) {
-      return;
-    }
-    if (serialized === lastFailedPayloadRef.current) {
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => {
-      void updateNotificationSettingsMutation.mutateAsync(payload).then(
-        () => {
-          lastSavedPayloadRef.current = serialized;
-          lastFailedPayloadRef.current = "";
-        },
-        (error: unknown) => {
-          lastFailedPayloadRef.current = serialized;
-          const message = getUserFacingErrorMessage(error, "알림 설정 저장 중 오류가 발생했어요.");
-          toast.error(message, "저장 실패");
-        }
-      );
-    }, 300);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [
-    activeDayMode,
-    activeEndTime,
-    activeStartTime,
-    hasHydratedFromServer,
-    isOn,
-    notificationTypes.focusStart,
-    notificationTypes.incomplete,
-    notificationTypes.restEnd,
-    permissionStatus,
-    previewTone,
-    reminderInterval,
-    updateNotificationSettingsMutation,
-  ]);
+  // 조회나 기기 권한 변경으로 계정의 알림 선택을 덮어쓰지 않도록 조작한 필드만 저장한다.
+  function saveChange(change: UpdateNotificationSettingsInput) {
+    const session = captureAuthSession();
+    pendingSave = pendingSave.then(async () => {
+      if (!isCurrentAuthSession(session)) return;
+      try {
+        await updateNotificationSettingsMutation.mutateAsync(change);
+      } catch (error) {
+        if (!isCurrentAuthSession(session)) return;
+        toast.error(getUserFacingErrorMessage(error, "알림 설정 저장 중 오류가 발생했어요."), "저장 실패");
+      }
+    });
+  }
 
   useEffect(() => {
     if (!hasHydratedFromServer || !isOn || permissionStatus !== "granted") {
@@ -296,221 +268,113 @@ export function SettingsNotificationsView() {
   const handleToggle = async () => {
     if (isOn) {
       setIsOn(false);
+      saveChange({ pushEnabled: false });
       return;
     }
 
     if (permissionStatus === "granted") {
       setIsOn(true);
+      saveChange({ pushEnabled: true, systemPermission: permissionStatus });
       return;
     }
 
+    const session = captureAuthSession();
     const requested = await requestNotificationPermission();
+    if (!isCurrentAuthSession(session)) return;
     setPermissionStatus(requested.status || "unknown");
     if (requested.granted) {
       setIsOn(true);
+      saveChange({ pushEnabled: true, systemPermission: requested.status });
       return;
     }
     openAppPermissionSettings();
   };
 
   const isLoading = isPermissionLoading || notificationSettingsQuery.isLoading || !hasHydratedFromServer;
-  const disabledClassName = isOn ? "" : "opacity-45 pointer-events-none select-none";
+  const disabled = isLoading || !isOn;
   const previewCopy = PREVIEW_COPY[previewTone];
 
-  const toggleNotificationType = (key: NotificationTypeKey) => {
-    setNotificationTypes((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
-  };
+  // 조회 실패 시 기본값을 서버 설정으로 덮어쓰지 않도록 수신 전에는 수정할 수 없다.
+  if (!hasHydratedFromServer) {
+    return (
+      <section className="pref-group">
+        {notificationSettingsQuery.isError ? (
+          <button type="button" className="pref-row" onClick={() => void notificationSettingsQuery.refetch()}>
+            알림 설정을 불러오지 못했어요
+            <span className="notification-action">다시 시도</span>
+          </button>
+        ) : <div className="pref-row" role="status">알림 설정을 불러오는 중…</div>}
+      </section>
+    );
+  }
 
   return (
-    <SettingsDetailShell description="알림 시간, 간격, 말투를 설정해요.">
-      <div className="space-y-3 rounded-xl border border-base-300/80 bg-base-100/75 p-3">
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-base-300/70 bg-base-200/40 px-3 py-2">
-          <p className="m-0 text-sm font-medium text-base-content/85">푸쉬알림</p>
-          <PermissionToggleButton enabled={isOn} onClick={handleToggle} disabled={isLoading} />
-        </div>
-
-        <div className={`space-y-2 rounded-lg border border-base-300/60 bg-base-200/20 p-3 ${disabledClassName}`}>
-          <p className="m-0 text-sm font-medium text-base-content/90">리마인드 간격</p>
-          <div className="mt-2">
-            <SegmentedToggle
-              value={reminderInterval}
-              options={[
-                { value: "30", label: "30분" },
-                { value: "60", label: "60분" },
-                { value: "90", label: "90분" },
-                { value: "120", label: "120분" },
-              ]}
-              onChange={setReminderInterval}
-            />
+    <>
+      <section className="pref-group">
+        <NotificationSwitch label="푸시 알림" checked={isOn} disabled={isLoading} onToggle={handleToggle} />
+        {permissionStatus === "denied" && (
+          <div className="pref-row">
+            <span className="notification-permission">기기에서 알림이 차단되어 있어요.</span>
+            {getNativeWebViewBridge() && <button type="button" className="notification-action min-h-11" onClick={openAppPermissionSettings}>기기 설정</button>}
           </div>
-        </div>
+        )}
+        {permissionStatus === "unsupported" && (
+          <div className="pref-row notification-permission">이 환경에서는 알림을 지원하지 않아요.</div>
+        )}
+      </section>
 
-        <div className={`space-y-2 rounded-lg border border-base-300/60 bg-base-200/20 p-3 ${disabledClassName}`}>
-          <p className="m-0 text-sm font-medium text-base-content/90">알림 활성화 시간대</p>
-          <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-            <button
-              type="button"
-              className="input input-bordered input-sm flex h-9 min-h-9 w-full min-w-0 items-center justify-between bg-base-100 px-3 text-left text-sm font-medium"
-              onClick={() => setTimePickerTarget("start")}
-            >
-              <span>{activeStartTime}</span>
-              <span className="text-xs text-base-content/45">시작</span>
-            </button>
-            <span className="px-1 text-sm text-base-content/60">~</span>
-            <button
-              type="button"
-              className="input input-bordered input-sm flex h-9 min-h-9 w-full min-w-0 items-center justify-between bg-base-100 px-3 text-left text-sm font-medium"
-              onClick={() => setTimePickerTarget("end")}
-            >
-              <span>{activeEndTime}</span>
-              <span className="text-xs text-base-content/45">종료</span>
-            </button>
-          </div>
+      <h2 className="pref-label">알림 시간</h2>
+      <section className="pref-group">
+        <button type="button" className="pref-row" disabled={disabled} onClick={() => setTimePickerTarget("start")}>
+          시작 시간 <span className="pref-number notification-action">{activeStartTime}</span>
+        </button>
+        <button type="button" className="pref-row" disabled={disabled} onClick={() => setTimePickerTarget("end")}>
+          종료 시간 <span className="pref-number notification-action">{activeEndTime}</span>
+        </button>
+        <div className="pref-row">
+          요일
+          <NotificationOptions label="요일" value={activeDayMode} disabled={disabled} onSelect={next => { setActiveDayMode(next); saveChange({ dayMode: next }); }}
+            options={[["weekday", "평일만"], ["everyday", "매일"]]} />
         </div>
+      </section>
 
-        <div className={`space-y-2 rounded-lg border border-base-300/60 bg-base-200/20 p-3 ${disabledClassName}`}>
-          <p className="m-0 text-sm font-medium text-base-content/90">요일 선택</p>
-          <div className="mt-2">
-            <SegmentedToggle
-              value={activeDayMode}
-              options={[
-                { value: "weekday", label: "평일만" },
-                { value: "everyday", label: "매일" },
-              ]}
-              onChange={setActiveDayMode}
-            />
-          </div>
+      <h2 className="pref-label">리마인드 간격</h2>
+      <section className="pref-group">
+        <div className="pref-block">
+          <NotificationOptions label="리마인드 간격" value={reminderInterval} disabled={disabled} onSelect={next => { setReminderInterval(next); saveChange({ intervalMinutes: Number(next) }); }}
+            options={[["30", "30분"], ["60", "60분"], ["90", "90분"], ["120", "120분"]]} />
         </div>
+      </section>
 
-        <div className={`space-y-2 rounded-lg border border-base-300/60 bg-base-200/20 p-3 ${disabledClassName}`}>
-          <p className="m-0 text-sm font-medium text-base-content/90">알림 타입</p>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <p className="m-0 text-sm text-base-content/80">휴식 종료 알림</p>
-              <PermissionToggleButton enabled={notificationTypes.restEnd} onClick={() => toggleNotificationType("restEnd")} />
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <p className="m-0 text-sm text-base-content/80">미완료 작업 리마인드</p>
-              <PermissionToggleButton enabled={notificationTypes.incomplete} onClick={() => toggleNotificationType("incomplete")} />
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <p className="m-0 text-sm text-base-content/80">집중 시작 리마인드</p>
-              <PermissionToggleButton enabled={notificationTypes.focusStart} onClick={() => toggleNotificationType("focusStart")} />
-            </div>
-          </div>
-        </div>
+      <h2 className="pref-label">알림 종류</h2>
+      <section className="pref-group">
+        {notificationLabels.map(([key, label]) => (
+          <NotificationSwitch key={key} label={label} checked={notificationTypes[key]} disabled={disabled}
+            onToggle={() => {
+              const next = !notificationTypes[key];
+              setNotificationTypes(prev => ({ ...prev, [key]: next }));
+              saveChange({ [notificationFields[key]]: next });
+            }} />
+        ))}
+      </section>
 
-        <div className={`space-y-2 rounded-lg border border-base-300/60 bg-base-200/20 p-3 ${disabledClassName}`}>
-          <p className="m-0 text-sm font-medium text-base-content/90">알림 톤 미리보기</p>
-          <p className="m-0 text-xs text-base-content/60">말투를 고르면 알림 예시가 바뀌어요.</p>
-          <div className="mt-2">
-            <SegmentedToggle
-              value={previewTone}
-              options={[
-                { value: "soft", label: "포근한 톤" },
-                { value: "balanced", label: "기본 톤" },
-                { value: "firm", label: "단호한 톤" },
-              ]}
-              onChange={setPreviewTone}
-            />
-          </div>
-          <div className="mt-2 space-y-2">
-            <div className="flex items-start gap-2">
-              <span
-                className={`mt-1 inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                  notificationTypes.restEnd
-                    ? "border-cyan-300/60 bg-cyan-400/20 text-cyan-100"
-                    : "border-base-300/60 bg-base-200/40 text-base-content/45"
-                }`}
-              >
-                휴식 종료
-              </span>
-              <div
-                className={`relative flex-1 rounded-xl border px-3 py-2 ${
-                  notificationTypes.restEnd
-                    ? "border-cyan-300/55 bg-cyan-500/10 text-base-content/90"
-                    : "border-base-300/60 bg-base-200/30 text-base-content/40"
-                }`}
-              >
-                <p
-                  className={`m-0 text-xs leading-relaxed break-keep ${
-                    notificationTypes.restEnd ? "" : "line-through"
-                  }`}
-                >
-                  {previewCopy.restEnd}
-                </p>
+      <h2 className="pref-label">알림 톤 미리보기</h2>
+      <section className="pref-group">
+        <div className="pref-block">
+          <NotificationOptions label="알림 톤" value={previewTone} disabled={disabled} onSelect={next => { setPreviewTone(next); saveChange({ tone: next }); }}
+            options={[["soft", "포근한 톤"], ["balanced", "기본 톤"], ["firm", "단호한 톤"]]} />
+          <dl className="notification-examples">
+            {notificationLabels.map(([key, label]) => (
+              <div key={key}>
+                <dt>{label}{!notificationTypes[key] && " · 꺼짐"}</dt>
+                <dd>{previewCopy[key]}</dd>
               </div>
-            </div>
-
-            <div className="flex items-start gap-2">
-              <span
-                className={`mt-1 inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                  notificationTypes.incomplete
-                    ? "border-violet-300/60 bg-violet-400/20 text-violet-100"
-                    : "border-base-300/60 bg-base-200/40 text-base-content/45"
-                }`}
-              >
-                미완료 작업
-              </span>
-              <div
-                className={`relative flex-1 rounded-xl border px-3 py-2 ${
-                  notificationTypes.incomplete
-                    ? "border-violet-300/55 bg-violet-500/10 text-base-content/90"
-                    : "border-base-300/60 bg-base-200/30 text-base-content/40"
-                }`}
-              >
-                <p
-                  className={`m-0 text-xs leading-relaxed break-keep ${
-                    notificationTypes.incomplete ? "" : "line-through"
-                  }`}
-                >
-                  {previewCopy.incomplete}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-2">
-              <span
-                className={`mt-1 inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                  notificationTypes.focusStart
-                    ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-100"
-                    : "border-base-300/60 bg-base-200/40 text-base-content/45"
-                }`}
-              >
-                집중 시작
-              </span>
-              <div
-                className={`relative flex-1 rounded-xl border px-3 py-2 ${
-                  notificationTypes.focusStart
-                    ? "border-emerald-300/55 bg-emerald-500/10 text-base-content/90"
-                    : "border-base-300/60 bg-base-200/30 text-base-content/40"
-                }`}
-              >
-                <p
-                  className={`m-0 text-xs leading-relaxed break-keep ${
-                    notificationTypes.focusStart ? "" : "line-through"
-                  }`}
-                >
-                  {previewCopy.focusStart}
-                </p>
-              </div>
-            </div>
-          </div>
+            ))}
+          </dl>
         </div>
-
-        <div className={`space-y-2 rounded-lg border border-base-300/60 bg-base-200/20 p-3 ${disabledClassName}`}>
-          <div className="flex items-center justify-between gap-3">
-            <p className="m-0 text-sm text-base-content/70">
-              현재 설정: {reminderInterval}분 간격, {activeStartTime}~{activeEndTime},{" "}
-              {activeDayMode === "weekday" ? "평일만" : "매일"}
-            </p>
-          </div>
-        </div>
-      </div>
+      </section>
       <TimePickerBottomSheet
+        portalTarget={typeof document !== "undefined" ? document.querySelector(".daylo-root") : null}
         isOpen={timePickerTarget !== null}
         title={timePickerTarget === "start" ? "시작 시간 선택" : "종료 시간 선택"}
         initialValue={timePickerTarget === "start" ? activeStartTime : activeEndTime}
@@ -518,11 +382,13 @@ export function SettingsNotificationsView() {
         onApply={(next) => {
           if (timePickerTarget === "start") {
             setActiveStartTime(next);
+            saveChange({ activeStartTime: next });
             return;
           }
           setActiveEndTime(next);
+          saveChange({ activeEndTime: next });
         }}
       />
-    </SettingsDetailShell>
+    </>
   );
 }

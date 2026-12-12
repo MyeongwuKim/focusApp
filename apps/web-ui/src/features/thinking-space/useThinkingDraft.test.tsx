@@ -1,0 +1,478 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { graphql, HttpResponse } from "msw";
+import { server } from "../../test/mocks/server";
+import { useAuthStore } from "../../stores/useAuthStore";
+import { readThoughtSession, thoughtDraftKey } from "./thoughtDraft";
+import { useThinkingDraft } from "./useThinkingDraft";
+import type { CreateThoughtInput, ThoughtRecord } from "../../api/thoughtApi";
+
+const dateKey="2026-12-11";
+const recordId="test-thought-1";
+const buildRecord=(input:CreateThoughtInput,state:ThoughtRecord["state"]):ThoughtRecord=>({
+  ...input,id:recordId,state,errorCode:null,createdAt:"2026-12-11T10:00:00Z",results:state==="committed"?[{title:"책 읽기",start:0,end:4,dateKey,pageId:"page-1",todoId:"todo-1",status:"created"}]:[],affectedDates:state==="committed"?[dateKey]:[],
+});
+function mount() {
+  const queryClient=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const wrapper=({children}:{children:ReactNode})=><QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  const scope=readThoughtSession()!.scope;
+  const onCommitted=vi.fn(async()=>undefined);
+  const hook=renderHook(()=>useThinkingDraft({scope,dateKey,pageId:"page-1",onCommitted}),{wrapper});
+  return {...hook,scope,onCommitted,queryClient};
+}
+
+beforeEach(()=>{
+  vi.stubEnv("VITE_API_ORIGIN","http://localhost:4000");
+  useAuthStore.getState().setAuthToken("test-account-session");
+  useAuthStore.getState().setAuthUser({id:"test-account",email:"test@example.test"});
+});
+afterEach(()=>{
+  useAuthStore.getState().clearAuth();
+  localStorage.clear();
+  vi.unstubAllEnvs();
+});
+
+describe("Thinking Space 저장 및 변환",()=>{
+  it("원문 저장을 확인한 뒤에만 AI를 호출하고 확정된 영수증을 전달한다",async()=>{
+    let input:CreateThoughtInput;
+    const calls:string[]=[];
+    server.use(
+      graphql.mutation("CreateThought",({variables})=>{
+        calls.push("save");
+        input=variables.input as CreateThoughtInput;
+        return HttpResponse.json({data:{createThought:buildRecord(input,"saved")}});
+      }),
+      graphql.mutation("ConvertThought",()=>{
+        calls.push("convert");
+        expect(input.sourceText).toBe("책 읽기");
+        return HttpResponse.json({data:{convertThought:buildRecord(input,"committed")}});
+      })
+    );
+    const hook=mount();
+    act(()=>hook.result.current.edit("책 읽기"));
+    await act(()=>hook.result.current.submit("current"));
+    expect(calls).toEqual(["save","convert"]);
+    expect(hook.onCommitted).toHaveBeenCalledWith(expect.objectContaining({id:recordId,state:"committed"}),expect.anything(),true);
+    expect(localStorage.getItem(thoughtDraftKey(hook.scope))).toBeNull();
+  });
+
+  it("원문 응답을 잃은 경우 같은 요청 ID로 다시 저장하고 텍스트를 잃지 않는다",async()=>{
+    const inputs:CreateThoughtInput[]=[];
+    server.use(
+      graphql.mutation("CreateThought",({variables})=>{
+        const input=variables.input as CreateThoughtInput;
+        inputs.push(input);
+        if(inputs.length===1)return HttpResponse.error();
+        return HttpResponse.json({data:{createThought:buildRecord(input,"saved")}});
+      }),
+      graphql.mutation("ConvertThought",()=>HttpResponse.json({data:{convertThought:buildRecord(inputs[1],"no_tasks")}}))
+    );
+    const hook=mount();
+    act(()=>hook.result.current.edit("기록으로만 남길 생각"));
+    await act(()=>hook.result.current.submit("new"));
+    expect(hook.result.current.feedback?.error).toBe(true);
+    expect(hook.result.current.draft.sourceText).toBe("기록으로만 남길 생각");
+    await act(()=>hook.result.current.submit("current"));
+    expect(inputs).toHaveLength(2);
+    expect(inputs[1]).toEqual(inputs[0]);
+    expect(hook.result.current.record?.state).toBe("no_tasks");
+    expect(hook.onCommitted).not.toHaveBeenCalled();
+  });
+
+  it("취소 확인 이후 늦게 도착한 변환 응답을 새 결과로 적용하지 않는다",async()=>{
+    let input:CreateThoughtInput;
+    let release:()=>void=()=>undefined;
+    const pending=new Promise<void>(resolve=>{release=resolve;});
+    let conversionStarted=false;
+    server.use(
+      graphql.mutation("CreateThought",({variables})=>{
+        input=variables.input as CreateThoughtInput;
+        return HttpResponse.json({data:{createThought:buildRecord(input,"saved")}});
+      }),
+      graphql.mutation("ConvertThought",async()=>{
+        conversionStarted=true;
+        await pending;
+        return HttpResponse.json({data:{convertThought:buildRecord(input,"committed")}});
+      }),
+      graphql.mutation("CancelThoughtConversion",()=>HttpResponse.json({data:{cancelThoughtConversion:buildRecord(input,"cancelled")}}))
+    );
+    const hook=mount();
+    act(()=>hook.result.current.edit("책 읽기"));
+    let submission:Promise<void>;
+    act(()=>{submission=hook.result.current.submit("current");});
+    await waitFor(()=>expect(conversionStarted).toBe(true));
+    act(()=>hook.result.current.cancel());
+    await waitFor(()=>expect(hook.result.current.record?.state).toBe("cancelled"));
+    release();
+    await act(()=>submission!);
+    expect(hook.onCommitted).not.toHaveBeenCalled();
+    expect(hook.result.current.draft.sourceText).toBe("책 읽기");
+  });
+
+  it("동일 제출이 processing 영수증을 반환해도 명시적 재시도는 서버 claim을 호출한다", async()=>{
+    let input:CreateThoughtInput;
+    let claimCount=0;
+    server.use(
+      graphql.mutation("CreateThought",({variables})=>{
+        input=variables.input as CreateThoughtInput;
+        return HttpResponse.json({data:{createThought:buildRecord(input,"processing")}});
+      }),
+      graphql.mutation("ConvertThought",()=>{
+        claimCount++;
+        return HttpResponse.json({data:{convertThought:buildRecord(input,"committed")}});
+      })
+    );
+    const hook=mount();
+    act(()=>hook.result.current.edit("책 읽기"));
+    await act(()=>hook.result.current.submit("current"));
+    expect(claimCount).toBe(1);
+    expect(hook.onCommitted).toHaveBeenCalled();
+  });
+
+  it("변환 중 홈으로 돌아갔어도 같은 세션의 실제 저장 결과를 재조회하고 화면을 강제로 이동시키지 않는다", async()=>{
+    let input:CreateThoughtInput;
+    let release:()=>void=()=>undefined;
+    const pending=new Promise<void>(resolve=>{release=resolve;});
+    let conversionStarted=false;
+    server.use(
+      graphql.mutation("CreateThought",({variables})=>{
+        input=variables.input as CreateThoughtInput;
+        return HttpResponse.json({data:{createThought:buildRecord(input,"saved")}});
+      }),
+      graphql.mutation("ConvertThought",async()=>{
+        conversionStarted=true;
+        await pending;
+        return HttpResponse.json({data:{convertThought:buildRecord(input,"committed")}});
+      })
+    );
+    const hook=mount();
+    const invalidate=vi.spyOn(hook.queryClient,"invalidateQueries");
+    act(()=>hook.result.current.edit("책 읽기"));
+    let submission:Promise<void>;
+    act(()=>{submission=hook.result.current.submit("current");});
+    await waitFor(()=>expect(conversionStarted).toBe(true));
+    hook.unmount();
+    release();
+    await submission!;
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({queryKey:["daily-log-by-date",dateKey]}));
+    expect(hook.onCommitted).not.toHaveBeenCalled();
+  });
+
+  it("취소 요청이 이미 확정된 결과를 반환할 때 화면을 떠났어도 실제 변경을 재조회한다", async()=>{
+    let input:CreateThoughtInput;
+    let resolveConvert:()=>void=()=>undefined, resolveCancel:()=>void=()=>undefined;
+    const conversionPending=new Promise<void>(resolve=>{resolveConvert=resolve;});
+    const cancellationPending=new Promise<void>(resolve=>{resolveCancel=resolve;});
+    let conversionStarted=false, cancellationStarted=false;
+    server.use(
+      graphql.mutation("CreateThought",({variables})=>{input=variables.input as CreateThoughtInput;return HttpResponse.json({data:{createThought:buildRecord(input,"saved")}});}),
+      graphql.mutation("ConvertThought",async()=>{conversionStarted=true;await conversionPending;return HttpResponse.json({data:{convertThought:buildRecord(input,"committed")}});}),
+      graphql.mutation("CancelThoughtConversion",async()=>{cancellationStarted=true;await cancellationPending;return HttpResponse.json({data:{cancelThoughtConversion:buildRecord(input,"committed")}});})
+    );
+    const hook=mount();
+    const invalidate=vi.spyOn(hook.queryClient,"invalidateQueries");
+    act(()=>hook.result.current.edit("책 읽기"));
+    let submission:Promise<void>;
+    act(()=>{submission=hook.result.current.submit("current");});
+    await waitFor(()=>expect(conversionStarted).toBe(true));
+    act(()=>hook.result.current.cancel());
+    await waitFor(()=>expect(cancellationStarted).toBe(true));
+    hook.unmount();
+    resolveCancel();
+    await waitFor(()=>expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({queryKey:["daily-log-by-date",dateKey]})));
+    resolveConvert();
+    await submission!;
+    expect(hook.onCommitted).not.toHaveBeenCalled();
+  });
+});
+
+function correctionFixture() {
+  let input: CreateThoughtInput;
+  const requests: string[] = [];
+  let optedIn = false;
+  const review = (): ThoughtRecord => ({
+    ...buildRecord(input, "review"),
+    results: [{ title: "책 읽기", start: 0, end: 4, dateKey, explicitDate: dateKey, pageId: null, todoId: null, status: "proposed" }],
+  });
+  server.use(
+    graphql.mutation("CreateThought", ({ variables }) => {
+      input = variables.input as CreateThoughtInput;
+      return HttpResponse.json({ data: { createThought: buildRecord(input, "saved") } });
+    }),
+    graphql.mutation("ConvertThought", async ({ request, variables }) => {
+      requests.push("convert");
+      optedIn = variables.reviewCorrections === true || /reviewCorrections:\s*true/.test(await request.text());
+      return HttpResponse.json({ data: { convertThought: review() } });
+    }),
+    graphql.query("ThoughtConversionStatus", () => HttpResponse.json({ data: { thoughtConversionStatus: review() } })),
+    graphql.mutation("ConfirmThought", ({ variables }) => {
+      requests.push("confirm:" + variables.id);
+      return HttpResponse.json({ data: { confirmThought: buildRecord(input, "committed") } });
+    }),
+    graphql.mutation("CancelThoughtConversion", () => {
+      requests.push("cancel");
+      return HttpResponse.json({ data: { cancelThoughtConversion: buildRecord(input, "cancelled") } });
+    }),
+  );
+  return { requests, optedIn: () => optedIn };
+}
+
+it("자기정정은 확인을 요청하고 시트를 다시 열어도 추가 탭 전에는 확정하지 않는다", async () => {
+  const fixture = correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("책 읽기, 운동은 아니고 책만 읽어야지"));
+  await act(() => hook.result.current.submit("new"));
+  expect(fixture.optedIn()).toBe(true);
+  expect(hook.result.current.record?.state).toBe("review");
+  expect(hook.onCommitted).not.toHaveBeenCalled();
+  hook.unmount();
+  const restored = mount();
+  await waitFor(() => expect(restored.result.current.record?.state).toBe("review"));
+  expect(fixture.requests).toEqual(["convert"]);
+  await act(async () => { await Promise.all([restored.result.current.confirm(), restored.result.current.confirm()]); });
+  expect(fixture.requests).toEqual(["convert", "confirm:" + recordId]);
+  expect(restored.onCommitted).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(thoughtDraftKey(restored.scope))).toBeNull();
+});
+
+it("자기정정의 수정하기는 원문을 유지하고 서버 취소가 확인돼야 새 ID로 편집한다", async () => {
+  const fixture = correctionFixture();
+  const hook = mount();
+  const text = "책 읽기, 아니 운동 말고 책만 읽기";
+  act(() => hook.result.current.edit(text));
+  await act(() => hook.result.current.submit("current"));
+  const id = hook.result.current.draft.clientRecordId;
+  server.use(graphql.mutation("CancelThoughtConversion", () => HttpResponse.error(), { once: true }));
+  await act(() => hook.result.current.revise());
+  expect(hook.result.current.record?.state).toBe("review");
+  expect(hook.result.current.feedback?.error).toBe(true);
+  expect(hook.result.current.draft.clientRecordId).toBe(id);
+  await act(() => hook.result.current.revise());
+  expect(fixture.requests).toEqual(["convert", "cancel"]);
+  expect(hook.onCommitted).not.toHaveBeenCalled();
+  expect(hook.result.current.record).toBeNull();
+  expect(hook.result.current.draft).toMatchObject({ sourceText: text, mode: null, recordId: null });
+  expect(hook.result.current.draft.clientRecordId).not.toBe(id);
+});
+
+it("추가 응답을 잃어도 같은 영수증을 확인해 이미 확정한 할 일을 다시 만들지 않는다", async () => {
+  const fixture = correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("책 읽기, 운동은 아니고 독서만"));
+  await act(() => hook.result.current.submit("current"));
+  const current = hook.result.current.record!;
+  server.use(
+    graphql.mutation("ConfirmThought", () => HttpResponse.error()),
+    graphql.query("ThoughtConversionStatus", () => HttpResponse.json({ data: {
+      thoughtConversionStatus: { ...current, state: "committed", affectedDates: [dateKey], results: [] },
+    } })),
+  );
+  await act(() => hook.result.current.confirm());
+  expect(hook.onCommitted).toHaveBeenCalledOnce();
+  expect(fixture.requests).toEqual(["convert"]);
+});
+
+it("확인 중 원래 페이지가 삭제되면 수정하기를 안내하고 원문을 복구한다", async () => {
+  correctionFixture();
+  const hook = mount();
+  const text = "집에서 자야지 아니 밥먹고 자야지";
+  act(() => hook.result.current.edit(text));
+  await act(() => hook.result.current.submit("current"));
+  const current = hook.result.current.record!;
+  server.use(graphql.mutation("ConfirmThought", () => HttpResponse.json({ data: {
+    confirmThought: { ...current, errorCode: "THOUGHT_TARGET_CHANGED" },
+  } })));
+  await act(() => hook.result.current.confirm());
+  expect(hook.result.current.feedback?.message).toContain("수정하기");
+  await act(() => hook.result.current.revise());
+  expect(hook.result.current.draft.sourceText).toBe(text);
+  expect(hook.onCommitted).not.toHaveBeenCalled();
+});
+
+it("구버전 분류는 미지정으로 두고 재진입 후에도 서버가 제안한 순서대로 선택을 보낸다", async () => {
+  correctionFixture();
+  const hook = mount();
+  const text = "책 읽기, 파리 여행가야지, 운동할까?";
+  const proposals = ["운동할까?", "책 읽기", "파리 여행가야지"].map((title, index) => ({
+    title, start: text.indexOf(title), end: text.indexOf(title) + title.length, dateKey, pageId: null,
+    todoId: null, status: "proposed", classification: ["uncertain", "task", "later"][index],
+  }));
+  let review: ThoughtRecord;
+  let choices: unknown;
+  let optedIn = false;
+  server.use(
+    graphql.mutation("ConvertThought", async ({ request }) => {
+      optedIn = /classify:\s*true/.test(await request.text());
+      review = { ...buildRecord({ ...hook.result.current.draft, mode: "current" }, "review"), results: proposals as ThoughtRecord["results"] };
+      return HttpResponse.json({ data: { convertThought: review } });
+    }),
+    graphql.query("ThoughtConversionStatus", () => HttpResponse.json({ data: { thoughtConversionStatus: review } })),
+    graphql.mutation("ConfirmThought", ({ variables }) => {
+      choices = variables.choices;
+      return HttpResponse.json({ data: { confirmThought: {
+        ...review, state: "no_tasks", results: [{ ...proposals[2], status: "later" }],
+      } } });
+    }),
+  );
+  act(() => hook.result.current.edit(text));
+  await act(() => hook.result.current.submit("current"));
+  expect(optedIn).toBe(true);
+  expect(hook.result.current.choices).toEqual([null, null, null]);
+  act(() => hook.result.current.selectChoice(0, "exclude"));
+  act(() => hook.result.current.selectChoice(1, "exclude"));
+  act(() => hook.result.current.selectChoice(2, "later"));
+  hook.unmount();
+  const restored = mount();
+  await waitFor(() => expect(restored.result.current.record?.state).toBe("review"));
+  await act(() => restored.result.current.confirm());
+  expect(choices).toEqual(["exclude", "exclude", "later"]);
+  expect(restored.onCommitted).not.toHaveBeenCalled();
+  expect(restored.result.current.feedback?.message).toContain("나중에");
+  expect(localStorage.getItem(thoughtDraftKey(restored.scope))).toBeNull();
+  restored.unmount();
+  expect(mount().result.current.draft.sourceText).toBe("");
+});
+
+it("모든 구절을 제외하면 원문만 저장하고 재진입 시 기기에 남은 초안을 표시하지 않는다", async () => {
+  correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("책 읽기, 아니 오늘은 쉬어야지"));
+  await act(() => hook.result.current.submit("current"));
+  act(() => hook.result.current.selectChoice(0, "exclude"));
+  const current = hook.result.current.record!;
+  let choices: unknown;
+  server.use(graphql.mutation("ConfirmThought", ({ variables }) => {
+    choices = variables.choices;
+    return HttpResponse.json({ data: { confirmThought: { ...current, state: "no_tasks", results: [] } } });
+  }));
+  await act(() => hook.result.current.confirm());
+  expect(choices).toEqual(["exclude"]);
+  expect(hook.result.current.feedback?.message).toContain("원문만 저장");
+  expect(localStorage.getItem(thoughtDraftKey(hook.scope))).toBeNull();
+  hook.unmount();
+  expect(mount().result.current.draft.sourceText).toBe("");
+});
+
+it("처음 선택한 페이지가 없어져도 나중에 또는 제외로 바꾸면 페이지 없이 확정한다", async () => {
+  correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("책 읽기"));
+  await act(() => hook.result.current.submit("current"));
+  const current = hook.result.current.record!;
+  server.use(graphql.mutation("ConfirmThought", ({ variables }) => HttpResponse.json({ data: {
+    confirmThought: variables.choices[0] === dateKey
+      ? { ...current, errorCode: "THOUGHT_TARGET_CHANGED" }
+      : { ...current, state: "no_tasks", results: [] },
+  } })));
+  await act(() => hook.result.current.confirm());
+  expect(hook.result.current.missingPage).toBe(true);
+  act(() => hook.result.current.selectChoice(0, "later"));
+  expect(hook.result.current.missingPage).toBe(false);
+  expect(hook.result.current.feedback).toBeNull();
+  act(() => hook.result.current.selectChoice(0, "exclude"));
+  expect(hook.result.current.missingPage).toBe(false);
+  await act(() => hook.result.current.confirm());
+  expect(hook.result.current.record?.state).toBe("no_tasks");
+  expect(hook.onCommitted).not.toHaveBeenCalled();
+});
+
+it("후보가 없는 검토도 원문만 저장을 누르면 빈 배열로 확정하고 Flow를 실행하지 않는다", async () => {
+  correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("오늘은 좀 피곤하네."));
+  let choices: unknown;
+  server.use(
+    graphql.mutation("ConvertThought", () => HttpResponse.json({ data: { convertThought: {
+      ...buildRecord({ ...hook.result.current.draft, mode: "current" }, "review"), results: [],
+    } } })),
+    graphql.mutation("ConfirmThought", ({ variables }) => {
+      choices = variables.choices;
+      return HttpResponse.json({ data: { confirmThought: { ...hook.result.current.record, state: "no_tasks", results: [] } } });
+    }),
+  );
+  await act(() => hook.result.current.submit("current"));
+  expect(hook.result.current.record?.state).toBe("review");
+  expect(choices).toBeUndefined();
+  await act(() => hook.result.current.confirm());
+  expect(choices).toEqual([]);
+  expect(hook.result.current.record?.state).toBe("no_tasks");
+  expect(hook.onCommitted).not.toHaveBeenCalled();
+});
+
+it("달력 날짜가 없는 행동은 직접 지정해야 하고 명시일은 바꿀 수 있다", async () => {
+  correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("밥먹고 내일 포트폴리오 만들어야지"));
+  const review = {
+    ...buildRecord({ ...hook.result.current.draft, mode: "new" }, "review"),
+    results: [
+      { title: "밥 먹기", start: 0, end: 3, dateKey, explicitDate: null },
+      { title: "포트폴리오 만들기", start: 4, end: 18, dateKey: "2026-12-12", explicitDate: "2026-12-12" },
+    ].map(item => ({ ...item, classification: "action", status: "proposed", pageId: null, todoId: null })),
+  };
+  const received: unknown[] = [];
+  let document = "";
+  server.use(
+    graphql.mutation("ConvertThought", async ({ request }) => {
+      document = await request.text();
+      return HttpResponse.json({ data: { convertThought: review } });
+    }),
+    graphql.mutation("ConfirmThought", ({ variables }) => {
+      received.push(variables.choices);
+      return HttpResponse.json({ data: { confirmThought: { ...review, state: "committed" } } });
+    }),
+  );
+  await act(() => hook.result.current.submit("new"));
+  expect(document).toMatch(/manualPlanning:\s*true/);
+  expect(document).toContain("explicitDate");
+  expect(hook.result.current.choices).toEqual([null, "2026-12-12"]);
+  await act(() => hook.result.current.confirm());
+  expect(received).toEqual([]);
+  act(() => hook.result.current.selectChoice(0, "2026-02-30"));
+  expect(hook.result.current.choices[0]).toBeNull();
+  act(() => hook.result.current.selectChoice(0, dateKey));
+  act(() => hook.result.current.selectChoice(1, "2026-12-20"));
+  await act(() => hook.result.current.confirm());
+  expect(received).toEqual([[dateKey, "2026-12-20"]]);
+});
+
+it("현지 시각이 없는 날짜는 다시 선택하도록 안내하고 확정 전까지 원문을 유지한다", async () => {
+  correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("책 읽기"));
+  await act(() => hook.result.current.submit("current"));
+  const current = hook.result.current.record!;
+  server.use(graphql.mutation("ConfirmThought", () => HttpResponse.json({ data: {
+    confirmThought: { ...current, errorCode: "THOUGHT_TIME_INVALID" },
+  } })));
+  await act(() => hook.result.current.confirm());
+  expect(hook.result.current.feedback?.message).toContain("다른 날짜");
+  expect(hook.result.current.draft.sourceText).toBe("책 읽기");
+  act(() => hook.result.current.selectChoice(0, "2026-12-12"));
+  expect(hook.result.current.feedback).toBeNull();
+  expect(hook.onCommitted).not.toHaveBeenCalled();
+});
+
+it("15개를 초과한 서로 다른 날짜는 확정하지 않고 사용자가 줄인 후에만 보낸다", async () => {
+  const fixture = correctionFixture();
+  const hook = mount();
+  act(() => hook.result.current.edit("일".repeat(16)));
+  server.use(graphql.mutation("ConvertThought", () => HttpResponse.json({ data: { convertThought: {
+    ...buildRecord({ ...hook.result.current.draft, mode: "current" }, "review"),
+    results: Array.from({length:16}, (_, index) => ({
+      title:"일", start:index, end:index+1, status:"proposed", classification:"action", dateKey,
+      pageId:null, todoId:null, explicitDate:null,
+    })),
+  } } })));
+  await act(() => hook.result.current.submit("current"));
+  for (let i=0; i<16; i++) {
+    act(() => hook.result.current.selectChoice(i, `2026-12-${i+10}`));
+  }
+  await act(() => hook.result.current.confirm());
+  expect(fixture.requests).toHaveLength(0);
+  act(() => hook.result.current.selectChoice(0, "later"));
+  await act(() => hook.result.current.confirm());
+  expect(fixture.requests).toEqual(["confirm:" + recordId]);
+});

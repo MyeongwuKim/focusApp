@@ -1,0 +1,135 @@
+.daylo-thinking-space {
+  --thought-canvas:var(--daylo-canvas);--thought-surface:var(--daylo-surface);--thought-ink:var(--daylo-text);--thought-muted:var(--daylo-muted);--thought-primary:var(--daylo-primary);--thought-accent:var(--daylo-accent);
+  width:100%;min-height:0;flex:1 1 auto;display:flex;flex-direction:column;color:var(--thought-ink);padding:0 22px;overflow:auto;overscroll-behavior:contain;
+}
+.daylo-thought-editor{position:relative;min-height:64px;flex:1 1 auto;isolation:isolate}
+.daylo-thought-editor textarea,.daylo-thought-mirror,.daylo-thought-editor::after{position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;padding:2px 0 16px;margin:0;border:0;outline:none;resize:none;border-radius:0;background:transparent;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;overflow:auto;color:var(--thought-ink);font:var(--daylo-type-editor);letter-spacing:var(--daylo-track-heading);text-align:left;scrollbar-width:none}
+/* 같은 글꼴·폭으로 줄바꿈을 측정하고 시트 한계에 닿으면 입력란만 스크롤한다. */
+.daylo-thought-editor::after{content:attr(data-text) " ";display:block;position:static;visibility:hidden;height:auto;max-height:58dvh;pointer-events:none}
+.daylo-thought-editor textarea::placeholder{color:var(--daylo-muted);opacity:1}
+.daylo-root .daylo-thought-editor textarea:focus-visible{outline:0}
+.daylo-thought-editor textarea::selection{background:var(--daylo-accent);color:var(--daylo-text)}
+.daylo-thought-editor textarea.is-flow-source{color:transparent;caret-color:transparent}
+.daylo-thought-mirror{pointer-events:none;overflow:hidden;color:var(--daylo-control);animation:daylo-source-fade 140ms ease both}
+.daylo-thought-mirror mark{background:var(--daylo-accent);color:var(--daylo-primary-ink);border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}
+@keyframes daylo-source-fade{from{color:var(--daylo-text)}to{color:transparent}}
+.daylo-thought-footer{flex:none;display:flex;flex-direction:column;gap:7px;padding-top:10px;background:var(--thought-surface)}
+.daylo-thought-privacy{margin:0;font:var(--daylo-type-caption);color:var(--thought-muted);text-align:center;text-wrap:balance}
+.daylo-thought-gesture{display:flex;justify-content:center;align-items:center;gap:5px;font:var(--daylo-type-caption);color:var(--daylo-muted);margin:0}
+.daylo-thought-controls{position:relative;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.daylo-thought-submit,.daylo-thought-secondary{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;border-radius:14px;font:var(--daylo-type-menu)!important;font-weight:var(--daylo-weight-action)!important;cursor:pointer;transition:opacity 150ms;white-space:nowrap;padding:0 15px}
+.daylo-thought-submit{background:var(--thought-primary);color:var(--daylo-on-primary);flex:1;border:0;touch-action:pan-y;min-width:125px;user-select:none}
+
+.daylo-thought-secondary{background:var(--thought-surface);color:var(--daylo-primary-ink);border:1px solid var(--daylo-stroke)}
+.daylo-thought-secondary:disabled{opacity:.54;cursor:default}
+.daylo-thought-submit:focus-visible,.daylo-thought-secondary:focus-visible,.daylo-thought-notice button:focus-visible{outline:2px solid var(--daylo-primary-ink);outline-offset:3px}
+.daylo-thought-feedback{font:var(--daylo-type-note);color:var(--daylo-primary-ink);background:var(--thought-accent);border-radius:10px;padding:9px 11px}
+.daylo-thought-feedback.is-error{color:var(--daylo-error);background:transparent;border:1px solid var(--daylo-stroke)}
+.daylo-thought-notice{position:fixed;z-index:9995;left:50%;bottom:calc(max(env(safe-area-inset-bottom),var(--native-safe-area-inset-bottom,0px)) + 92px);transform:translateX(-50%);width:min(calc(100% - 28px),480px);display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--daylo-text);color:var(--daylo-surface);padding:10px 12px 10px 16px;border-radius:14px;font:var(--daylo-type-note);box-shadow:0 5px 18px rgb(35 35 43 / 14%)}
+.daylo-thought-notice-actions{display:flex;align-items:center;gap:5px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.daylo-thought-notice button{background:transparent;border:none;border-radius:7px;color:var(--daylo-accent);font:inherit;font-weight:var(--daylo-weight-action);padding:9px 7px;min-height:44px;cursor:pointer}
+.daylo-thought-notice button:disabled{opacity:.55}
+@media(max-width:360px){.daylo-thinking-space{padding-inline:16px}.daylo-thought-notice{align-items:flex-start;flex-direction:column;gap:4px}.daylo-thought-notice-actions{justify-content:flex-start}}
+@media(prefers-reduced-motion:reduce){.daylo-thought-mirror{animation:none}.daylo-thought-submit,.daylo-thought-secondary{transition:none}}
+
+/* 직전 변환 안내가 새 입력이나 메뉴 조작을 가리지 않게 한다. */
+body:has(.daylo-pop.is-open,.daylo-thinking-sheet) .daylo-thought-notice{visibility:hidden}
+
+.daylo-capture{overflow:clip;position:absolute;inset:0;z-index:21;display:flex;align-items:flex-end;background:rgb(35 35 43 / 18%);overscroll-behavior:contain;animation:daylo-capture-in .18s ease-out}
+.daylo-thinking-sheet{
+  width:100%;display:flex;flex-direction:column;position:relative;bottom:var(--keyboard-inset,0px);
+  min-height:min(40%,var(--sheet-limit,100%));max-height:min(86%,var(--sheet-limit,100%));
+  background:var(--daylo-surface);border-radius:26px 26px 0 0;box-shadow:0 -8px 36px rgb(35 35 43 / 7%);
+  padding-bottom:calc(18px + var(--app-safe-area-bottom,0px));overflow:hidden;outline:none;
+  animation:daylo-sheet-rise .26s var(--daylo-ease);
+}
+.daylo-thinking-sheet[data-keyboard]{min-height:min(46%,calc(var(--sheet-limit) * .82));padding-bottom:10px}
+.daylo-capture-head{position:relative;display:flex;align-items:center;justify-content:space-between;flex:none;padding:14px 12px 6px 22px;touch-action:none;user-select:none}
+.daylo-capture-head::before{content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%)}
+.daylo-capture-head h1{font:var(--daylo-type-heading);letter-spacing:var(--daylo-track-heading);margin:0}
+.daylo-capture-head .daylo-icon-button{color:var(--daylo-muted)}
+/* 처리 중에는 버튼을 잠그고 기존 강조색과 라벨 대비를 유지한다. */
+.daylo-capture .daylo-thought-submit:disabled { opacity:1; cursor:default; }
+.daylo-thought-submit:disabled[aria-busy=false] { background:var(--daylo-accent); color:var(--daylo-primary-ink); }
+.daylo-submit-track,.daylo-submit-label { display:flex; align-items:center; gap:8px; pointer-events:none; }
+@media (prefers-reduced-motion:no-preference) {
+  .daylo-thought-submit {
+    transition:background-color 180ms var(--daylo-ease),color 180ms,transform 280ms var(--style-spring);
+  }
+  .daylo-thought-submit:enabled:active { transform:scale(.975); transition-duration:90ms; }
+  .daylo-submit-track { transition:transform 280ms var(--style-spring); }
+  [data-drag] .daylo-submit-track { transition:none; }
+  .daylo-submit-arrow { transition:transform 200ms var(--style-spring); }
+  .daylo-thought-submit:active .daylo-submit-arrow { transform:translateX(4px); transition-duration:85ms; }
+  .daylo-submit-label { animation:daylo-submit-in 150ms var(--daylo-ease); }
+  .daylo-submit-flower { animation:daylo-flower-turn 1.6s linear infinite; }
+}
+@keyframes daylo-submit-in { from { opacity:0; transform:translateY(3px); } }
+@keyframes daylo-flower-turn { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) {
+  .daylo-submit-track { transform:none!important; }
+}
+.daylo-capture .daylo-thought-feedback{margin:0}
+@keyframes daylo-sheet-rise{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@keyframes daylo-capture-in{from{background:transparent}}
+@media(max-width:360px){.daylo-capture-head{padding-left:16px}}
+@media(prefers-reduced-motion:reduce){.daylo-capture,.daylo-thinking-sheet{animation:none}}
+
+/* 위치 측정 중에는 강조한 문구를 고정하고 시트와 나머지 요소만 걷어낸다. */
+@media(prefers-reduced-motion:no-preference){
+  .daylo-capture:has(.is-flow-source){animation:daylo-uncover .18s ease-out both}
+  .daylo-thinking-sheet:has(.is-flow-source){animation:daylo-uncover .18s ease-in both}
+  .daylo-thinking-sheet:has(.is-flow-source) :is(.daylo-capture-head,.daylo-thought-footer){opacity:0;transition:opacity .14s}
+}
+@keyframes daylo-uncover{to{background-color:transparent;box-shadow:none}}
+
+/* 검토할 때는 원문 위의 구절만 조작하고 실제 입력은 Flow 좌표 측정용으로 유지한다. */
+.daylo-thought-editor textarea.is-review-source { visibility:hidden; }
+.daylo-thought-review-source {
+  pointer-events:auto; overflow:auto; overscroll-behavior:contain; color:var(--thought-ink); animation:none;
+}
+.daylo-thought-review-source button {
+  appearance:none; max-width:100%; min-width:24px; min-height:28px; vertical-align:baseline;
+  white-space:pre-wrap; overflow-wrap:anywhere; margin:2px 0; padding:0 3px; border:none;
+  font:inherit; letter-spacing:inherit; text-align:inherit; cursor:pointer; touch-action:manipulation;
+  color:var(--daylo-primary-ink); background:var(--daylo-accent);
+  border-radius:calc(var(--style-input-radius) * .48);
+}
+.daylo-root .daylo-thought-review-source button:focus-visible { outline:2px solid var(--daylo-primary-ink); outline-offset:-2px; }
+.daylo-thought-phrase { display:inline-flex; align-items:baseline; max-width:100%; white-space:nowrap; }
+.daylo-thought-review-source button mark {
+  color:inherit; background:transparent; text-decoration:underline; text-underline-offset:3px;
+}
+.daylo-thought-review-source [data-choice=unassigned] mark { text-decoration-style:dashed; }
+.daylo-thought-review-source button[aria-expanded=true] { box-shadow:inset 0 0 0 1.5px currentColor; }
+.daylo-thought-review-source [data-choice=exclude] { color:var(--thought-muted); background:transparent; }
+.daylo-thought-review-source [data-choice=exclude] mark { text-decoration:line-through; }
+.daylo-thought-review-source button:not([data-label=""])::after {
+  content:attr(data-label); display:inline-block; font:var(--daylo-type-caption);
+  font-weight:var(--daylo-weight-action); margin-inline-start:5px; vertical-align:middle;
+  font-variant-numeric:tabular-nums; line-height:1.05;
+  padding-inline-start:5px; border-inline-start:1px solid color-mix(in srgb,currentColor 33%,transparent);
+}
+.daylo-thought-privacy strong { color:var(--daylo-primary-ink); font-weight:var(--daylo-weight-action); }
+.daylo-capture .daylo-thought-submit:disabled:not([aria-busy]) {
+  color:var(--thought-muted); background:color-mix(in srgb,var(--daylo-stroke) 55%,var(--thought-surface));
+}
+.daylo-thought-destinations {
+  display:grid; grid-template-columns:1fr 1.3fr 1fr 1fr; gap:3px;
+  border-block:1px solid var(--daylo-stroke); padding-block:3px;
+}
+.daylo-thought-destinations :is(label,button) {
+  display:grid; place-items:center; position:relative; min-height:44px; min-width:0;
+  padding:0; background:none; color:var(--thought-ink); border:0;
+  cursor:pointer; font:var(--daylo-type-label); border-radius:var(--style-input-radius);
+}
+.daylo-thought-destinations :is([aria-pressed=true],[data-selected=true],button:active) {
+  background:var(--daylo-accent); color:var(--daylo-primary-ink);
+}
+.daylo-thought-destinations label:focus-within { outline:2px solid var(--daylo-primary-ink); outline-offset:-2px; }
+.daylo-thought-destinations input {
+  position:absolute; inset:0; width:100%; height:100%; opacity:0; min-width:0; cursor:pointer;
+}
+.daylo-thought-destinations input::-webkit-calendar-picker-indicator {
+  position:absolute; inset:0; width:100%; height:100%; cursor:pointer;
+}

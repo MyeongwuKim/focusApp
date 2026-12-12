@@ -1,24 +1,12 @@
 import { useEffect } from "react";
-import type { ActionSheetItemTone } from "../stores";
 import { useActionSheetStore } from "../stores";
-
-function toneClassName(tone: ActionSheetItemTone = "default") {
-  if (tone === "primary") {
-    return "text-info";
-  }
-  if (tone === "danger") {
-    return "text-error";
-  }
-  if (tone === "muted") {
-    return "text-base-content/55";
-  }
-  return "text-base-content/90";
-}
+import { useDialogFocus } from "../hooks/useDialogFocus";
 
 export function ActionSheet() {
   const active = useActionSheetStore((state) => state.active);
   const closeWithResult = useActionSheetStore((state) => state.closeWithResult);
   const completeClose = useActionSheetStore((state) => state.completeClose);
+  const panelRef = useDialogFocus(active?.id, Boolean(active?.closeOnBackdrop), closeWithResult);
 
   useEffect(() => {
     if (!active?.closing) {
@@ -48,11 +36,12 @@ export function ActionSheet() {
           closeWithResult(null);
         }
       }}
-      aria-hidden="true"
     >
       <section
+        ref={panelRef}
+        tabIndex={-1}
         className={[
-          "action-sheet-panel border border-base-300 bg-base-100 text-base-content shadow-2xl",
+          "action-sheet-panel",
           active.closing ? "action-sheet-panel--leaving" : "",
         ].join(" ")}
         role="dialog"
@@ -67,32 +56,29 @@ export function ActionSheet() {
           }
         }}
       >
-        <div className="action-sheet-panel__handle mx-auto mb-3 h-1.5 w-10 rounded-full bg-base-300/80" />
+        <div className="action-sheet-panel__handle" />
         {active.title ? (
-          <h2 className="action-sheet-panel__title m-0 text-center text-sm font-semibold text-base-content">{active.title}</h2>
+          <h2 className="action-sheet-panel__title">{active.title}</h2>
         ) : null}
         {active.message ? (
-          <p className="action-sheet-panel__message mt-1 mb-3 text-center text-xs text-base-content/65">{active.message}</p>
+          <p className="action-sheet-panel__message">{active.message}</p>
         ) : null}
-        <div className="action-sheet-panel__items space-y-1.5">
+        <div className="action-sheet-panel__items">
           {active.items.map((item, index) => (
             <button
               key={`${item.label}-${index}`}
               type="button"
               disabled={item.disabled}
               data-tone={item.tone ?? "default"}
-              className={[
-                "action-sheet-panel__item w-full rounded-xl border border-base-300/70 bg-base-100/70 px-3 py-2 text-left transition",
-                item.disabled ? "cursor-not-allowed opacity-45" : "hover:bg-base-200/70",
-              ].join(" ")}
+              className="action-sheet-panel__item"
               onClick={() => closeWithResult(item.value ?? item.label)}
             >
-              <div className={["action-sheet-panel__item-label flex items-center gap-2 text-sm font-medium", toneClassName(item.tone)].join(" ")}>
-                {item.icon ? <span className="action-sheet-panel__item-icon inline-flex items-center">{item.icon}</span> : null}
+              <div className="action-sheet-panel__item-label">
+                {item.icon ? <span className="action-sheet-panel__item-icon">{item.icon}</span> : null}
                 <span>{item.label}</span>
               </div>
               {item.description ? (
-                <p className="action-sheet-panel__item-description mt-0.5 mb-0 text-xs text-base-content/55">{item.description}</p>
+                <p className="action-sheet-panel__item-description">{item.description}</p>
               ) : null}
             </button>
           ))}

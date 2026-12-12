@@ -1,97 +1,101 @@
-import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { FiChevronRight } from "react-icons/fi";
 import { useLocation } from "react-router-dom";
-import { FiBell, FiCloud, FiUser } from "react-icons/fi";
 import { SettingsNotificationsView } from "../features/settings/components/SettingsNotificationsView";
-import { SettingsMenuItem } from "../features/settings/components/SettingsMenuItem";
-import { SettingsWeatherView } from "../features/settings/components/SettingsWeatherView";
 import { SettingsAccountView } from "../features/settings/components/SettingsAccountView";
-import type { IconType } from "react-icons";
+import { settingsSection, settingsTitles, styleNames } from "../features/settings/menu";
+import { StylePicker } from "../features/settings/StylePicker";
+import { useDayloStyle } from "../features/daylo/styleStore";
+import { TimerPreferences } from "../features/settings/TimerPreferences";
+import { useTimerPreferences } from "../features/settings/timerDefaults";
 import { useAppNavigation } from "../providers/AppNavigationProvider";
+import { useNotificationSettingsQuery } from "../queries";
+import { useAuthStore } from "../stores";
+import { getNativeAppVersionInfo } from "../utils/nativeBridge";
+import "../features/settings/preferences.css";
 
-type SettingsSection = "home" | "weather" | "notifications" | "account";
+const groups = [
+  ["account"],
+  ["notifications", "timer", "motion", "theme"],
+  ["privacy", "about"],
+] as const;
 
-type SettingsMenu = {
-  key: Exclude<SettingsSection, "home">;
-  icon: IconType;
-  title: string;
-  description: string;
-};
-
-const SETTINGS_MENUS: SettingsMenu[] = [
-  {
-    key: "weather",
-    icon: FiCloud,
-    title: "날씨",
-    description: "표시 여부와 무드 선택",
-  },
-  {
-    key: "notifications",
-    icon: FiBell,
-    title: "알림",
-    description: "푸시 알림/리마인더 옵션",
-  },
-  {
-    key: "account",
-    icon: FiUser,
-    title: "계정",
-    description: "로그인 정보와 계정 관리",
-  },
-];
-
-function resolveSettingsSection(pathname: string): SettingsSection {
-  if (!pathname.startsWith("/settings")) {
-    return "home";
-  }
-
-  const subPath = pathname.replace(/^\/settings\/?/, "").split("/")[0];
-  if (
-    subPath === "weather" ||
-    subPath === "notifications" ||
-    subPath === "account"
-  ) {
-    return subPath;
-  }
-  return "home";
+function useVersion() {
+  return useQuery({ queryKey: ["settings", "appVersion"], queryFn: getNativeAppVersionInfo, staleTime: Infinity }).data;
 }
 
-type SettingsPageProps = {
-  forcedPathname?: string;
-};
-
-export function SettingsPage({ forcedPathname }: SettingsPageProps) {
-  const location = useLocation();
+/** 목록에서는 저장된 설정과 기기 정보만 읽고 변경하지 않는다. */
+function SettingsIndex() {
   const { goPage } = useAppNavigation();
-  const pathname = forcedPathname ?? location.pathname;
-  const section = useMemo(() => resolveSettingsSection(pathname), [pathname]);
-
-  const goSection = (nextSection: SettingsSection) => {
-    if (nextSection === "home") {
-      goPage("/settings");
-      return;
-    }
-    goPage(`/settings/${nextSection}`);
+  const provider = useAuthStore(state => state.provider);
+  const { notificationSettingsQuery: notifications } = useNotificationSettingsQuery();
+  const version = useVersion();
+  const { preset } = useDayloStyle();
+  const { focus, rest } = useTimerPreferences();
+  const minute = (value: number | null) => value ? value + "분" : "–";
+  const values = {
+    account: provider ? { apple: "Apple", google: "Google" }[provider] : "로그인 중",
+    notifications: notifications.data ? (notifications.data.pushEnabled ? "켜짐" : "꺼짐") : notifications.isError ? "확인 불가" : "…",
+    timer: focus || rest ? minute(focus) + " / " + minute(rest) : "미설정",
+    motion: "기기 설정",
+    theme: styleNames[preset],
+    privacy: "",
+    about: version?.platform === "web" ? "웹" : version?.appVersion,
   };
+  return <nav aria-label="설정 메뉴">
+    {groups.map(keys => <div className="pref-group" key={keys[0]}>
+      {keys.map(key => <button type="button" className="pref-row" key={key} onClick={() => goPage("/settings/" + key)}>
+        <span>{settingsTitles[key]}</span>
+        <span className="pref-value">{values[key]}</span>
+        <FiChevronRight aria-hidden />
+      </button>)}
+    </div>)}
+  </nav>;
+}
 
-  return (
-    <div className="sketchbook-settings-page min-h-0 h-full overflow-y-auto px-0.5 pt-1 pb-2">
-      {section === "home" ? (
-        <section className="sketchbook-settings-home space-y-5 rounded-2xl border border-base-300 bg-base-200/50 p-4">
-          <div className="space-y-2.5">
-            {SETTINGS_MENUS.map((menu) => (
-              <SettingsMenuItem
-                key={menu.key}
-                icon={menu.icon}
-                title={menu.title}
-                description={menu.description}
-                onClick={() => goSection(menu.key)}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
-      {section === "weather" ? <SettingsWeatherView /> : null}
-      {section === "notifications" ? <SettingsNotificationsView /> : null}
-      {section === "account" ? <SettingsAccountView /> : null}
-    </div>
-  );
+function DeviceInfo({ motion }: { motion: boolean }) {
+  const version = useVersion();
+  const app = version?.platform === "web" ? "웹 버전" : version?.appVersion ?? "확인 불가";
+  const haptic = version?.capabilities?.includes("haptics") ? "지원" : "미지원";
+  return <div className="pref-group">
+    {motion ? <>
+      <div className="pref-row">기기 햅틱<span className="pref-value">{version ? haptic : "…"}</span></div>
+      <div className="pref-row">동작 줄이기<span className="pref-value">기기 설정에 따름</span></div>
+    </> : <>
+      <div className="pref-row">Daylo<span className="pref-value">{version ? app : "버전 확인 중…"}</span></div>
+      {version?.webUiVersion && <div className="pref-row">웹 버전<span className="pref-value">{version.webUiVersion}</span></div>}
+    </>}
+  </div>;
+}
+
+function PrivacyInfo() {
+  const { goPage } = useAppNavigation();
+  return <>
+    <h2 className="pref-label">OpenAI에 보내는 정보</h2>
+    <section className="pref-group">
+      <div className="pref-block">Thinking Space<p>정리를 요청한 입력 원문</p></div>
+      <div className="pref-block">하루 회고<p>선택한 날짜의 생각 원문, 할 일과 완료 상태, 집중 시간, 완료한 페이지 수와 이월 건수, 이전 30일 동안 하고 싶다고 쓴 문구 일부</p></div>
+    </section>
+    <h2 className="pref-label">기록 관리</h2>
+    <section className="pref-group">
+      <div className="pref-block">저장된 기록<p>활동 기록에서 날짜를 선택하면 생각 원문과 회고를 볼 수 있어요. 계정을 삭제하면 회고와 이월 내역도 함께 삭제돼요.</p></div>
+      <button className="pref-row pref-action" onClick={() => goPage("/settings/account")}>계정 관리<FiChevronRight /></button>
+    </section>
+  </>;
+}
+
+/** 화면 제목과 뒤로 가기는 공통 오버레이가 담당한다. */
+export function SettingsPage({ forcedPathname }: { forcedPathname?: string }) {
+  const location = useLocation();
+  const section = settingsSection(forcedPathname ?? location.pathname);
+  return <div key={section} className="preferences">
+    {!section && <SettingsIndex />}
+    {section === "notifications" && <SettingsNotificationsView />}
+    {section === "account" && <SettingsAccountView />}
+    {section === "timer" && <TimerPreferences />}
+    {section === "motion" && <DeviceInfo motion />}
+    {section === "theme" && <StylePicker />}
+    {section === "privacy" && <PrivacyInfo />}
+    {section === "about" && <DeviceInfo motion={false} />}
+  </div>;
 }

@@ -1,20 +1,52 @@
 import { useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
-import { fetchDailyLogByDate } from "../../api/dailyLogApi";
+import { fetchDailyLogByDate, type DailyLogTodo } from "../../api/dailyLogApi";
 import { statsDailyDetailQueryKey, useDailyLogQuery } from "../../queries";
-import { addDays, formatDateInput, getMonthKeysBetween, getRangeDays, parseInputDate } from "./statsDate";
+import { addDays, formatDateInput, getMonthKeysBetween, getRangeDays } from "./statsDate";
 import type {
   CountBarDatum,
   StatsDailyActivityDatum,
   TimeBarDatum,
 } from "./components/types";
 
-function toEpochMillis(value: string | null) {
+function toEpochMillis(value: string | null | undefined) {
   if (!value) {
     return null;
   }
   const epoch = new Date(value).getTime();
   return Number.isFinite(epoch) ? epoch : null;
+}
+
+/** 활동 상세와 월 통계에서 같은 날짜 경계·일시정지·실제 집중 시간을 적용한다. */
+export function dailyFocusSeconds(
+  todos: Array<Pick<DailyLogTodo, "done"> & Partial<Pick<DailyLogTodo,
+    "actualFocusSeconds" | "startedAt" | "pausedAt" | "completedAt" | "deviationSeconds">>>,
+  day: Date, isToday: boolean, calculationNowMs: number,
+) {
+  let focusSeconds = 0;
+  const dayEndMs = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  for (const todo of todos) {
+    let todoFocusSeconds = 0;
+    if (todo.done) {
+      todoFocusSeconds = Math.max(todo.actualFocusSeconds ?? 0, 0);
+    } else {
+      const startedAt = toEpochMillis(todo.startedAt);
+      if (startedAt) {
+        const pausedAt = toEpochMillis(todo.pausedAt);
+        const completedAt = toEpochMillis(todo.completedAt);
+        const tentativeEnd = pausedAt ?? completedAt ?? (isToday ? calculationNowMs : dayEndMs);
+        const endMs = Math.min(tentativeEnd, dayEndMs);
+        const elapsedSeconds = Math.max(Math.floor((endMs - startedAt) / 1000), 0);
+        todoFocusSeconds = Math.max(
+          elapsedSeconds - Math.max(todo.deviationSeconds ?? 0, 0),
+          0
+        );
+      }
+    }
+    focusSeconds += todoFocusSeconds;
+
+  }
+  return focusSeconds;
 }
 
 function clampPercent(value: number) {
@@ -194,31 +226,10 @@ export function useStatsMetrics({ start, end, todayKey, taskId, taskLabel, enabl
       const key = formatDateInput(day);
       const detail = detailMap.get(key);
 
-      let focusSeconds = 0;
+      const focusSeconds = dailyFocusSeconds(
+        detail?.todos.filter(item => matchesTask(item, taskId, taskLabel)) ?? [], day, key === todayKey, calculationNowMs
+      );
       let restSeconds = taskId ? 0 : Math.max(detail?.restAccumulatedSeconds ?? 0, 0);
-
-      const dayEndMs = parseInputDate(key).getTime() + 24 * 60 * 60 * 1000 - 1;
-      for (const todo of detail?.todos?.filter((item) => matchesTask(item, taskId, taskLabel)) ?? []) {
-        let todoFocusSeconds = 0;
-        if (todo.done) {
-          todoFocusSeconds = Math.max(todo.actualFocusSeconds ?? 0, 0);
-        } else {
-          const startedAt = toEpochMillis(todo.startedAt);
-          if (startedAt) {
-            const pausedAt = toEpochMillis(todo.pausedAt);
-            const completedAt = toEpochMillis(todo.completedAt);
-            const tentativeEnd = pausedAt ?? completedAt ?? (key === todayKey ? calculationNowMs : dayEndMs);
-            const endMs = Math.min(tentativeEnd, dayEndMs);
-            const elapsedSeconds = Math.max(Math.floor((endMs - startedAt) / 1000), 0);
-            todoFocusSeconds = Math.max(
-              elapsedSeconds - Math.max(todo.deviationSeconds ?? 0, 0),
-              0
-            );
-          }
-        }
-        focusSeconds += todoFocusSeconds;
-
-      }
 
       if (!taskId && detail?.restStartedAt && key === todayKey) {
         const restStartedAtMs = toEpochMillis(detail.restStartedAt);
@@ -333,6 +344,7 @@ export function useStatsMetrics({ start, end, todayKey, taskId, taskLabel, enabl
       data: timeBars,
     },
     signal: activitySignal,
+    isError: monthlyLogsQuery.dailyLogQueries.some(query=>query.isError) || detailQueries.some(query=>query.isError),
     isFetching:
       monthlyLogsQuery.dailyLogQueries.some((query) => query.isFetching) ||
       detailQueries.some((query) => query.isFetching),

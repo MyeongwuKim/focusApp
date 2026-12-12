@@ -2,6 +2,7 @@ import Constants from "expo-constants";
 import { Linking, Platform } from "react-native";
 import type { VersionBridgeHandlerDeps } from "../bridge/handlers/versionBridgeHandlers";
 import type { SendBridgeResult } from "../bridge/types";
+import { hasNativeHapticsCapability } from "../bridge/nativeHapticBridge";
 import {
   readStoredWebUiReleaseSnapshot,
   type WebUiReleaseChannel,
@@ -59,6 +60,7 @@ export function createNativeVersionBridgeDeps(input: {
 }): VersionBridgeHandlerDeps {
   return {
     ...input,
+    capabilities: hasNativeHapticsCapability() ? ["haptics", "style-v1"] : ["style-v1"],
     getNativeAppVersion: resolveNativeAppVersion,
     getStoredWebUiReleaseSnapshot: readStoredWebUiReleaseSnapshot,
   };

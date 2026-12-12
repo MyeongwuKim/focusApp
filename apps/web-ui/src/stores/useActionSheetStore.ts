@@ -39,6 +39,7 @@ type ActionSheetStore = {
   openActionSheet: (options: ActionSheetOptions) => Promise<ActionSheetValue | null>;
   closeWithResult: (value: ActionSheetValue | null) => void;
   completeClose: () => void;
+  clearRequests: () => void;
 };
 
 const requestQueue: ActionSheetRequest[] = [];
@@ -98,6 +99,12 @@ export const useActionSheetStore = create<ActionSheetStore>((set, get) => ({
       return;
     }
     set({ active: { ...active, closing: true, result: value } });
+  },
+  /** 로그인 세대가 바뀌면 이전 계정의 표시/대기 중인 확인 요청을 취소한다. */
+  clearRequests: () => {
+    const pending = requestQueue.splice(0);
+    set({ active: null });
+    pending.forEach(request => request.resolve(null));
   },
   completeClose: () => {
     const active = get().active;

@@ -1,0 +1,42 @@
+.daylo-root .daylo-activity.month-log {
+  display:flex;flex-direction:column;min-height:0;overflow:hidden;
+  padding-bottom:var(--app-safe-area-bottom,0px);
+  color:var(--daylo-text);font-variant-numeric:tabular-nums;
+}
+.month-log > :not(.log-rows) {flex:none;}
+.log-heading {display:flex;align-items:flex-end;margin:clamp(8px,3vh,28px) -5px 0 0;}
+.log-heading h2 {display:flex;flex-wrap:wrap;align-items:baseline;flex:1;font:var(--daylo-type-section);}
+.log-heading small {width:100%;font:500 .8125rem/1.4 var(--daylo-numbers);letter-spacing:.12em;color:var(--daylo-muted);margin-bottom:6px;}
+.log-heading .daylo-roller {font:var(--style-number-weight) clamp(3rem,7.6vh,4rem)/1.03 var(--daylo-numbers);letter-spacing:var(--daylo-track-date);margin-right:4px;}
+.log-heading button {display:grid;place-items:center;width:44px;height:44px;}
+.log-heading svg {width:34px;height:34px;border:1px solid var(--daylo-stroke);padding:7px;border-radius:min(12px,var(--style-button-radius,12px));}
+.log-totals {display:flex;gap:clamp(22px,8vw,44px);margin:clamp(12px,2.9vh,26px) 0;}
+.log-totals dt,.log-label,.log-measure,.log-date {font:var(--daylo-type-caption);color:var(--daylo-muted);}
+.log-totals dd {display:flex;align-items:baseline;font:var(--daylo-type-page-progress);margin:8px 0 0;color:var(--daylo-muted);}
+.log-totals .daylo-roller {font:600 clamp(1.35rem,6.7vw,1.75rem)/1.16 var(--daylo-numbers);color:var(--daylo-text);letter-spacing:var(--daylo-track-number);margin-right:2px;}
+.log-chart {display:flex;gap:clamp(2px,1vw,5px);height:18px;}
+.log-chart span {display:flex;align-items:end;flex:1;background:var(--daylo-stroke);border-radius:20px;}
+.log-chart i {width:100%;background:var(--daylo-progress);border-radius:20px;transition:height .24s var(--daylo-ease);}
+.log-scale,.log-label {display:flex;justify-content:space-between;}
+.log-scale {font:500 .6875rem/1.4 var(--daylo-numbers);color:var(--daylo-muted);margin-top:8px;}
+.log-label {margin-top:clamp(12px,3vh,28px);padding-bottom:11px;border-bottom:1px solid var(--daylo-stroke);}
+.log-label span {letter-spacing:.15em;}
+.log-rows {margin-inline:-5px;padding-inline:5px;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none;flex:1;}
+.log-rows::-webkit-scrollbar {display:none;}
+.log-rows button {display:grid;align-items:center;grid-template-columns:21% minmax(0,1fr) minmax(20%,auto) 16px 14px;gap:clamp(4px,2vw,10px);width:100%;min-height:65px;text-align:left;border-bottom:1px solid var(--daylo-stroke);}
+.log-rows button:focus-visible {outline-offset:-2px;}
+.log-date time {display:inline-block;font:600 1.75rem/1.1 var(--daylo-numbers);letter-spacing:var(--daylo-track-number);color:var(--daylo-text);margin-right:5px;}
+.log-measure {display:grid;gap:5px;}
+.log-measure .daylo-rail {height:7px;border-radius:8px;}
+.log-measure .daylo-rail-pending {gap:3px;padding-left:3px;}
+.log-measure .daylo-rail-pending:empty {display:none;}
+.log-count {text-align:right;font:500 .875rem/1.3 var(--daylo-numbers);}
+.log-rows [data-recap] {color:var(--daylo-primary-ink);}
+.log-rows svg,.log-rows [data-empty=true] :is(time,.log-count) {color:var(--daylo-muted);}
+.log-rows [data-empty=true] .daylo-rail {background:var(--daylo-stroke);}
+.daylo-overlay.overlay-enter:has(.activity-date) {animation:none;}
+.activity-date time {transform-origin:top left;}
+@media (max-height:540px) {
+  .daylo-root .daylo-activity.month-log {overflow-y:auto;}
+  .log-rows {flex:none;overflow:visible;}
+}

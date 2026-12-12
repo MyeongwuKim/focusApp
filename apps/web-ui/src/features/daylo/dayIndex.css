@@ -1,0 +1,31 @@
+.daylo-root .day-index {
+  height:60%; min-height:min(300px,100%); overflow:hidden; gap:6px;
+  transition:height 280ms var(--daylo-ease);
+}
+.daylo-root .day-index[data-expanded=true] { height:90%; }
+.day-index-toolbar { display:flex; align-items:center; flex:none; }
+.day-index-toolbar label {
+  display:flex; position:relative; align-items:center; min-height:44px;
+  gap:4px; font:var(--daylo-type-heading); letter-spacing:var(--daylo-track-heading);
+}
+.day-index-toolbar label svg { width:14px; color:var(--daylo-muted); }
+.day-index-toolbar input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.day-index-toolbar input::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; }
+.day-index-toolbar label:focus-within { outline:2px solid var(--daylo-primary); }
+.day-index-toolbar .day-index-today { margin-left:auto; min-width:44px; min-height:44px; color:var(--daylo-primary-ink); font:var(--daylo-type-menu); }
+.day-index-list { position:relative; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; min-height:0; flex:1; }
+.day-index-list .day-index-row {
+  display:grid; width:100%; min-height:var(--index-row-height,56px); align-items:center;
+  grid-template-columns:1.65rem 1em minmax(0,1fr) auto 4em; gap:clamp(8px,3vw,16px);
+  border-radius:16px; padding:8px 12px; color:var(--daylo-muted);
+  font:var(--daylo-type-note); font-variant-numeric:tabular-nums; text-align:right;
+}
+.day-index-list .day-index-row:focus-visible { outline-offset:-2px; }
+.day-index-row time { font:var(--daylo-type-progress); color:var(--daylo-text); justify-self:start; }
+.day-index-row[aria-current=date] time { color:var(--daylo-primary-ink); }
+.day-index-row[aria-pressed=true] { background:var(--daylo-accent); color:var(--daylo-primary-ink); }
+.day-index-row[aria-pressed=true] i { background:var(--daylo-surface); }
+.day-index-row strong { font:var(--daylo-type-page-progress); min-width:4ch; color:var(--daylo-text); }
+.day-index-row .daylo-rail { height:9px; margin-left:4px; }
+.day-index-row .daylo-rail-pending { gap:1px; }
+@media (prefers-reduced-motion:reduce) { .daylo-root .day-index { transition:none; } }

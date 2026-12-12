@@ -1,0 +1,247 @@
+@import "./styleTokens.css";
+@import "./typography.css";
+@import "./styleVariants.css";
+@import "./feedback.css";
+
+.daylo-root {
+  background:var(--daylo-canvas); color:var(--daylo-text);
+  font:var(--daylo-type-body); letter-spacing:var(--daylo-track-text);
+}
+.daylo-root *, .daylo-root button, .daylo-root input, .daylo-root textarea { box-sizing:border-box; }
+.daylo-root button{cursor:pointer;-webkit-tap-highlight-color:transparent;font:inherit;}
+.daylo-root button:disabled{opacity:.42;cursor:default;}
+.daylo-root :is(button,input,textarea,a):focus-visible{outline:2px solid var(--daylo-primary);outline-offset:3px;}
+.daylo-root ::selection{background:var(--daylo-accent);color:var(--daylo-text);}
+.daylo-shell{width:100%;max-width:560px;margin:0 auto;position:relative;display:flex;flex-direction:column;flex:1;min-height:0;height:100%;overflow:hidden;background:var(--daylo-canvas);border:0;box-shadow:none;padding:0;}
+.daylo-home-wrap,.daylo-date-route{display:flex;flex:1;min-height:0;flex-direction:column;position:relative;width:100%;overflow:hidden;}
+/* 날짜·본문·페이지 점은 각각 독립된 터치 영역이다. */
+.daylo-home {
+  --page-radius:var(--style-page-radius);
+  --page-pad:var(--style-pad);
+  --page-gutter:clamp(12px,3.3vw,16px);
+  --header-inset:clamp(20px,6.4vw,32px);
+  --page-border:var(--style-border-width) solid var(--style-border);
+  --footer:44px;
+  --list-end:96px;
+  --title-start:calc(35px + var(--style-gap));
+  --page-shadow:var(--style-shadow);
+  display:flex;flex-direction:column;flex:1;min-height:0;position:relative;
+  /* WebView가 이미 확보한 상단 안전 영역만큼 헤더를 올리고 페이지 시작점은 유지한다. */
+  --header-lift:clamp(0px,calc(var(--native-safe-area-inset-top,0px) - 48px),14px);
+  padding:max(12px,calc(clamp(18px,5.2vh,54px) - var(--header-lift))) var(--header-inset) max(0px,calc(var(--app-safe-area-bottom,0px) - 30px));
+  font-variant-numeric:tabular-nums;
+}
+.daylo-date-header{
+  /* 날짜의 글꼴과 무관하게 기존 헤더 높이를 확보해 페이지 시작점을 유지한다. */
+  min-height:clamp(70px,21.5vw,91px);
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:0 0 calc(clamp(22px,3vh,30px) + var(--header-lift) * .25) 5px;touch-action:none;
+}
+.daylo-date-meta{position:relative;flex:none}
+.daylo-date-meta h1{margin:0;font:inherit}
+.daylo-date-heading{display:flex;flex-direction:column;align-items:flex-start;gap:5px;touch-action:none;text-align:left;}
+.daylo-date-heading time{
+  display:block;font:var(--daylo-type-date);
+  letter-spacing:var(--daylo-track-date);margin-left:-.05em;font-variant-numeric:proportional-nums;
+}
+.daylo-date-sub{font:var(--daylo-type-label);letter-spacing:var(--daylo-track-text);color:var(--daylo-muted);}
+.daylo-back-today{position:absolute;left:clamp(3.4rem,15vw,4rem);bottom:-11px;width:44px;height:44px;display:grid;place-items:center;color:var(--daylo-primary-ink)}
+.daylo-back-today svg{width:17px;height:17px;stroke-width:2}
+.daylo-day-progress{width:45.5%;min-width:0;display:grid;gap:clamp(7px,2.8vw,12px)}
+.daylo-count{display:flex;align-items:center;font:var(--daylo-type-progress);letter-spacing:var(--daylo-track-number);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.daylo-roller{display:block;position:relative;overflow:hidden;}
+.daylo-roller>span{display:block;}
+.daylo-roller>span:first-child{position:absolute;inset:0;opacity:0;pointer-events:none;}
+.daylo-rail{position:relative;height:clamp(16px,4.9vw,21px)}
+.daylo-rail-pending,.daylo-rail-fill,.daylo-rail-joining{position:absolute;inset:0 auto 0 0;border-radius:999px}
+.daylo-rail-pending{right:0;display:flex}
+.daylo-rail-pending i{flex:1;background:var(--daylo-accent);border-radius:999px}
+.daylo-rail-joining{opacity:0}
+.daylo-rail-fill{background:var(--daylo-progress)}
+.daylo-icon-button{display:inline-grid;place-items:center;width:44px;min-width:44px;height:44px;border:0;border-radius:12px;color:var(--daylo-muted);background:transparent;}
+.daylo-icon-button svg{width:21px;height:21px;stroke-width:1.8;}
+.daylo-icon-button:not(:disabled):hover{color:var(--daylo-primary-ink);background:var(--daylo-accent);}
+.daylo-text-button{color:var(--daylo-primary-ink);font:var(--daylo-type-label)!important;min-height:44px;font-weight:var(--daylo-weight-action)!important;}
+
+/* 실제 장 수에서 깊이를 정하고 현재 면만 회전시켜 뒷장이 같은 위치에서 이어진다. */
+.daylo-page-stage{margin-inline:calc(var(--page-gutter) - var(--header-inset));display:flex;flex:1;min-height:0;position:relative;perspective:3800px;touch-action:pan-y;isolation:isolate;}
+.daylo-page-stage:not([data-depth="0"])::after,.daylo-page-stage[data-depth="2"]::before {
+  content:"";position:absolute;pointer-events:none;inset:calc(-1 * var(--style-layer)) -5px 5px 9px;
+  border:var(--page-border);border-radius:var(--page-radius);
+  background:color-mix(in srgb,var(--daylo-surface) 82%,var(--daylo-stroke));box-shadow:0 1px 5px rgb(40 32 79 / 4%);z-index:-1;
+}
+.daylo-page-stage[data-depth="2"]::before{inset:calc(-1.65 * var(--style-layer)) -8px 11px 18px;z-index:-2;background:color-mix(in srgb,var(--daylo-surface) 60%,var(--daylo-stroke));}
+.daylo-page{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column;position:relative;overflow:hidden;border:var(--page-border);border-radius:var(--page-radius);background:var(--daylo-surface);box-shadow:var(--page-shadow);}
+.daylo-current-page{z-index:1;transform:skewX(var(--daylo-turn-skew,0deg)) rotateY(var(--daylo-turn-angle,0deg)) rotateZ(var(--daylo-turn-tilt,0deg)) scaleX(var(--daylo-turn-width,1));transform-origin:var(--daylo-turn-origin,left center);backface-visibility:hidden;}
+.daylo-current-page::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:var(--daylo-turn,0);background:linear-gradient(var(--daylo-turn-shadow,to left),#32285136,transparent 18%,#39305b12 94%);}
+.daylo-page-stage[data-settling=true] :is(.daylo-current-page,.daylo-page-preview),
+.daylo-page-stage[data-settling=true] .daylo-page-preview :is(.daylo-page-trigger,.daylo-task-list),
+.daylo-page-stage[data-settling=true] .daylo-current-page::after{transition:transform var(--daylo-turn-duration) var(--daylo-ease),opacity var(--daylo-turn-duration) var(--daylo-ease);}
+.daylo-page-preview{position:absolute;inset:0;z-index:0;transform:translateY(calc((1 - var(--daylo-turn))*10px)) scale(calc(.97 + var(--daylo-turn)*.03));transform-origin:center bottom;pointer-events:none;}
+.daylo-page-preview .daylo-task-list{transform:translateX(var(--daylo-preview-offset));}
+.daylo-page-preview .daylo-page-trigger{transform:translateX(var(--daylo-preview-offset));}
+.daylo-page-head{position:relative;display:flex;align-items:center;flex:none;padding:16px var(--page-pad) 18px;min-height:clamp(78px,10.5vh,92px);}
+/* Flip 미리보기의 transform 유무와 관계없이 밑줄을 같은 번호 박스에 고정한다. */
+.daylo-page-number{position:relative;align-self:stretch;display:flex;align-items:center;margin:0;color:var(--daylo-text);font:var(--daylo-type-page);letter-spacing:var(--daylo-track-number);font-variant-numeric:tabular-nums;}
+.daylo-page-number::after{content:"";position:absolute;left:0;bottom:-5px;width:21px;height:2px;border-radius:2px;background:var(--daylo-control);}
+.daylo-page-count{margin-left:auto;white-space:nowrap;font:var(--daylo-type-page-progress);letter-spacing:var(--daylo-track-number);font-variant-numeric:tabular-nums;color:var(--daylo-muted);}
+.daylo-page-trigger{position:relative;display:flex;align-items:center;align-self:stretch;gap:5px;}
+.daylo-page-trigger>svg{color:var(--daylo-muted);width:18px;height:18px;}
+.daylo-page-add-hint{position:absolute;inset:0 0 0 auto;width:88px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font:var(--daylo-type-caption);color:var(--daylo-primary);pointer-events:none;}
+.daylo-page-menu{position:absolute;inset:50% -6px auto;transform:translateY(-50%);height:100%;min-width:44px;min-height:44px;border-radius:12px;}
+.daylo-page-menu:active{background:var(--daylo-accent);}
+.daylo-task-list{display:flex;flex:1;min-height:0;flex-direction:column;padding:0 var(--page-pad) var(--list-end);scroll-padding-bottom:var(--list-end);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;}
+.daylo-task-row{display:flex;align-items:center;flex:none;min-height:var(--style-row-height);padding:8px 0;gap:calc(var(--title-start) - 35px);}
+.daylo-task-row + .daylo-task-row{background:linear-gradient(var(--daylo-stroke),var(--daylo-stroke)) var(--title-start) 0 / calc(100% - var(--title-start)) 1px no-repeat;}
+.daylo-task-row[data-selected] {background-image:none;}
+.daylo-task-row[data-dragging=true]::before{content:"";position:absolute;inset:2px -12px;z-index:-1;background:var(--daylo-surface);border-radius:16px;box-shadow:0 5px 18px rgb(40 32 79 / 14%);}
+.daylo-task-row[data-dragging=true] .daylo-task-detail{cursor:grabbing;}
+.daylo-task-row[data-daylo-deep-linked]{background:var(--daylo-accent);border-radius:12px;}
+.daylo-link-missing{font:var(--daylo-type-note);color:var(--daylo-muted);padding:5px 4px;margin:0;}
+.daylo-task-detail{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;display:flex;flex-direction:column;justify-content:center;text-align:left;min-height:44px;min-width:0;flex:1;gap:2px;touch-action:pan-y;}
+.daylo-task-title{font:var(--daylo-type-task);letter-spacing:var(--daylo-track-text);overflow-wrap:anywhere;}
+.daylo-task-detail:active .daylo-task-title{color:var(--daylo-primary-ink);}
+.daylo-task-row.is-done .daylo-task-title{text-decoration:line-through;text-decoration-color:var(--daylo-control);text-decoration-thickness:1.2px;color:var(--daylo-muted);}
+.daylo-task-time{font:var(--daylo-type-caption);color:var(--daylo-muted);font-variant-numeric:tabular-nums;}
+.daylo-check{width:44px;min-width:44px;height:44px;margin-left:-9px;display:grid;place-items:center;background:transparent;}
+.daylo-check>span{display:grid;place-items:center;width:29px;height:29px;border:1.7px solid var(--daylo-control);border-radius:var(--style-check-radius);color:var(--daylo-on-primary);transition:background 160ms,border-color 160ms,transform 160ms;}
+.daylo-check>span svg{width:18px;height:18px;stroke-width:2.6;}
+.daylo-check.is-done>span{background:var(--daylo-primary);border-color:var(--daylo-primary);}
+.daylo-check:active>span{transform:scale(.9);}
+.daylo-active-control{color:var(--daylo-primary-ink);background:var(--daylo-accent);}
+.daylo-current-page:has(.daylo-composer){--list-end:12px;}
+.daylo-current-page:has(.daylo-complete-note){--list-end:24px;}
+.daylo-composer{margin-bottom:90px;display:flex;align-items:center;gap:10px;min-height:60px;padding:7px 14px 8px;border-top:1px solid var(--daylo-stroke);color:var(--daylo-muted);flex:0 0 auto;}
+.daylo-composer>svg{width:20px;height:20px;flex-shrink:0;}
+.daylo-composer input{border:0;outline:none;background:transparent;color:var(--daylo-text);font:var(--daylo-type-body);width:0;flex:1;min-height:44px;caret-color:var(--daylo-primary);}
+.daylo-composer input::placeholder{color:var(--daylo-muted);}
+.daylo-state{padding:24px 16px;text-align:center;color:var(--daylo-muted);font:var(--daylo-type-label);}
+.daylo-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;min-height:200px;padding:24px 12px;text-align:center;}
+.daylo-empty h2{font:var(--daylo-type-heading);margin:0 0 8px;}
+.daylo-empty p{margin:0;max-width:16rem;color:var(--daylo-muted);font:var(--daylo-type-label);line-height:1.6;word-break:keep-all;text-wrap:balance;}
+.daylo-task-list>.daylo-state{margin:auto;}
+.daylo-complete-note{display:grid;place-items:center;border-top:1px solid var(--daylo-stroke);margin:0 var(--page-pad);padding:18px 0 20px;}
+.daylo-complete-note>span:first-child{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;background:var(--daylo-accent);color:var(--daylo-primary);}
+.daylo-complete-note svg{width:21px;height:21px;stroke-width:2.5;}
+.daylo-error{padding:8px 14px;color:var(--daylo-error);font:var(--daylo-type-label);}
+.daylo-focus-link{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;text-align:left;color:var(--daylo-primary-ink);font:var(--daylo-type-label)!important;padding:8px 12px;border-radius:12px;background:var(--daylo-accent);overflow:hidden;}
+.daylo-focus-link{margin-bottom:12px;flex:none;}
+.daylo-focus-link span,.daylo-focus-link svg:last-child{margin-left:auto;}
+/* 한 장일 때는 탐색 요소를 만들지 않고 동일한 하단 여백만 유지한다. */
+.daylo-home:not(:has(.daylo-bottom-nav,.daylo-move-targets)) .daylo-page-stage{margin-bottom:var(--footer);}
+.daylo-bottom-nav{display:flex;flex:none;align-items:center;justify-content:center;height:var(--footer);}
+.daylo-dot,.daylo-page-picker{display:flex;justify-content:center;align-items:center;height:44px;min-width:44px;border-radius:24px;}
+.daylo-page-picker{gap:8px;padding:0 10px;}
+.daylo-dot-mark{display:block;width:8px;height:8px;border-radius:50%;background:var(--daylo-stroke);pointer-events:none;}
+.daylo-dot-mark span{display:block;width:100%;height:100%;border-radius:inherit;background:var(--daylo-primary);}
+.daylo-bottom-nav[data-settling=true] .daylo-dot-mark span{transition:opacity 200ms var(--daylo-ease),transform 200ms var(--daylo-ease);}
+.daylo-root .daylo-bottom-nav button:disabled{opacity:1;}
+.daylo-dot .daylo-dot-mark{translate:var(--dot-shift) 0;}
+.daylo-bottom-nav .daylo-dot-mark{position:relative;bottom:min(6px,calc(var(--app-safe-area-bottom,0px) * .18));}
+.daylo-home:has(.daylo-move-targets){padding-bottom:calc(var(--app-safe-area-bottom,0px) + 18px);--list-end:16px;}
+.daylo-pop-scrim{position:absolute;inset:0;background:var(--daylo-scrim);z-index:24;opacity:0;pointer-events:none;transition:opacity 180ms;}
+.daylo-pop-scrim.is-open{opacity:1;pointer-events:auto;}
+.daylo-pop{position:absolute;right:20px;bottom:calc(var(--app-safe-area-bottom,0px) + 18px);display:flex;flex-direction:column;align-items:flex-end;gap:14px;z-index:25;pointer-events:none;}
+.daylo-pop-trigger{pointer-events:auto;width:60px;height:60px;border-radius:18px;display:grid;place-items:center;background:var(--daylo-primary);color:var(--daylo-on-primary);box-shadow:0 3px 5px rgb(41 29 104 / 12%),0 8px 16px -5px rgb(73 48 195 / 36%);}
+.daylo-pop-trigger{transition:scale var(--style-duration) var(--style-spring);}
+.daylo-pop-trigger:active{scale:.94;transition:scale 75ms ease-out;}
+/* 같은 축에서 페이지를 접고 두 번째 획을 펼친다. 연타 시 현재 변형에서 역방향으로 이어진다. */
+.daylo-pop-trigger :is(.align-fold,.align-sheet,.align-stem){
+  transform-box:fill-box;transform-origin:center;transition:transform var(--style-duration) var(--style-spring);
+}
+.daylo-pop-trigger .align-sheet{transition:transform var(--style-duration) var(--daylo-ease),opacity 140ms ease-out;}
+.align-cross{opacity:0;transition:opacity 140ms ease-out;}
+.align-stem{transform:scaleY(.1);}
+.daylo-pop.is-open .align-fold{transform:rotate(45deg);}
+.daylo-pop.is-open .align-sheet{transform:scaleY(.1);opacity:0;transition-delay:0ms,90ms;}
+.daylo-pop.is-open .align-cross{opacity:1;}
+.daylo-pop.is-open .align-stem{transform:scaleY(1);}
+@media(prefers-reduced-motion:reduce){
+  .daylo-pop-trigger:active{scale:1;}
+  .daylo-pop-trigger,.daylo-pop-trigger *{transition:none!important;}
+}
+.daylo-pop-list{display:flex;flex-direction:column;gap:10px;align-items:flex-end;visibility:hidden;transition:visibility 0s 320ms;}
+.daylo-pop.is-open .daylo-pop-list{pointer-events:auto;visibility:visible;transition-delay:0s;}
+.daylo-root .daylo-pop-item{display:flex;align-items:center;gap:18px;min-height:52px;padding:10px 19px 10px 21px;border-radius:18px;background:var(--daylo-surface);color:var(--daylo-text);font:var(--daylo-type-menu);letter-spacing:var(--daylo-track-text);opacity:0;transform:translateY(calc(64px + 62px * var(--pop-index))) scale(.2);transform-origin:calc(100% - 30px) center;transition:transform 220ms var(--daylo-ease),opacity 140ms;transition-delay:calc(var(--pop-close-index)*32ms);}
+.daylo-pop.is-open .daylo-pop-item{opacity:1;transform:none;transition:transform var(--style-duration) var(--style-spring),opacity 150ms;transition-delay:calc(var(--pop-index)*40ms);}
+.daylo-pop-item:last-child{color:var(--daylo-primary-ink);}
+.daylo-pop-item:hover{background:var(--daylo-accent);}
+.daylo-overlay{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;background:var(--daylo-canvas);color:var(--daylo-text);z-index:20;}
+.daylo-overlay-active{z-index:21;}
+.daylo-overlay-inactive{z-index:19;pointer-events:none;}
+.daylo-overlay-header{padding:12px 16px 8px;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:10px;flex:0 0 auto;}
+.daylo-overlay-header h1{font:var(--daylo-type-heading);margin:0;text-align:center;}
+.daylo-overlay-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;position:relative;}
+.daylo-calendar-overlay{background:transparent;}
+.daylo-calendar-wrap{position:relative;display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-height:0;}
+.daylo-calendar-backdrop{position:absolute;inset:0;border:0;background:var(--daylo-scrim);}
+.daylo-calendar-sheet{position:relative;display:flex;flex-direction:column;gap:12px;isolation:isolate;max-height:100%;overflow:auto;background:var(--daylo-surface);border-radius:24px 24px 0 0;padding:10px 16px calc(20px + var(--app-safe-area-bottom,0px));animation:daylo-sheet-in 270ms var(--daylo-ease);}
+@keyframes daylo-sheet-in{from{transform:translateY(40px);opacity:.8}to{transform:none;opacity:1}}
+.daylo-sheet-grabber{height:44px;flex:none;display:grid;place-items:center;touch-action:none;margin:-10px 0 -14px;}
+
+.daylo-calendar-month{display:flex;justify-content:space-between;align-items:center;gap:2px;}
+.daylo-calendar-month h3,.daylo-calendar-month h2{font:var(--daylo-type-body);font-weight:var(--daylo-weight-heading);margin:0;}
+.daylo-primary-button{min-height:48px;border-radius:16px;background:var(--daylo-primary);color:var(--daylo-on-primary);font-weight:var(--daylo-weight-heading)!important;padding:12px 20px;}
+.daylo-activity{padding:12px 20px calc(20px + var(--app-safe-area-bottom,0px));overflow:auto;flex:1;}
+/* 홈의 페이지·할 일·휴식 메뉴는 달력과 동일한 하단 시트로 연다. */
+/* 계정과 알림 설정에도 홈과 같은 표면과 서체를 사용한다. */
+.daylo-root .sketchbook-settings-page,.daylo-root .sketchbook-settings-home,.daylo-root .sketchbook-secondary-content{background:transparent!important;color:var(--daylo-text)!important;box-shadow:none!important;font-family:inherit!important;}
+.daylo-root .sketchbook-settings-page{padding:12px 20px 28px!important;}
+.daylo-root .sketchbook-settings-home{border:0!important;padding:0!important;}
+.daylo-root .sketchbook-settings-home button{border-radius:12px;font-family:inherit!important;}
+.daylo-root .sketchbook-settings-page :is(h1,h2,h3,p,button){font-family:inherit!important;}
+@media(min-width:410px) and (min-height:740px) {
+
+  .daylo-pop-trigger{width:64px;height:64px;border-radius:19px;}
+  .daylo-pop-trigger svg{width:37px;height:37px;}
+}
+@media(max-width:360px){
+  .daylo-home{--header-inset:17px;--title-start:45px;}
+  .daylo-pop{right:16px}.daylo-calendar-sheet{padding-inline:10px}
+}
+/* 44px 터치 영역이 Pop과 만나는 좁은 폭에서만 점을 한 단 올린다. */
+@media(max-width:390px){
+  .daylo-home:has(.daylo-dot:nth-of-type(5)){--footer:calc(124px + min(30px,var(--app-safe-area-bottom,0px)));--list-end:20px;}
+  .daylo-bottom-nav:has(.daylo-dot:nth-of-type(5)){align-items:flex-start;}
+}
+@media(max-width:344px){
+  .daylo-home:has(.daylo-dot:nth-of-type(4)){--footer:calc(124px + min(30px,var(--app-safe-area-bottom,0px)));--list-end:20px;}
+  .daylo-bottom-nav:has(.daylo-dot:nth-of-type(4)){align-items:flex-start;}
+}
+@media(max-height:670px){
+  .daylo-home{padding-top:12px;}
+  .daylo-date-header{min-height:68px;}
+  .daylo-page-head{padding-block:6px 12px;min-height:64px}
+  .daylo-date-header{margin-bottom:18px}.daylo-task-row{min-height:56px;padding-block:6px}
+  .daylo-complete-note{padding:8px 0}
+}
+@media(max-height:510px){
+  .daylo-date-header{margin-bottom:12px}.daylo-complete-note{display:none}
+  .daylo-pop-list{max-height:65vh;overflow:auto}
+  .daylo-page-head{min-height:52px}.daylo-empty{min-height:150px}
+}
+@media(prefers-reduced-motion:reduce){.daylo-root *, .daylo-root *::before,.daylo-root *::after{animation-duration:1ms!important;transition-duration:1ms!important;transition-delay:0s!important;scroll-behavior:auto!important}.daylo-current-page{transform:none!important}}
+
+
+@media(prefers-reduced-motion:reduce){.daylo-root .daylo-date-header *{transition:none!important;animation:none!important}}
+
+/* 선택 표시와 완료 상태를 구별하고 실제 드래그는 포털에서 그린다. */
+.daylo-current-page[data-moving=true] .daylo-task-row[data-dragging=true]{opacity:0}
+.daylo-page-stage[data-edge="1"] .daylo-current-page{box-shadow:var(--page-shadow), inset -4px 0 var(--daylo-primary)}
+.daylo-page-stage[data-edge="-1"] .daylo-current-page{box-shadow:var(--page-shadow), inset 4px 0 var(--daylo-primary)}
+.daylo-task-row[data-selected=true]{position:relative;isolation:isolate}
+.daylo-task-row[data-selected=true]::after{content:"";position:absolute;inset:2px -10px;pointer-events:none;z-index:-1;border-radius:14px;background:var(--daylo-accent);box-shadow:inset 0 0 0 1.5px var(--daylo-primary)}
+.daylo-task-row .daylo-select span{border-radius:7px;color:var(--daylo-primary);border-color:currentColor}
+.daylo-move-undo{position:absolute;bottom:calc(20px + var(--app-safe-area-bottom,0px));left:18px;max-width:calc(100% - 110px);display:flex;align-items:center;gap:12px;background:var(--daylo-text);color:var(--daylo-surface);padding:2px 14px;border-radius:16px;font:var(--daylo-type-label);z-index:4}
+.daylo-move-undo button{min-height:44px;color:var(--daylo-accent);font-weight:var(--daylo-weight-action)}
+@media (max-height:390px) {
+  .daylo-pop-list {gap:4px;}
+  .daylo-root .daylo-pop-item {min-height:44px;padding-block:6px;}
+}
+.daylo-root[data-pointer] button:focus,.daylo-root button:focus:not(:focus-visible) {outline:none;}
+
+/* 기존 라우터의 슬라이드 궤적에 프리셋별 감속을 적용한다. */
+.daylo-overlay.overlay-enter { animation:overlay-enter 320ms var(--daylo-ease) both; }
+@media (prefers-reduced-motion:reduce) {
+  .daylo-overlay.overlay-enter { animation:none; }
+}

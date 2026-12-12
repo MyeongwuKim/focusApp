@@ -36,7 +36,17 @@ query DailyLogsByMonth($monthKey: String!) {
     todoCount
     doneCount
     previewTodos
+    revision
+    restAccumulatedSeconds
+    restStartedAt
+    pages { id order createdAt todoCount doneCount }
     todos {
+      pageId
+      actualFocusSeconds
+      startedAt
+      pausedAt
+      completedAt
+      deviationSeconds
       id
       taskId
       titleSnapshot

@@ -84,3 +84,81 @@ test("local·device의 base 프로필은 dev 식별자로 실행해도 .env만 �
     assert.deepEqual(JSON.parse(result.stdout), { selected: "base", variant: "dev", dotenv: "1" });
   });
 });
+
+test("iOS 로컬 실행은 웹 번들 준비와 개발용 Xcode 설정 동기화 후 Metro를 시작한다", () => {
+  const command = require("../../../package.json").scripts["native:ios:local"];
+  const base = "MOBILE_ENV_PROFILE=base APP_PLATFORM=ios node apps/mobile/scripts/run-with-mobile-env.js dev pnpm -C apps/mobile";
+  assert.deepEqual(command.split(" && "), [
+    "pnpm native:prepare:web",
+    `${base} native:sync:dev --yes`,
+    `${base} ios:local`,
+  ]);
+});
+
+test("iOS 시뮬레이터 로컬 실행은 .env의 기기용 LAN 주소 대신 Mac의 API를 사용한다", () => {
+  const command = require("../package.json").scripts["ios:local"];
+  assert.match(command, /^DAYLO_IOS_SIMULATOR=1 expo start/);
+  withFixture(appRoot => {
+    const config = path.join(__dirname, "../app.config.ts");
+    const probe = `
+      const ts = require("typescript");
+      const source = require("node:fs").readFileSync(process.argv[1], "utf8");
+      const js = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+      process.chdir(process.argv[2]);
+      const loaded = {};
+      new Function("require", "exports", js)(require, loaded);
+      const { extra, ios, plugins } = loaded.default({ config: {} });
+      process.stdout.write(JSON.stringify([process.env.EXPO_PUBLIC_API_ORIGIN, extra.localIosSimulator, ios.scheme, extra.googleIosClientId, plugins.includes("expo-apple-authentication")]));
+    `;
+    copyFileSync(path.join(__dirname, "../app-version.json"), path.join(appRoot, "app-version.json"));
+    writeFileSync(path.join(appRoot, ".env"), [
+      "EXPO_PUBLIC_API_ORIGIN=http://device.test:4000",
+    ].join("\n"));
+    for (const simulator of ["0", "1"]) {
+      const result = spawnSync(process.execPath, ["-e", probe, config, appRoot], {
+        cwd: path.join(__dirname, ".."), encoding: "utf8",
+        env: { ...process.env, APP_PLATFORM: "ios", APP_VARIANT: "dev", EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: "123-ios.apps.googleusercontent.com", MOBILE_ENV_PROFILE: "base", DAYLO_IOS_SIMULATOR: simulator },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), [simulator === "1" ? "http://127.0.0.1:4000" : "http://device.test:4000", simulator === "1", "com.googleusercontent.apps.123-ios", "123-ios.apps.googleusercontent.com", true]);
+    }
+  });
+});
+
+test("로컬은 개발 Google ID만 공유하고 운영은 별도 ID를 사용한다", () => {
+  withFixture((root, runner) => {
+    for (const mode of ["development", "production"]) {
+      writeFileSync(path.join(root, ".env." + mode),
+        `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=${mode}-ios\nMOBILE_ENV_TEST_PROBE=${mode}\n`);
+    }
+    for (const [variant, profile, mode] of [["dev", "base", "development"], ["dev", "", "development"], ["prod", "", "production"]]) {
+      const result = spawnSync(process.execPath, [runner, variant, process.execPath, "-e",
+        "console.log([process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID, process.env.MOBILE_ENV_TEST_PROBE].join(','))"],
+        { encoding: "utf8", env: { PATH: process.env.PATH, MOBILE_ENV_PROFILE: profile } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), `${mode}-ios,${profile ? "base" : mode}`);
+    }
+  });
+});
+
+test("기존 iOS 로그인 설정 정리는 일반 앱 링크와 Google 콜백을 보존하며 반복 실행할 수 있다", () => {
+  const { cleanLegacyLogin } = require("./sync-native-config");
+  const links = "<dict><key>CFBundleURLSchemes</key><array><string>mobile-test</string><string>com.googleusercontent.apps.123-ios</string></array></dict>";
+  const oldLinks = [
+    "<dict><key>CFBundleURLName</key><string>naver</string><key>CFBundleURLSchemes</key><array><string>legacy</string></array></dict>",
+    "<dict><key>CFBundleURLSchemes</key><array><string>kakaotest</string></array></dict>",
+    "<key>KAKAO_APP_KEY</key><string>test</string>",
+    "<key>LSApplicationQueriesSchemes</key><array><string>kakaolink</string><string>naversearchapp</string></array>",
+  ].join("");
+  const delegate = [
+    "import kakao_login", "import NaverThirdPartyLogin", "import React",
+    "  if kakao_login.RNKakaoLogins.isKakaoTalkLoginUrl(url) { return true }",
+    '  if (url.scheme == "legacy") {',
+    "    return NaverThirdPartyLoginConnection.getSharedInstance().application(app, open: url, options: options)",
+    "  }", "  return super.application(app, open: url, options: options)",
+  ].join("\n");
+  const result = cleanLegacyLogin(links + oldLinks, delegate);
+  assert.equal(result.plist, links);
+  assert.equal(result.delegate, "import React\n  return super.application(app, open: url, options: options)");
+  assert.deepEqual(cleanLegacyLogin(result.plist, result.delegate), result);
+});

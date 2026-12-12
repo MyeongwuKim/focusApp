@@ -12,6 +12,7 @@ export type VersionBridgeHandlerDeps = {
   getStoredWebUiReleaseSnapshot: () => Promise<StoredWebUiReleaseSnapshot | null>;
   webUiReleaseChannel: WebUiReleaseChannel;
   platform: "ios" | "android" | "unknown";
+  capabilities?: readonly string[];
 };
 
 export async function handleVersionBridgeMessage(
@@ -33,6 +34,7 @@ export async function handleVersionBridgeMessage(
       webUiVersion: releaseSnapshot?.version ?? null,
       webUiChannel: releaseSnapshot?.channel ?? deps.webUiReleaseChannel,
       platform: deps.platform,
+      ...(deps.capabilities ? { capabilities: deps.capabilities } : {}),
     },
   });
 

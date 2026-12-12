@@ -528,6 +528,15 @@ async function setupAuthenticatedMockedApp(page: Page, options?: SetupOptions) {
 }
 
 test.describe("core app flow", () => {
+  // 기존 흐름의 명시적인 GraphQL/REST fixture만 실제 응답 대신 사용한다.
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (["127.0.0.1", "localhost"].includes(url.hostname) && !/^\/(graphql|api|auth|daily-logs?)(?:\/|$)/.test(url.pathname)) return route.continue();
+      return route.abort("blockedbyclient");
+    });
+  });
+
   test("오늘 하단의 집중 시간에서 일시정지 구간을 제외함", async ({ page }) => {
     const { todayKey, state } = await setupAuthenticatedMockedApp(page);
     const log = getOrCreateLog(state, todayKey);
@@ -670,15 +679,17 @@ test.describe("core app flow", () => {
     });
   }
 
-  test("로그인 상태에서 캘린더 메인 화면이 렌더링됨", async ({ page }) => {
+  test("로그인 상태에서 날짜 선택 시트를 닫으면 홈 메뉴로 돌아감", async ({ page }) => {
     await setupAuthenticatedMockedApp(page);
 
     await page.goto("/#/calendar");
 
     await expect(page).toHaveURL(/#\/calendar/);
+    const sheet = page.getByRole("dialog", { name: "날짜 선택" });
+    await expect(sheet.getByRole("button", { pressed: true })).toBeVisible();
+    await sheet.getByRole("button", { name: "닫기", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
     await expect(page.getByRole("button", { name: "메뉴 열기" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "옵션으로 이동" })).toBeVisible();
-    await expect(page.locator("[data-calendar-date-key]").first()).toBeVisible();
   });
 
   test("오늘 할일에서 시작 후 완료 상태가 유지됨", async ({ page }) => {
@@ -686,17 +697,14 @@ test.describe("core app flow", () => {
 
     await page.goto(`/#/date-tasks?date=${todayKey}`);
 
-    await expect(page.getByRole("heading", { name: "오늘 할일" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /E2E 할일.*할일 시작/ }).first()).toBeVisible();
-
-    await page.getByRole("button", { name: "할일 시작", exact: true }).click();
-    await expect(page.getByRole("button", { name: "완료", exact: true })).toBeVisible();
-
-    await page.getByRole("button", { name: "완료", exact: true }).click();
-    await expect(page.getByText("완료됨")).toBeVisible();
-
+    await page.getByRole("button", { name: "E2E 할일 메뉴" }).click();
+    await page.getByRole("button", { name: "집중 시작", exact: true }).click();
+    await expect(page.getByRole("button", { name: /집중 일시정지/ })).toBeVisible();
+    await page.getByRole("checkbox", { name: "E2E 할일 완료", exact: true }).click();
+    const completed = page.getByRole("checkbox", { name: "E2E 할일 완료 취소" });
+    await expect(completed).toHaveAttribute("aria-checked", "true");
     await page.reload();
-    await expect(page.getByText("완료됨")).toBeVisible();
+    await expect(completed).toHaveAttribute("aria-checked", "true");
   });
 
   test("Live Activity 재개 스냅샷만 도착해도 서버 상태를 다시 조회함", async ({ page }) => {
@@ -829,65 +837,124 @@ test.describe("core app flow", () => {
     await page.getByRole("button", { name: "오늘로 이동" }).click();
 
     await expect(page).toHaveURL(new RegExp(`#\\/date-tasks\\?date=${todayKey}$`));
-    await expect(page.getByRole("heading", { name: "오늘 할일" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "오늘 할 일" })).toBeVisible();
   });
 
-  test("휴식 시작/중지 토글이 정상 동작함", async ({ page }) => {
-    const { todayKey } = await setupAuthenticatedMockedApp(page);
-
+  test("리뉴얼 홈에서 휴식을 시작하고 종료할 수 있음", async ({ page }) => {
+    const { todayKey, state } = await setupAuthenticatedMockedApp(page);
     await page.goto(`/#/date-tasks?date=${todayKey}`);
-
-    const restToggle = page.getByRole("button", { name: "휴식 시작", exact: true });
-    await expect(restToggle).toBeVisible();
-    await restToggle.click();
-
-    await expect(page.getByRole("button", { name: "휴식 중지", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "휴식 중지", exact: true }).click();
-    await expect(page.getByRole("button", { name: "휴식 시작", exact: true })).toBeVisible();
+    const pageMenu = page.getByRole("button", { name: "페이지 관리" });
+    await pageMenu.click();
+    const restStart = page.getByRole("button", { name: /^휴식 시작/ });
+    await restStart.click();
+    const dialog = page.getByRole("dialog", { name: "휴식 시작" });
+    const firstOption = dialog.getByRole("button", { name: "시간 제한 없이" });
+    await expect(firstOption).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(dialog.getByRole("button", { name: "25분" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(firstOption).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(pageMenu).toBeFocused();
+    await pageMenu.click();
+    await restStart.click();
+    await expect(firstOption).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: /휴식 중.*종료/ })).toBeVisible();
+    await expect.poll(() => !!state.logsByDate.get(todayKey)?.restStartedAt).toBe(true);
+    await page.getByRole("button", { name: /휴식 중.*종료/ }).click();
+    await pageMenu.click();
+    await expect(restStart).toBeVisible();
+    await expect.poll(() => state.logsByDate.get(todayKey)?.restStartedAt).toBeNull();
   });
 
   test("restFinished 진입 시 진행 중 휴식을 자동 종료함", async ({ page }) => {
-    const { todayKey } = await setupAuthenticatedMockedApp(page, { initialRestActive: true });
+    const { todayKey, state } = await setupAuthenticatedMockedApp(page, { initialRestActive: true });
 
     await page.goto(`/#/date-tasks?date=${todayKey}&restFinished=1`);
 
-    await expect(page.getByRole("button", { name: "휴식 시작", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "휴식 중지", exact: true })).toHaveCount(0);
+    await expect.poll(() => state.logsByDate.get(todayKey)?.restStartedAt).toBeNull();
+    await expect(page.getByRole("button", { name: "휴식 끝내기", exact: true })).toHaveCount(0);
   });
 
-  test("알림 설정 토글이 저장되고 새로고침 후에도 유지됨", async ({ page }) => {
-    await setupAuthenticatedMockedApp(page, { notificationPermission: "granted" });
+  test("알림 설정 토글은 기기 권한 거부에도 유지하고 즉시 뒤로 가도 간격을 저장한다", async ({ page }) => {
+    const { state } = await setupAuthenticatedMockedApp(page, { notificationPermission: "denied" });
+    await page.goto("/#/settings/notifications");
+    await expect(page.getByText("기기에서 알림이 차단되어 있어요.")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByRole("switch", { name: "푸시 알림" })).toBeChecked();
+    await page.getByRole("button", { name: "90분" }).click();
+    await page.getByRole("button", { name: "뒤로 가기", exact: true }).click();
+    await expect.poll(() => state.notificationSettings.intervalMinutes).toBe(90);
+    expect(state.notificationSettings.pushEnabled).toBe(true);
+  });
+
+  test("알림 설정 토글이 저장되고 새로고침 후에도 유지됨", async ({ page }, info) => {
+    const { state } = await setupAuthenticatedMockedApp(page, { notificationPermission: "granted" });
+    state.notificationSettings.intervalMinutes = 90;
+    state.notificationSettings.activeStartTime = "08:30";
+    await page.setViewportSize({ width:390, height:844 });
 
     await page.goto("/#/settings/notifications");
-    await expect(page.getByRole("heading", { name: "알림" })).toBeVisible();
+    const pushToggle = page.getByRole("switch", { name: "푸시 알림" });
+    await expect(pushToggle).toBeChecked();
+    await expect(page.getByRole("button", { name: "90분", pressed: true })).toBeVisible();
+    await page.getByRole("button", { name: "시작 시간 08:30" }).click();
+    await expect(page.getByText("시작 시간 선택", {exact: true})).toBeVisible();
+    const picker = page.getByRole("dialog", { name: "시작 시간 선택" });
+    await expect(picker).toBeVisible();
+    await expect(page.locator(".toast-card")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("time-picker.png"), animations: "disabled" });
+    await page.evaluate(async path => {
+      const { toast } = await import(path);
+      toast.error("시작 시간을 다시 선택해 주세요.");
+    }, "/src/stores/useToastStore.ts");
+    const notice = page.locator(".toast-card").last();
+    await expect(notice).toBeVisible();
+    const bounds = (await notice.boundingBox())!;
+    expect(bounds.y + bounds.height).toBeLessThan((await picker.boundingBox())!.y);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await page.getByRole("button", { name: "시작 시간 08:30" }).click();
+    await page.getByRole("button", { name: "취소", exact: true }).click();
 
-    const pushToggle = page.locator("p:text-is('푸쉬알림')").locator("xpath=..").getByRole("button");
-    await expect(pushToggle).toHaveText("On");
-
+    await page.getByRole("button", { name: "120분" }).click();
     await pushToggle.click();
-    await expect(pushToggle).toHaveText("Off");
+    await expect(pushToggle).not.toBeChecked();
+    await expect(page.getByRole("switch", { name: "휴식 종료" })).toBeDisabled();
+    await expect.poll(() => state.notificationSettings.pushEnabled).toBe(false);
 
-    await page.waitForTimeout(450);
     await page.reload();
-
-    const pushToggleAfterReload = page.locator("p:text-is('푸쉬알림')").locator("xpath=..").getByRole("button");
-    await expect(pushToggleAfterReload).toHaveText("Off");
+    await expect(pushToggle).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "120분", pressed: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "시작 시간 08:30" })).toBeVisible();
   });
 
-  test("로그인 상태를 유지하다가 세션 만료 이벤트로 로그아웃됨", async ({ page }) => {
+  test("날짜 시트에서 로그인 세션이 만료되면 토스트와 로그인 화면을 표시한다", async ({ page }, info) => {
+    await page.setViewportSize({width:390,height:844});
     await setupAuthenticatedMockedApp(page);
 
     await page.goto("/#/calendar");
     await expect(page).toHaveURL(/#\/calendar/);
-    await expect(page.getByRole("button", { name: "메뉴 열기" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "날짜 선택" })).toBeVisible();
 
-    await page.waitForTimeout(3000);
-    await page.evaluate(() => {
-      window.dispatchEvent(new CustomEvent("focus-hybrid-auth-expired"));
+    // 401 응답이 세션을 종료하고 이후 전달되는 만료 이벤트가 토스트를 띄운다.
+    await expect(page.locator('.day-index-list[aria-busy="false"]')).toBeVisible();
+    await page.route("**/graphql", route => {
+      const query = String(route.request().postDataJSON()?.query ?? "");
+      return query.includes("query DailyLogsByMonth")
+        ? route.fulfill({ status:401, json:{ errors:[{ message:"Unauthorized" }] } })
+        : route.fallback();
     });
+    await page.getByRole("button", { name: "다음 달" }).click();
+    const toast = page.getByRole("alert").filter({ hasText:"로그인 정보가 만료됐어요" });
+    await expect(toast).toBeVisible();
+    await expect(toast).toHaveCSS("opacity", "1");
 
     await expect(page).toHaveURL(/#\/login$/);
     await expect(page.getByRole("heading", { name: "로그인" })).toBeVisible();
+    await page.screenshot({ path:info.outputPath("expired.png"), animations:"disabled" });
   });
 
 });

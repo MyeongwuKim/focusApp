@@ -6,7 +6,7 @@ type AuthUser = {
   email: string;
 };
 
-export type AuthProvider = "apple" | "kakao" | "naver";
+export type AuthProvider = "apple" | "google";
 
 type AuthState = {
   token: string | null;
@@ -18,7 +18,7 @@ type AuthState = {
 type AuthActions = {
   setAuthToken: (token: string | null) => void;
   setAuthUser: (user: AuthUser | null) => void;
-  setAuthProvider: (provider: AuthProvider | null) => void;
+  startNativeSession: (provider: AuthProvider, token: string, apiOrigin: string) => void;
   setAuthApiOrigin: (apiOrigin: string | null) => void;
   clearAuth: () => void;
 };
@@ -44,8 +44,9 @@ export const useAuthStore = create<AuthStore>()(
       setAuthUser: (user) => {
         set({ user });
       },
-      setAuthProvider: (provider) => {
-        set({ provider });
+      // 토큰과 API 환경을 동시에 저장해 새 세션이 이전 사용자나 환경으로 검증되지 않게 한다.
+      startNativeSession: (provider, token, apiOrigin) => {
+        set({ provider, token, apiOrigin, user: null });
       },
       setAuthApiOrigin: (apiOrigin) => {
         set({ apiOrigin: apiOrigin?.trim() || null });
@@ -61,6 +62,12 @@ export const useAuthStore = create<AuthStore>()(
     }),
     {
       name: "focus-web-auth",
+      // 이전 로그인 방식의 세션도 서버 검증을 거치되 지원하지 않는 제공자 이름은 노출하지 않는다.
+      merge: (persisted, current) => {
+        const stored = persisted as Partial<AuthState> | undefined;
+        const provider = stored?.provider;
+        return { ...current, ...stored, provider: provider === "google" || provider === "apple" ? provider : null };
+      },
       partialize: (state) => ({
         token: state.token,
         user: state.user,

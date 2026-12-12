@@ -25,16 +25,17 @@ const OVERLAY_EDGE_SWIPE_MAX_VERTICAL_DRIFT = 56;
 const OVERLAY_SWIPE_AXIS_THRESHOLD = 8;
 const OVERLAY_SWIPE_CLOSE_ANIMATION_MS = 320;
 const OVERLAY_ENTER_ANIMATION_MS = 340;
-const OVERLAY_ENTER_GUARD_MS = 720;
 const OVERLAY_CAROUSEL_BACK_OFFSET_PERCENT = 16;
 const OVERLAY_CAROUSEL_BACK_MIN_SCALE = 0.955;
 const OVERLAY_CAROUSEL_FRONT_MIN_SCALE = 0.985;
 
 const ROUTE_PATH: Record<RouteKey, string> = {
   calendar: "/calendar",
+  thinking: "/thinking-space",
   tasks: "/tasks",
   dateTasks: "/date-tasks",
   stats: "/stats",
+  later: "/later",
   memo: "/memo",
   settings: "/settings",
   routine: ROUTINE_MANAGE_PATH,
@@ -166,7 +167,6 @@ export function useOverlayRouteNavigation({ openMenu, closeMenu }: UseOverlayRou
     () => new Map<number, OverlayStackEntry>()
   );
   const overlayLastStackIndexRef = useRef<number | null>(null);
-  const lastOverlayEnterRef = useRef<{ path: string; at: number } | null>(null);
   const lastOverlayNavigationRef = useRef<{ path: string; at: number } | null>(null);
 
   /** 제거된 업적 주소로 접근하면 빈 오버레이를 남기지 않고 오늘 할 일 화면으로 교체한다. */
@@ -236,12 +236,9 @@ export function useOverlayRouteNavigation({ openMenu, closeMenu }: UseOverlayRou
 
   const goBack = useCallback(
     (options?: { animated?: boolean }) => {
-      const prefersAnimatedBack = options?.animated ?? true;
-      const stackIndex = getHistoryStackIndex();
-      const previousEntry = stackIndex > 0 ? overlayStackEntriesByIdx.get(stackIndex - 1) ?? null : null;
-      const previousRoute = previousEntry?.route ?? null;
-      const isInternalBackWithinSameOverlay = previousRoute !== null && previousRoute === overlayRoute;
-      const shouldAnimate = prefersAnimatedBack && overlayRoute !== null && !isInternalBackWithinSameOverlay;
+      // 설정 상세도 독립된 히스토리 항목이므로 스와이프와 같은 닫기 전환을 사용한다.
+      const shouldAnimate = options?.animated !== false && overlayRoute !== null &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
       if (!shouldAnimate) {
         performGoBackNavigation();
@@ -254,7 +251,7 @@ export function useOverlayRouteNavigation({ openMenu, closeMenu }: UseOverlayRou
 
       startOverlayClosing();
     },
-    [overlayRoute, overlayStackEntriesByIdx, overlaySwipeState, performGoBackNavigation, startOverlayClosing]
+    [overlayRoute, overlaySwipeState, performGoBackNavigation, startOverlayClosing]
   );
 
   const handleOverlaySwipeClose = useCallback(() => {
@@ -295,21 +292,11 @@ export function useOverlayRouteNavigation({ openMenu, closeMenu }: UseOverlayRou
     const stackIndex = getHistoryStackIndex();
     const previousStackIndex = overlayLastStackIndexRef.current;
     overlayLastStackIndexRef.current = stackIndex;
-    const shouldAnimateOverlayEnterCandidate =
-      Boolean(overlayRoute) && (previousStackIndex === null || stackIndex > previousStackIndex);
-    const nextOverlayPath = `${location.pathname}${location.search}`;
-    const now = Date.now();
-    const shouldSuppressDuplicateEnter =
-      shouldAnimateOverlayEnterCandidate &&
-      lastOverlayEnterRef.current?.path === nextOverlayPath &&
-      now - lastOverlayEnterRef.current.at < OVERLAY_ENTER_GUARD_MS;
-    const shouldAnimateOverlayEnter = shouldAnimateOverlayEnterCandidate && !shouldSuppressDuplicateEnter;
-    if (shouldAnimateOverlayEnter) {
-      lastOverlayEnterRef.current = {
-        path: nextOverlayPath,
-        at: now,
-      };
-    }
+    // 새 화면을 쌓을 때만 진입한다. 복귀와 바텀시트는 자체 모션을 유지한다.
+    const shouldAnimateOverlayEnter =
+      overlayRoute !== null && overlayRoute !== "calendar" && overlayRoute !== "thinking" &&
+      (previousStackIndex === null || stackIndex > previousStackIndex) &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setIsOverlayEntering(shouldAnimateOverlayEnter);
 
     if (overlayEnterAnimationTimeoutRef.current !== null) {
@@ -423,7 +410,7 @@ export function useOverlayRouteNavigation({ openMenu, closeMenu }: UseOverlayRou
       return {
         transform: `translateX(-${overlayBackTranslatePercent}%) scale(${overlayBackScale})`,
         transformOrigin: "left center",
-        opacity: shouldShowOverlaySwipePreview ? overlayBackOpacity : 0,
+        opacity: shouldShowOverlaySwipePreview ? overlayBackOpacity : isOverlayEntering ? 1 : 0,
         transition:
           overlaySwipeState === "dragging"
             ? "none"
@@ -439,6 +426,7 @@ export function useOverlayRouteNavigation({ openMenu, closeMenu }: UseOverlayRou
       overlayFrontScale,
       overlaySwipeState,
       shouldShowOverlaySwipePreview,
+      isOverlayEntering,
     ]
   );
 

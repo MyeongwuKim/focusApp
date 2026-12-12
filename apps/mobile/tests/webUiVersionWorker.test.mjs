@@ -1,0 +1,147 @@
+import { Buffer } from "node:buffer";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import JSZip from "jszip";
+
+// Node에서는 Expo 저장소만 메모리로 대체하고 워커의 ZIP 해제와 버전 판단은 그대로 실행한다.
+const fsModule = `
+  export const cacheDirectory = "memory://", documentDirectory = cacheDirectory;
+  export const EncodingType = { UTF8: "utf8", Base64: "base64" };
+  const files = new Map();
+  export const getInfoAsync = async path => ({ exists: files.has(path) });
+  export const makeDirectoryAsync = async () => {};
+  export const writeAsStringAsync = async (path, value, {encoding}) =>
+    files.set(path, Buffer.from(value, encoding).toString());
+  export const readAsStringAsync = async path => files.get(path);
+  export async function deleteAsync(dir) {
+    for (const key of files.keys()) if (key.startsWith(dir)) files.delete(key);
+  }
+  export async function moveAsync({from, to}) {
+    for (const [key, value] of files) if (key.startsWith(from)) files.set(key.replace(from,to), value);
+    await deleteAsync(from);
+  }
+`;
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "expo-file-system/legacy") {
+      return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(fsModule) };
+    }
+    return next(specifier, context);
+  },
+});
+const worker = await import("../src/features/webui/webUiVersionWorker.ts");
+hooks.deregister();
+
+const input = {
+  releaseChannel: "dev", manifestUrl: "https://fixture.invalid/version",
+  fallbackCurrentVersion: "1.0.0",
+  embeddedFiles: [{ path: "index.html", contentBase64: Buffer.from("base").toString("base64") }],
+};
+
+async function fixture(t, version = "2.0.0") {
+  const zip = new JSZip().file("index.html", "<main>Daylo</main>");
+  const data = await zip.generateAsync({ type:"arraybuffer" });
+  const events = [];
+  const send = t.mock.fn(function () {
+    this.status = 200;
+    this.onprogress({ loaded: 64, total: data.byteLength, lengthComputable: true });
+    this.response = data;
+    this.onload();
+  });
+  const initialXhr = globalThis.XMLHttpRequest;
+  globalThis.XMLHttpRequest = class { open() {} abort() {} send = send; };
+  t.after(() => { globalThis.XMLHttpRequest = initialXhr; });
+  t.mock.method(globalThis, "fetch", async url => url === input.manifestUrl
+    ? Response.json({version, bundleUrl:"https://fixture.invalid/web.zip"})
+    : new Response(data));
+  await worker.prepareWebUiBundleVersion({ ...input, forceEmbeddedRefresh: true });
+  const run = () => worker.prepareWebUiBundleVersion({ ...input, onProgress: event => events.push(event) });
+  return { data, events, run, send };
+}
+
+test("업데이트가 있을 때 전송 바이트와 실제 ZIP 처리 순서를 알린다", async t => {
+  const {data, events, run} = await fixture(t);
+  await run();
+  assert.deepEqual(events.filter(event => typeof event === "object"), [
+    { phase:"download", receivedBytes:0, totalBytes:null },
+    { phase:"download", receivedBytes:64, totalBytes:data.byteLength },
+    { phase:"verify" }, { phase:"extract" },
+  ]);
+  assert.equal(events.at(-1), "앱 시작중...");
+  assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "2.0.0");
+});
+
+test("내장 번들과 같은 버전 또는 하위 버전이면 ZIP 다운로드와 후속 단계를 건너뛴다", async t => {
+  const {run, send, events} = await fixture(t, "1.0.0");
+  await run();
+  assert.equal(send.mock.callCount(), 0);
+  assert.deepEqual(events, ["초기 번들 준비중...", "버전 체크중...", "앱 시작중..."]);
+  globalThis.fetch.mock.mockImplementationOnce(async () => Response.json({version:"0.9.0"}));
+  await run();
+  assert.equal(send.mock.callCount(), 0);
+  assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "1.0.0");
+  events.length = 0;
+  await worker.prepareWebUiBundleVersion({ ...input, forceEmbeddedRefresh:true, onProgress: event => events.push(event) });
+  assert.deepEqual(events, ["초기 번들 준비중...", "앱 시작중..."]);
+});
+
+test("전체 크기가 없거나 전송량보다 작으면 비율을 표시하지 않는다", async t => {
+  const {data, run, send, events} = await fixture(t);
+  send.mock.mockImplementation(function () {
+    this.status = 200;
+    this.onprogress({loaded:5, total:-1, lengthComputable:false});
+    this.onprogress({loaded:26, total:19, lengthComputable:true});
+    this.response = data;
+    this.onload();
+  });
+  await run();
+  assert.deepEqual(events.filter(event => event.phase === "download").slice(1), [
+    {phase:"download", receivedBytes:5, totalBytes:null},
+    {phase:"download", receivedBytes:26, totalBytes:null},
+  ]);
+});
+
+test("시간 초과·HTTP 오류·잘못된 ZIP은 설치 버전을 유지하고 다음 시도에서 복구한다", async t => {
+  const {run, send, events} = await fixture(t);
+  for (const [fail, error] of [
+    [function () { this.ontimeout(); }, /WEB_UI_BUNDLE_FETCH_TIMEOUT/],
+    [function () { this.status=503; this.onload(); }, /WEB_UI_BUNDLE_HTTP_503/],
+    [function () { this.status=200; this.response=new ArrayBuffer(7); this.onload(); }, /WEB_UI_BUNDLE_EXTRACT_FAILED/],
+  ]) {
+    send.mock.mockImplementationOnce(fail);
+    await assert.rejects(run, error);
+    assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "1.0.0");
+    assert.equal(events.some(event => event.phase === "extract" || event === "앱 시작중..."), false);
+  }
+  await run();
+  assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "2.0.0");
+});
+
+test("네트워크가 끊기면 원격 확인 실패를 전파하며 기존 활성 경로와 내장 실행을 유지한다", async t => {
+  const {run, send} = await fixture(t);
+  globalThis.fetch.mock.mockImplementationOnce(async () => { throw new Error("offline"); });
+  await assert.rejects(run, /offline/);
+  assert.equal(send.mock.callCount(), 0);
+  const prepared = await worker.prepareWebUiBundleVersion({ ...input, manifestUrl:null, releaseChannel:"none" });
+  assert.equal(prepared.entryUri, "memory://web-ui/active/index.html");
+});
+
+test("15초가 지나면 수신을 중단하고 다음 시도의 진행량과 분리한다", async t => {
+  const {run, send} = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  send.mock.mockImplementationOnce(function () {
+    this.abort = t.mock.fn();
+    started.resolve(this);
+  });
+  const rejected = assert.rejects(run, /WEB_UI_BUNDLE_FETCH_TIMEOUT/);
+  const request = await started.promise;
+  t.mock.timers.tick(15000);
+  await rejected;
+  assert.equal(request.abort.mock.callCount(), 1);
+  assert.equal(request.onprogress, null);
+  t.mock.timers.reset();
+  await run();
+  assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "2.0.0");
+});

@@ -1,3 +1,4 @@
+import { DayloHomeContent } from "../features/daylo/DayloHomeContent";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { shiftDateKey } from "../features/calendar/utils/date";
@@ -26,7 +27,7 @@ type DateTodosRoutePageProps = {
   onOpenMemoPage?: () => void;
   onOpenRoutineImportPage?: () => void;
   onOpenRoutineCreatePage?: () => void;
-  appearance?: "default" | "sketchbook";
+  appearance?: "default" | "sketchbook" | "daylo";
   enableBoardDateSwipe?: boolean;
 };
 
@@ -193,6 +194,7 @@ export function DateTodosRoutePage({
   return (
     <DateTodosRouteProvider
       dateKey={resolvedDateKey}
+      dayloMode={appearance === "daylo"}
       restFinishedRequested={restFinishedRequested}
       focusTargetElapsedRequested={focusTargetElapsedRequested}
       startTodoPromptRequested={startTodoPromptRequested}
@@ -207,7 +209,9 @@ export function DateTodosRoutePage({
       <section
         className={[
           "date-todos-route relative flex h-full max-h-full min-h-0 flex-1 flex-col overflow-hidden overscroll-none",
-          isEmbeddedInSheet
+          appearance === "daylo"
+            ? "daylo-date-route"
+            : isEmbeddedInSheet
             ? "rounded-none border-0 bg-transparent px-2.5 py-2"
             : appearance === "sketchbook"
               ? "rounded-none border-0 bg-transparent px-1 py-1"
@@ -215,6 +219,7 @@ export function DateTodosRoutePage({
         ].join(" ")}
         data-disable-overlay-swipe-back="true"
       >
+        {appearance === "daylo" ? <DayloHomeContent dateKey={resolvedDateKey} search={search} isActive={isActive}/> : <>
         <DateTodosBoard
           dateKey={resolvedDateKey}
           onShiftDate={handleShiftDate}
@@ -222,6 +227,7 @@ export function DateTodosRoutePage({
           onPendingGestureDeletionChange={setPendingDeletedTaskId}
         />
         <DateTodosFooterPanel pendingDeletedTaskId={pendingDeletedTaskId} />
+        </>}
         <DateTodosOverlays
           isTaskPickerRoute={isTaskPickerRoute}
           isMemoRoute={isMemoRoute}

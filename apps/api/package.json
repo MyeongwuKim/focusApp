@@ -4,14 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "hybrid": "tsx watch src/server.ts",
+    "local": "NODE_ENV=development DAYLO_DB_ENV=local tsx watch src/server.ts",
+    "dev": "NODE_ENV=development DAYLO_DB_ENV=development tsx watch src/server.ts",
+    "hybrid": "pnpm dev",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
-    "prisma:push": "prisma db push",
+    "prisma:push": "tsx scripts/prisma-push.ts",
     "seed:user-rich-data": "node scripts/seed-user-rich-data.mjs",
     "seed:stats-showcase": "node scripts/seed-stats-showcase.mjs"
   },

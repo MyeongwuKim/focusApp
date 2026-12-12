@@ -4,10 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { DailyLogPayload } from "../../../api/dailyLogApi";
+import { dailyLogByDateQueryKey } from "../../../queries/daily-log/queries";
 import type { TaskItem } from "../types";
 import type { RoutineTemplate } from "../../../api/routineTemplateApi";
 import {
@@ -50,6 +54,7 @@ type TargetFocusBaselineEntry = {
 
 type DailyLogWithTodos = {
   dateKey?: string;
+  revision?: number;
   todos: Array<{
     id: string;
     titleSnapshot?: string | null;
@@ -71,6 +76,7 @@ type DateTodosRouteContextValue = {
   items: TaskItem[];
   isItemsHydrating: boolean;
   reorderTasksByIds: (orderedIdsValue: string[]) => void;
+  toggleDayloTaskDone: (taskId: string) => Promise<boolean>;
   handleDateTaskAction: (taskId: string, action: "start" | "pause" | "resume" | "complete") => void;
   handleDateTaskMenuAction: (taskId: string) => void;
   handleDateTaskGestureDelete: (taskId: string) => Promise<boolean>;
@@ -284,6 +290,7 @@ export function DateTodosRouteProvider({
   focusTargetTodoId = null,
   startTodoPromptAt = null,
   startTodoPromptSource = null,
+  dayloMode = false,
   onOpenMemo,
   onOpenTaskPicker,
   onOpenRoutineImport,
@@ -297,12 +304,16 @@ export function DateTodosRouteProvider({
   focusTargetTodoId?: string | null;
   startTodoPromptAt?: string | null;
   startTodoPromptSource?: string | null;
+  dayloMode?: boolean;
   onOpenMemo?: () => void;
   onOpenTaskPicker?: () => void;
   onOpenRoutineImport?: () => void;
   onOpenRoutineCreate?: () => void;
   children: ReactNode;
 }) {
+  const queryClient = useQueryClient();
+  const activeDateRef = useRef(dateKey);
+  useLayoutEffect(()=>{activeDateRef.current=dateKey;},[dateKey]);
   const setSelectedDateKey = useAppStore((state) => state.setSelectedDateKey);
 
   const [dateTasksRouteItems, setDateTasksRouteItems] = useState<TaskItem[]>([]);
@@ -334,6 +345,7 @@ export function DateTodosRouteProvider({
   const pendingStartTodoPromptRef = useRef(false);
   const startTodoPromptInFlightRef = useRef(false);
   const startTodoPromptKeyRef = useRef<string | null>(null);
+  const scheduledTargetByDateRef = useRef(new Map<string,{dateKey:string;todoId:string}>());
   const scheduledTargetFocusNotificationKeyRef = useRef<{ dateKey: string; todoId: string } | null>(null);
   const scheduledTodoStartNotificationMapRef = useRef<
     Map<string, { dateKey: string; todoId: string; scheduledStartAtMs: number }>
@@ -500,11 +512,17 @@ export function DateTodosRouteProvider({
   );
 
   useEffect(() => {
-    const previous = scheduledTargetFocusNotificationKeyRef.current;
+    // 신규 페이지/날짜 탐색에서 다른 날짜에 예약된 목표 알림은 취소하지 않는다.
+    const previous = dayloMode && dateKey ? scheduledTargetByDateRef.current.get(dateKey) : scheduledTargetFocusNotificationKeyRef.current;
+    const clearPrevious = () => {
+      if (dayloMode && dateKey) scheduledTargetByDateRef.current.delete(dateKey);
+      else scheduledTargetFocusNotificationKeyRef.current = null;
+    };
+    if (dayloMode && (!dateKey || !dailyLogQuery.isSuccess)) return;
     if (!dateKey) {
       if (previous) {
         cancelNativeTargetFocusNotification(previous);
-        scheduledTargetFocusNotificationKeyRef.current = null;
+        clearPrevious();
       }
       return;
     }
@@ -523,7 +541,7 @@ export function DateTodosRouteProvider({
     if (!inProgressWithTarget || !inProgressWithTarget.startedAt) {
       if (previous) {
         cancelNativeTargetFocusNotification(previous);
-        scheduledTargetFocusNotificationKeyRef.current = null;
+        clearPrevious();
       }
       return;
     }
@@ -532,7 +550,7 @@ export function DateTodosRouteProvider({
     if (!startedAtMs) {
       if (previous) {
         cancelNativeTargetFocusNotification(previous);
-        scheduledTargetFocusNotificationKeyRef.current = null;
+        clearPrevious();
       }
       return;
     }
@@ -561,14 +579,16 @@ export function DateTodosRouteProvider({
       dateKey,
       todoId: inProgressWithTarget.id,
       seconds: Math.max(remainingSeconds, 1),
-      taskLabel: inProgressWithTarget.titleSnapshot ?? inProgressWithTarget.content,
+      taskLabel: inProgressWithTarget.content?.trim() || inProgressWithTarget.titleSnapshot || "할 일",
       targetFocusMinutes: inProgressWithTarget.targetFocusMinutes,
     });
-    scheduledTargetFocusNotificationKeyRef.current = nextKey;
-  }, [dateKey, dailyLogQuery.data?.todos]);
+    if (dayloMode) scheduledTargetByDateRef.current.set(dateKey,nextKey);
+    else scheduledTargetFocusNotificationKeyRef.current = nextKey;
+  }, [dateKey, dailyLogQuery.data?.todos, dailyLogQuery.isSuccess, dayloMode]);
 
   useEffect(() => {
     const previousMap = scheduledTodoStartNotificationMapRef.current;
+    if (dayloMode && (!dateKey || hydratedDateKey !== dateKey || !dailyLogQuery.isSuccess)) return;
     if (!dateKey) {
       previousMap.forEach((entry) => {
         cancelNativeTodoStartNotification(entry);
@@ -608,13 +628,14 @@ export function DateTodosRouteProvider({
     }
 
     previousMap.forEach((entry, key) => {
+      if (dayloMode && entry.dateKey !== dateKey) { nextMap.set(key,entry); return; }
       if (!nextMap.has(key)) {
         cancelNativeTodoStartNotification(entry);
       }
     });
 
     scheduledTodoStartNotificationMapRef.current = nextMap;
-  }, [dateKey, dateTasksRouteItems]);
+  }, [dateKey, dateTasksRouteItems, dayloMode, hydratedDateKey, dailyLogQuery.isSuccess]);
 
   useEffect(() => {
     if (!dateKey || !restFinishedRequested) {
@@ -735,14 +756,15 @@ export function DateTodosRouteProvider({
   };
 
   const applyDailyLog = useCallback((nextLog: DailyLogWithTodos) => {
-    if (!dateKey) {
-      return;
-    }
-    const todos = nextLog?.todos ?? [];
+    if (!dateKey || activeDateRef.current !== dateKey) return;
+    // 지연 응답이 더 최신의 페이지/집중 상태를 Provider의 목록에 다시 덮어쓰지 않도록 한다.
+    const committed = queryClient.getQueryData<DailyLogPayload|null>(dailyLogByDateQueryKey(dateKey));
+    const source = dayloMode && committed?.revision !== undefined && (nextLog?.revision === undefined || committed.revision > nextLog.revision) ? committed : nextLog;
+    const todos = source?.todos ?? [];
     const mappedItems = mapDailyLogTodosToTaskItems(dateKey, formatDateKey(new Date()), todos);
     setDateTasksRouteItems(applyTargetFocusBaselines(mappedItems, todos));
     setHydratedDateKey(dateKey);
-  }, [applyTargetFocusBaselines, dateKey]);
+  }, [applyTargetFocusBaselines, dateKey, dayloMode, queryClient]);
 
   const clearTodoTargetFocus = useCallback(
     async (todoId: string) => {
@@ -808,12 +830,11 @@ export function DateTodosRouteProvider({
   };
 
   useEffect(() => {
-    if (!dateKey) {
-      return;
-    }
+    if (!dateKey || (dayloMode && (!dailyLogQuery.isSuccess || hydratedDateKey !== dateKey))) return;
 
     if (!isRestActive || !restStartedAtMs || activeRestDurationMin === null) {
-      cancelNativeRestNotification(dateKey);
+      // 날짜를 다시 볼 때 제한 시간 메타데이터가 아직 없더라도 진행 중 휴식의 Native 예약은 유지한다.
+      if (!dayloMode || !isRestActive) cancelNativeRestNotification(dateKey);
       return;
     }
 
@@ -825,7 +846,7 @@ export function DateTodosRouteProvider({
       dateKey,
       seconds: Math.max(Math.ceil(remainingMs / 1000), 1),
     });
-  }, [activeRestDurationMin, dateKey, isRestActive, restStartedAtMs]);
+  }, [activeRestDurationMin, dateKey, isRestActive, restStartedAtMs, dayloMode, dailyLogQuery.isSuccess, hydratedDateKey]);
 
   useEffect(() => {
     if (!dateKey || !isRestActive || !restStartedAtMs || activeRestDurationMin === null) {
@@ -1213,6 +1234,7 @@ export function DateTodosRouteProvider({
 
   const {
     handleDateTaskAction,
+    toggleDayloTaskDone,
     handleSaveActualFocus,
     handleSaveTargetFocus,
     handleSaveScheduledStart,
@@ -1320,6 +1342,7 @@ export function DateTodosRouteProvider({
     isItemsHydrating,
     reorderTasksByIds,
     handleDateTaskAction,
+    toggleDayloTaskDone,
     handleDateTaskMenuAction,
     handleDateTaskGestureDelete,
 

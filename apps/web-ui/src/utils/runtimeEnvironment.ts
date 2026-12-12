@@ -4,29 +4,15 @@ type NativeWebViewBridge = {
 
 declare global {
   interface Window {
-    __HYBRID_APP_SCHEME__?: string;
+    __HYBRID_GOOGLE_LOGIN__?: boolean;
     __HYBRID_NATIVE_PLATFORM__?: string;
   }
 }
 
-const DEFAULT_NATIVE_APP_SCHEME = "mobile";
 type NativePlatform = "ios" | "android" | "web" | "unknown";
 
 function hasWindow() {
   return typeof window !== "undefined";
-}
-
-function normalizeNativeAppScheme(rawScheme: unknown) {
-  if (typeof rawScheme !== "string") {
-    return "";
-  }
-
-  const scheme = rawScheme
-    .trim()
-    .replace(/:\/\/.*$/, "")
-    .replace(/:$/, "")
-    .toLowerCase();
-  return /^[a-z][a-z0-9+.-]*$/.test(scheme) ? scheme : "";
 }
 
 export function getNativeWebViewBridge(): NativeWebViewBridge | null {
@@ -44,14 +30,6 @@ export function getNativeWebViewBridge(): NativeWebViewBridge | null {
 
 export function isNativeWebViewRuntime() {
   return hasWindow() && window.location.protocol === "file:" && Boolean(getNativeWebViewBridge());
-}
-
-export function getNativeAppScheme() {
-  if (!hasWindow()) {
-    return DEFAULT_NATIVE_APP_SCHEME;
-  }
-
-  return normalizeNativeAppScheme(window.__HYBRID_APP_SCHEME__) || DEFAULT_NATIVE_APP_SCHEME;
 }
 
 export function getNativePlatform(): NativePlatform {

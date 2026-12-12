@@ -6,14 +6,16 @@ import WidgetKit
 
 @available(iOS 16.1, *)
 private enum FocusLiveActivityPalette {
-  static let paper = Color(red: 0.973, green: 0.929, blue: 0.792)
-  static let paperDeep = Color(red: 0.929, green: 0.847, blue: 0.655)
-  static let ink = Color(red: 0.247, green: 0.231, blue: 0.196)
-  static let rule = Color(red: 0.384, green: 0.518, blue: 0.565)
-  static let green = Color(red: 0.408, green: 0.514, blue: 0.420)
-  static let blue = Color(red: 0.337, green: 0.486, blue: 0.655)
-  static let red = Color(red: 0.741, green: 0.396, blue: 0.337)
-  static let orange = Color(red: 0.875, green: 0.663, blue: 0.176)
+  static let canvas = Color(red: 248.0 / 255, green: 247.0 / 255, blue: 244.0 / 255)
+  static let ink = Color(red: 35.0 / 255, green: 35.0 / 255, blue: 43.0 / 255)
+  static let muted = Color(red: 104.0 / 255, green: 102.0 / 255, blue: 113.0 / 255)
+  static let stroke = Color(red: 226.0 / 255, green: 224.0 / 255, blue: 230.0 / 255)
+  static let primary = Color(red: 99.0 / 255, green: 82.0 / 255, blue: 232.0 / 255)
+  static let primaryInk = Color(red: 85.0 / 255, green: 67.0 / 255, blue: 207.0 / 255)
+  static let accentSurface = Color(red: 234.0 / 255, green: 230.0 / 255, blue: 252.0 / 255)
+  // Dynamic Island의 고정 검은 배경에서는 밝은 Iris 색으로 대비를 확보한다.
+  static let islandAccent = Color(red: 177.0 / 255, green: 169.0 / 255, blue: 255.0 / 255)
+  static let islandMuted = Color.white.opacity(0.72)
 }
 
 @available(iOS 16.1, *)
@@ -40,9 +42,12 @@ private struct FocusLiveActivityControlButton: View {
   var compact = false
 
   var body: some View {
-    let accent = context.state.isPaused
-      ? FocusLiveActivityPalette.green
-      : FocusLiveActivityPalette.red
+    let accent = compact
+      ? (context.state.isPaused ? FocusLiveActivityPalette.islandAccent : Color.white)
+      : (context.state.isPaused ? FocusLiveActivityPalette.primaryInk : FocusLiveActivityPalette.ink)
+    let background = compact
+      ? Color.white.opacity(0.13)
+      : (context.state.isPaused ? FocusLiveActivityPalette.accentSurface : FocusLiveActivityPalette.stroke)
 
     Button(
       intent: ToggleFocusLiveActivityIntent(
@@ -55,14 +60,7 @@ private struct FocusLiveActivityControlButton: View {
         .font(.system(size: compact ? 12 : 16, weight: .bold))
         .frame(width: compact ? 26 : 38, height: compact ? 26 : 38)
         .foregroundStyle(accent)
-        .background(
-          accent.opacity(0.17),
-          in: Circle()
-        )
-        .overlay {
-          Circle()
-            .stroke(accent.opacity(0.42), lineWidth: 1)
-        }
+        .background(background, in: Circle())
     }
     .buttonStyle(.plain)
     .transaction { transaction in
@@ -74,16 +72,16 @@ private struct FocusLiveActivityControlButton: View {
 
 @available(iOS 17.0, *)
 /**
- * 가로 StandBy 화면에서 웹의 스케치북 버튼과 비슷한 외곽선·밑색으로 일시정지와 재개를 제공한다.
- * 버튼을 누르면 원형 컨트롤과 동일한 AppIntent를 실행하며, 일시정지 상태에서는 파란색 재개 버튼으로 바뀐다.
+ * 가로 StandBy 화면에서 집중을 일시정지하거나 재개한다.
+ * 잠금 화면과 동일한 AppIntent를 실행하며, 상태에 맞게 아이콘·문구·강조색을 변경한다.
  */
 private struct FocusLiveActivityStandByControlButton: View {
   let context: ActivityViewContext<FocusActivityAttributes>
 
   var body: some View {
     let accent = context.state.isPaused
-      ? FocusLiveActivityPalette.blue
-      : FocusLiveActivityPalette.green
+      ? FocusLiveActivityPalette.primaryInk
+      : FocusLiveActivityPalette.ink
 
     Button(
       intent: ToggleFocusLiveActivityIntent(
@@ -96,19 +94,14 @@ private struct FocusLiveActivityStandByControlButton: View {
         context.state.isPaused ? "다시 시작" : "잠시 멈춤",
         systemImage: context.state.isPaused ? "play.fill" : "pause.fill"
       )
-      .font(.system(size: 11, weight: .bold, design: .rounded))
-      .foregroundStyle(FocusLiveActivityPalette.ink.opacity(0.88))
+      .font(.system(size: 11, weight: .bold))
+      .foregroundStyle(accent)
       .padding(.horizontal, 12)
       .padding(.vertical, 7)
       .background(
-        accent.opacity(0.12),
+        context.state.isPaused ? FocusLiveActivityPalette.accentSurface : FocusLiveActivityPalette.stroke,
         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
       )
-      .overlay {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .stroke(accent.opacity(0.52), lineWidth: 1)
-      }
-      .rotationEffect(.degrees(-0.35))
     }
     .buttonStyle(.plain)
     .transaction { transaction in
@@ -121,59 +114,17 @@ private struct FocusLiveActivityStandByControlButton: View {
 @available(iOS 16.1, *)
 private struct FocusLiveActivityMark: View {
   let size: CGFloat
+  var compact = false
 
   var body: some View {
     ZStack {
       Circle()
-        .fill(FocusLiveActivityPalette.green.opacity(0.16))
-      Circle()
-        .stroke(FocusLiveActivityPalette.green.opacity(0.85), lineWidth: max(size * 0.08, 1.4))
+        .fill(compact ? Color.white.opacity(0.13) : FocusLiveActivityPalette.accentSurface)
       Image(systemName: "checkmark")
-        .font(.system(size: size * 0.46, weight: .bold, design: .rounded))
-        .foregroundStyle(FocusLiveActivityPalette.green)
-        .rotationEffect(.degrees(-4))
+        .font(.system(size: size * 0.46, weight: .bold))
+        .foregroundStyle(compact ? FocusLiveActivityPalette.islandAccent : FocusLiveActivityPalette.primaryInk)
     }
     .frame(width: size, height: size)
-    .accessibilityHidden(true)
-  }
-}
-
-@available(iOS 16.1, *)
-private struct FocusLiveActivityPaperBackground: View {
-  var lineSpacing: CGFloat = 30
-  var showsMarginLine = false
-
-  var body: some View {
-    GeometryReader { proxy in
-      ZStack {
-        FocusLiveActivityPalette.paper
-
-        Path { path in
-          var y = lineSpacing
-          while y < proxy.size.height {
-            path.move(to: CGPoint(x: 0, y: y))
-            path.addLine(to: CGPoint(x: proxy.size.width, y: y))
-            y += lineSpacing
-          }
-        }
-        .stroke(FocusLiveActivityPalette.rule.opacity(0.13), lineWidth: 0.7)
-
-        if showsMarginLine {
-          Path { path in
-            let x = max(proxy.size.width * 0.075, 28)
-            path.move(to: CGPoint(x: x, y: 0))
-            path.addLine(to: CGPoint(x: x, y: proxy.size.height))
-          }
-          .stroke(FocusLiveActivityPalette.red.opacity(0.27), lineWidth: 1)
-        }
-
-        LinearGradient(
-          colors: [Color.white.opacity(0.22), Color.clear, FocusLiveActivityPalette.paperDeep.opacity(0.13)],
-          startPoint: .topLeading,
-          endPoint: .bottomTrailing
-        )
-      }
-    }
     .accessibilityHidden(true)
   }
 }
@@ -185,12 +136,12 @@ private struct FocusLiveActivityStatusLabel: View {
   var body: some View {
     HStack(spacing: 5) {
       Circle()
-        .fill(isPaused ? FocusLiveActivityPalette.orange : FocusLiveActivityPalette.green)
+        .fill(isPaused ? FocusLiveActivityPalette.muted : FocusLiveActivityPalette.primary)
         .frame(width: 6, height: 6)
       Text(isPaused ? "잠시 멈춤" : "집중 중")
     }
     .font(.caption.weight(.semibold))
-    .foregroundStyle(FocusLiveActivityPalette.ink.opacity(0.7))
+    .foregroundStyle(FocusLiveActivityPalette.muted)
   }
 }
 
@@ -201,11 +152,11 @@ private struct FocusLiveActivityTargetLabel: View {
   var body: some View {
     Text("목표 \(minutes)분")
       .font(.caption.weight(.semibold))
-      .foregroundStyle(FocusLiveActivityPalette.ink.opacity(0.82))
+      .foregroundStyle(FocusLiveActivityPalette.primaryInk)
       .padding(.horizontal, 10)
       .padding(.vertical, 5)
       .background(
-        FocusLiveActivityPalette.orange.opacity(0.24),
+        FocusLiveActivityPalette.accentSurface,
         in: RoundedRectangle(cornerRadius: 5, style: .continuous)
       )
   }
@@ -224,7 +175,7 @@ private struct FocusLiveActivityTimerValue: View {
         Text(context.state.timerStartedAt, style: .timer)
       }
     }
-    .font(.system(size: size, weight: .bold, design: .rounded))
+    .font(.system(size: size, weight: .bold))
     .monospacedDigit()
     .contentTransition(.numericText())
     .lineLimit(1)
@@ -260,8 +211,7 @@ private struct FocusLiveActivityProgressView: View {
           )
         }
       }
-      .tint(context.state.isPaused ? FocusLiveActivityPalette.orange : FocusLiveActivityPalette.green)
-      .scaleEffect(x: 1, y: 1.5, anchor: .center)
+      .tint(context.state.isPaused ? FocusLiveActivityPalette.muted : FocusLiveActivityPalette.primary)
       .labelsHidden()
       .accessibilityLabel("목표 집중 시간 진행률")
     }
@@ -274,7 +224,7 @@ private struct FocusLiveActivityLockScreenView: View {
 
   var body: some View {
     ZStack {
-      FocusLiveActivityPaperBackground()
+      FocusLiveActivityPalette.canvas.accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: 11) {
         HStack(alignment: .center, spacing: 10) {
@@ -300,7 +250,7 @@ private struct FocusLiveActivityLockScreenView: View {
 
           Text("경과")
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(FocusLiveActivityPalette.ink.opacity(0.55))
+            .foregroundStyle(FocusLiveActivityPalette.muted)
 
           Spacer()
 
@@ -312,7 +262,7 @@ private struct FocusLiveActivityLockScreenView: View {
       }
       .padding(16)
     }
-    .activityBackgroundTint(FocusLiveActivityPalette.paper)
+    .activityBackgroundTint(FocusLiveActivityPalette.canvas)
     .activitySystemActionForegroundColor(FocusLiveActivityPalette.ink)
     .widgetURL(deepLinkURL(context))
   }
@@ -324,14 +274,14 @@ private struct FocusLiveActivityStandByView: View {
 
   var body: some View {
     ZStack {
-      FocusLiveActivityPaperBackground(lineSpacing: 22, showsMarginLine: true)
+      FocusLiveActivityPalette.canvas.accessibilityHidden(true)
 
       VStack(spacing: 6) {
         HStack(spacing: 8) {
           FocusLiveActivityStatusLabel(isPaused: context.state.isPaused)
 
           Text(context.state.title)
-            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .font(.system(size: 16, weight: .bold))
             .foregroundStyle(FocusLiveActivityPalette.ink)
             .lineLimit(1)
             .minimumScaleFactor(0.72)
@@ -354,8 +304,8 @@ private struct FocusLiveActivityStandByView: View {
               Spacer()
               Text(context.state.isPaused ? "일시정지됨" : "진행 중")
             }
-            .font(.system(size: 9, weight: .medium, design: .rounded))
-            .foregroundStyle(FocusLiveActivityPalette.ink.opacity(0.58))
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(FocusLiveActivityPalette.muted)
 
             FocusLiveActivityProgressView(context: context)
               .frame(height: 8)
@@ -367,8 +317,7 @@ private struct FocusLiveActivityStandByView: View {
           }
         }
       }
-      .padding(.leading, 34)
-      .padding(.trailing, 14)
+      .padding(.horizontal, 16)
       .padding(.vertical, 10)
     }
     .foregroundStyle(FocusLiveActivityPalette.ink)
@@ -395,8 +344,7 @@ private struct FocusLiveActivityPresentationView: View {
   var body: some View {
     if usesStandByLayout {
       FocusLiveActivityStandByView(context: context)
-        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-        .activityBackgroundTint(FocusLiveActivityPalette.paper)
+        .activityBackgroundTint(FocusLiveActivityPalette.canvas)
         .activitySystemActionForegroundColor(FocusLiveActivityPalette.ink)
         .widgetURL(deepLinkURL(context))
     } else {
@@ -413,7 +361,7 @@ private struct FocusLiveActivityExpandedView: View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 5) {
         Circle()
-          .fill(context.state.isPaused ? FocusLiveActivityPalette.orange : FocusLiveActivityPalette.green)
+          .fill(context.state.isPaused ? FocusLiveActivityPalette.islandMuted : FocusLiveActivityPalette.islandAccent)
           .frame(width: 5, height: 5)
         Text(context.state.isPaused ? "잠시 멈춤" : "집중 중")
           .font(.caption2.weight(.semibold))
@@ -464,8 +412,8 @@ struct FocusLiveActivityWidget: Widget {
                 .font(.title2)
                 .foregroundStyle(
                   context.state.isPaused
-                    ? FocusLiveActivityPalette.orange
-                    : FocusLiveActivityPalette.green
+                    ? FocusLiveActivityPalette.islandMuted
+                    : FocusLiveActivityPalette.islandAccent
                 )
             }
           }
@@ -475,7 +423,7 @@ struct FocusLiveActivityWidget: Widget {
           Link(destination: url) {
             VStack(alignment: .leading, spacing: 7) {
               Rectangle()
-                .fill(FocusLiveActivityPalette.rule.opacity(0.32))
+                .fill(Color.white.opacity(0.18))
                 .frame(height: 1)
 
               HStack {
@@ -486,7 +434,7 @@ struct FocusLiveActivityWidget: Widget {
                 if let targetFocusMinutes = context.state.targetFocusMinutes {
                   Text("목표 \(targetFocusMinutes)분")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(FocusLiveActivityPalette.orange)
+                    .foregroundStyle(FocusLiveActivityPalette.islandAccent)
                 }
               }
             }
@@ -494,7 +442,7 @@ struct FocusLiveActivityWidget: Widget {
         }
       } compactLeading: {
         Link(destination: url) {
-          FocusLiveActivityMark(size: 22)
+          FocusLiveActivityMark(size: 22, compact: true)
         }
         .accessibilityLabel("데일로 열기")
       } compactTrailing: {
@@ -505,8 +453,8 @@ struct FocusLiveActivityWidget: Widget {
             Image(systemName: context.state.isPaused ? "play.fill" : "pause.fill")
               .foregroundStyle(
                 context.state.isPaused
-                  ? FocusLiveActivityPalette.green
-                  : FocusLiveActivityPalette.red
+                  ? FocusLiveActivityPalette.islandAccent
+                  : Color.white
               )
           }
         }
@@ -518,8 +466,8 @@ struct FocusLiveActivityWidget: Widget {
             Image(systemName: context.state.isPaused ? "play.fill" : "pause.fill")
               .foregroundStyle(
                 context.state.isPaused
-                  ? FocusLiveActivityPalette.green
-                  : FocusLiveActivityPalette.red
+                  ? FocusLiveActivityPalette.islandAccent
+                  : Color.white
               )
           }
         }

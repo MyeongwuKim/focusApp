@@ -1,0 +1,46 @@
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("../../assets/fonts/PretendardVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+/* 날짜 구분점, 진행률 슬래시, 0–9만 포함하는 가변 서체 하나를 공유한다. */
+@font-face {
+  font-family: Geist;
+  src: url("../../assets/fonts/GeistNumbersVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  unicode-range: U+002E-0039;
+}
+
+/* Flow 실행 취소 안내는 앱 루트 밖의 body에 마운트된다. */
+:root, .daylo-root, .daylo-thought-notice {
+  --daylo-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --daylo-numbers: Geist, var(--daylo-sans);
+  --daylo-type-date: var(--style-number-weight) clamp(2.75rem,12vw,3rem)/1.08 var(--daylo-numbers);
+  --daylo-type-progress: 600 1.25rem/1.2 var(--daylo-numbers);
+  --daylo-type-page-progress: 500 1rem/1.25 var(--daylo-numbers);
+  --daylo-type-page: var(--style-weight) 1.75rem/1.2 var(--daylo-sans);
+  --daylo-type-brand: 700 2rem/1.5 var(--daylo-sans);
+  --daylo-type-intro: var(--style-weight) 1.625rem/1.3 var(--daylo-sans);
+  --daylo-type-stat: var(--style-weight) 1.65rem/1.5 var(--daylo-sans);
+  --daylo-type-section: var(--style-weight) 1.25rem/1.4 var(--daylo-sans);
+  --daylo-type-heading: var(--style-weight) 1.125rem/1.4 var(--daylo-sans);
+  --daylo-type-task: var(--style-task) clamp(1.0625rem,4.6vw,1.125rem)/1.45 var(--daylo-sans);
+  --daylo-type-editor: 400 clamp(1.0625rem,4.6vw,1.1875rem)/1.6 var(--daylo-sans);
+  --daylo-type-body: var(--style-body) 1rem/1.5 var(--daylo-sans);
+  --daylo-type-menu: 500 .9375rem/1.4 var(--daylo-sans);
+  --daylo-type-label: 400 .875rem/1.4 var(--daylo-sans);
+  --daylo-type-note: 400 .8125rem/1.5 var(--daylo-sans);
+  --daylo-type-caption: 400 .75rem/1.5 var(--daylo-sans);
+  --daylo-weight-medium: 500;
+  --daylo-weight-action: 600;
+  --daylo-weight-heading: var(--style-weight);
+  --daylo-track-date: var(--style-digit-spacing);
+  --daylo-track-number: -.025em;
+  --daylo-track-text: var(--style-tracking);
+  --daylo-track-heading: -.025em;
+}

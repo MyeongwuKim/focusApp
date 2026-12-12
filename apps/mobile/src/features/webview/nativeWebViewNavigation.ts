@@ -28,6 +28,10 @@ function isLoopbackHost(host: string) {
 }
 
 export function resolveHybridApiOrigin() {
+  // Expo 개발 클라이언트가 읽는 .env와 무관하게 시뮬레이터는 같은 Mac의 API로 연결한다.
+  if (__DEV__ && Platform.OS === "ios" && Constants.expoConfig?.extra?.localIosSimulator === true) {
+    return "http://127.0.0.1:4000";
+  }
   const envOrigin = process.env.EXPO_PUBLIC_API_ORIGIN ?? process.env.EXPO_PUBLIC_API_BASE_URL;
   if (envOrigin?.trim()) {
     return envOrigin

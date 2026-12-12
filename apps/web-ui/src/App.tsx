@@ -1,26 +1,30 @@
+import { settingsTitle } from "./features/settings/menu";
+import { FiChevronLeft } from "react-icons/fi";
+import { DayloHomeRootPage } from "./pages/DayloHomeRootPage";
+import { ThinkingSpaceRoutePage } from "./pages/ThinkingSpaceRoutePage";
+import { DayloPopMenu } from "./features/daylo/DayloPopMenu";
+import { DayloCalendarPage } from "./features/daylo/DayloCalendarPage";
+import { DayloActivityPage } from "./features/daylo/DayloActivityPage";
+import { captureAuthSession, getAuthSessionGeneration, isCurrentAuthSession } from "./api/authSession";
+import { fetchDailyLogByDate } from "./api/dailyLogApi";
+import { ROUTE_LABEL } from "./routes/route-config";
+import "./features/daylo/daylo.css";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { DateTodosRoutePage } from "./pages/DateTodosRoutePage";
-import { TodayTasksRootPage } from "./pages/TodayTasksRootPage";
-import { NativePaperWeatherLayer } from "./features/weather/components/NativePaperWeatherLayer";
 import { LoginPage } from "./pages/LoginPage";
-import { DrawerMenu } from "./components/DrawerMenu";
-import { PageHeader } from "./components/PageHeader";
 import { Toast } from "./components/Toast";
 import { ConfirmModal } from "./components/ConfirmModal";
 import { ActionSheet } from "./components/ActionSheet";
 import { BackendConnectionBanner } from "./components/BackendConnectionBanner";
 import { AppNavigationProvider } from "./providers/AppNavigationProvider";
-import { confirm, toast, useAppStore, useWeatherStore } from "./stores";
+import { confirm, useAppStore, useAuthStore, useWeatherStore } from "./stores";
 import type { RouteKey } from "./routes/types";
-import { CALENDAR_DATE_TASKS_PATH } from "./routes/route-config";
 import {
   getNotificationPermissionStatus,
 } from "./utils/notifications";
 import {
-  getLocationPermissionStatus,
+  prepareDayloHaptics,
   getNativeExpoPushToken,
   ackNativeFocusLiveActivityControlEvent,
-  requestNativeWeatherSnapshot,
   syncNativeAuthState,
   syncNativeTodoView,
   syncNativeWeatherSettings,
@@ -35,7 +39,6 @@ import {
   syncExternalDailyLogPayload,
   type DailyLogDetailPayload,
 } from "./queries";
-import { fetchMotivationMessage } from "./api/motivationMessageApi";
 import { getApiOrigin } from "./api/graphqlEndpoint";
 import { useOverlayRouteNavigation } from "./hooks/useOverlayRouteNavigation";
 import { useAuthSessionGuard } from "./hooks/useAuthSessionGuard";
@@ -43,17 +46,18 @@ import { isNativeWebViewRuntime } from "./utils/runtimeEnvironment";
 import { formatDateKey } from "./utils/holidays";
 import { RoutePageFallback } from "./components/route-loading/RoutePageFallback";
 import {
-  LazyCalendarRootPage,
+  LazyLaterPage,
   LazyMemoArchiveRoutePage,
-  LazyRoutineRoutePage,
   LazySettingsPage,
-  LazyStatsRoutePage,
-  LazyTaskManagementRoutePage,
 } from "./routes/lazy-route-pages";
 
 const SETTINGS_GUIDE_PROMPTED_KEY_PREFIX = "focus-settings-guide-prompted-v1";
-const LOGIN_MOTIVATION_GC_TIME_MS = 1000 * 60 * 5;
-const LOGIN_MOTIVATION_QUERY_KEY = ["motivation-message-v3"] as const;
+
+// 시트·Pop의 자동 포커스가 터치 직후 버튼 테두리를 남기지 않도록 입력 방식을 구분한다.
+const focusHandlers = {
+  onPointerDownCapture: (event: React.PointerEvent<HTMLElement>) => { event.currentTarget.dataset.pointer = "true"; },
+  onKeyDownCapture: (event: React.KeyboardEvent<HTMLElement>) => { delete event.currentTarget.dataset.pointer; },
+};
 
 function hasSeenSettingsGuidePrompt(userId: string) {
   if (typeof window === "undefined" || !userId) {
@@ -76,20 +80,6 @@ function markSettingsGuidePromptSeen(userId: string) {
     // ignore local storage failures
   }
 }
-
-function getAuthCacheKey(token: string) {
-  let hash = 0;
-  for (let index = 0; index < token.length; index += 1) {
-    hash = (hash * 31 + token.charCodeAt(index)) | 0;
-  }
-  return `auth-${Math.abs(hash)}`;
-}
-
-type NativeWeatherSnapshotPayload = {
-  temperature?: number;
-  weatherCode?: number;
-  isDay?: number;
-};
 
 function readUnknownRecord(value: unknown) {
   if (!value || typeof value !== "object") {
@@ -164,13 +154,13 @@ function App() {
     overlayRenderEntries,
     overlaySwipeState,
     isOverlayEntering,
-    shouldRevealMainRouteBackdrop,
     getOverlayEntryStyle,
     getOverlayTouchHandlers,
   } = useOverlayRouteNavigation({ openMenu, closeMenu });
   const goSettings = navigationActions.goSettings;
   const {
     authToken,
+    isSessionVerified,
     isLoggedIn,
     isAuthCallbackRoute,
     hasAuthSessionScopeMismatch,
@@ -181,101 +171,38 @@ function App() {
     activeRoute,
     mainRoutePath,
   });
-  const hasShownLoginMotivationThisLaunchRef = useRef(false);
   const syncedNotificationAuthTokenRef = useRef<string | null>(null);
-  const weatherEnabled = useWeatherStore((state) => state.weatherEnabled);
   const weatherMood = useWeatherStore((state) => state.weatherMood);
   const weatherParticleClarity = useWeatherStore((state) => state.weatherParticleClarity);
   const selectedDateKey = useAppStore((state) => state.selectedDateKey);
+  // 이전 앱의 날짜·알림 링크에서도 선택한 날짜와 집중 대상을 유지한다.
+  useEffect(() => {
+    if (!isLoggedIn || isAuthCallbackRoute || hasAuthSessionScopeMismatch) return;
+    const params = new URLSearchParams(locationSearch);
+    const legacyDate = locationPathname.startsWith("/date-tasks/");
+    const calendarSheet = activeRoute === "calendar" && params.get("sheet") === "1";
+    if (!legacyDate && !calendarSheet && activeRoute !== "tasks" && activeRoute !== "routine") return;
+    params.delete("sheet");
+    if (!params.has("date")) params.set("date", formatDateKey(new Date()));
+    const target = locationPathname === "/date-tasks/memo" ? "/memo" : "/date-tasks";
+    navigationActions.goPage(target, { query: Object.fromEntries(params), replace: true });
+  }, [activeRoute, locationPathname, locationSearch, navigationActions, isLoggedIn, isAuthCallbackRoute, hasAuthSessionScopeMismatch]);
 
   useEffect(() => {
-    if (!authToken) {
-      hasShownLoginMotivationThisLaunchRef.current = false;
-      return;
-    }
+    if (isLoggedIn) void prepareDayloHaptics();
+  }, [isLoggedIn]);
 
-    if (hasAuthSessionScopeMismatch) {
-      return;
-    }
-
-    if (hasShownLoginMotivationThisLaunchRef.current) {
-      return;
-    }
-
-    hasShownLoginMotivationThisLaunchRef.current = true;
-
-    let cancelled = false;
-    const todayDateKey = formatDateKey(new Date());
-
-    void queryClient
-      .fetchQuery({
-        queryKey: [...LOGIN_MOTIVATION_QUERY_KEY, getAuthCacheKey(authToken), todayDateKey],
-        staleTime: 0,
-        gcTime: LOGIN_MOTIVATION_GC_TIME_MS,
-        queryFn: () => fetchMotivationMessage({ dateKey: todayDateKey }),
-      })
-      .then((result) => {
-        if (cancelled) {
-          return;
-        }
-
-        toast.show({
-          type: "positive",
-          title: "지금 필요한 한마디",
-          message: result.message,
-          duration: 4200,
-        });
-      })
-      .catch(() => {
-        // 로그인 경험을 방해하지 않도록 조용히 실패 처리
-        hasShownLoginMotivationThisLaunchRef.current = false;
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authToken, hasAuthSessionScopeMismatch]);
-
+  const nativeSessionSynced = useRef(false);
   useEffect(() => {
-    let cancelled = false;
-
-    const syncWeatherVisibilityByLocationPermission = async () => {
-      try {
-        const status = await getLocationPermissionStatus();
-        if (cancelled) {
-          return;
-        }
-
-        if (!status.granted) {
-          useWeatherStore.getState().setWeather(null);
-          return;
-        }
-
-        requestNativeWeatherSnapshot();
-      } catch (error) {
-        console.warn("Failed to sync weather visibility with location permission:", error);
-      }
-    };
-
-    void syncWeatherVisibilityByLocationPermission();
-    const handleFocus = () => {
-      void syncWeatherVisibilityByLocationPermission();
-    };
-    window.addEventListener("focus", handleFocus);
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", handleFocus);
-    };
-  }, []);
-
-  useEffect(() => {
+    // 콜드 시작에서는 검증을 기다리고, 계정 교체 중이면 이전 Native 자격부터 해제한다.
+    if (isLoggedIn && !isSessionVerified && !nativeSessionSynced.current) return;
+    nativeSessionSynced.current = isSessionVerified;
     syncNativeAuthState({
-      loggedIn: isLoggedIn,
-      token: authToken,
+      loggedIn: isSessionVerified,
+      token: isSessionVerified ? authToken : null,
       apiOrigin: getApiOrigin(),
     });
-  }, [authToken, isLoggedIn]);
+  }, [authToken, isLoggedIn, isSessionVerified]);
 
   useEffect(() => {
     const context = resolveTodayTodoViewContext({
@@ -345,47 +272,11 @@ function App() {
 
   useEffect(() => {
     syncNativeWeatherSettings({
-      enabled: weatherEnabled,
+      enabled: false,
       mood: weatherMood,
       particleClarity: weatherParticleClarity,
     });
-  }, [weatherEnabled, weatherMood, weatherParticleClarity]);
-
-  useEffect(() => {
-    const handleNativeWeatherSnapshot = (event: Event) => {
-      const customEvent = event as CustomEvent<{
-        type?: string;
-        payload?: NativeWeatherSnapshotPayload;
-      }>;
-      const detail = customEvent.detail;
-      if (detail?.type !== "RN_WEATHER_SNAPSHOT") {
-        return;
-      }
-
-      const payload = detail.payload;
-      if (
-        !payload ||
-        typeof payload.temperature !== "number" ||
-        typeof payload.weatherCode !== "number" ||
-        typeof payload.isDay !== "number"
-      ) {
-        useWeatherStore.getState().setWeather(null);
-        return;
-      }
-
-      useWeatherStore.getState().setWeather({
-        temperature: payload.temperature,
-        weatherCode: payload.weatherCode,
-        isDay: payload.isDay,
-      });
-    };
-
-    window.addEventListener("focus-hybrid-native-bridge", handleNativeWeatherSnapshot as EventListener);
-
-    return () => {
-      window.removeEventListener("focus-hybrid-native-bridge", handleNativeWeatherSnapshot as EventListener);
-    };
-  }, []);
+  }, [weatherMood, weatherParticleClarity]);
 
   useEffect(() => {
     const handleNativeFocusLiveActivityEvent = (event: Event) => {
@@ -423,43 +314,28 @@ function App() {
         return;
       }
 
+      // Native queued event에는 현재 계정 소유권과 revision이 없으므로 포함된 DailyLog를 캐시에 넣지 않는다.
+      // 이벤트는 해당 날짜를 현재 서버 세션으로 재조회하라는 신호로만 사용한다.
       const eventId = readUnknownString(payload.id);
       const dailyLog = payload.dailyLog;
-      if (isNativeDailyLogPayload(dailyLog)) {
-        void syncExternalDailyLogPayload(queryClient, dailyLog, { syncMonthCache: true })
-          .then(() => {
-            if (eventId) {
-              ackNativeFocusLiveActivityControlEvent(eventId);
-            }
-          })
-          .catch((error: unknown) => {
-            console.error("Live Activity 할일 상태 동기화 실패", error);
-          });
-        return;
-      }
+      const reconcileDate = dateKey || (isNativeDailyLogPayload(dailyLog) ? dailyLog.dateKey : "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(reconcileDate) || !useAuthStore.getState().token) return;
+      const session = captureAuthSession();
+      const queryKey = dailyLogByDateQueryKey(reconcileDate);
+      void (async () => {
+        try {
+          await queryClient.cancelQueries({queryKey, exact:true});
+          if (!isCurrentAuthSession(session)) return;
+          const latest = await queryClient.fetchQuery({queryKey,queryFn:()=>fetchDailyLogByDate(reconcileDate),staleTime:0});
+          if (!isCurrentAuthSession(session)) return;
+          if (latest) await syncExternalDailyLogPayload(queryClient,latest,{syncMonthCache:true});
+          if (!isCurrentAuthSession(session)) return;
+          if (eventId) ackNativeFocusLiveActivityControlEvent(eventId);
+        } catch {
+          // ACK하지 않으면 기존 Native bridge가 다음 동기화 때 이벤트를 다시 전달할 수 있다.
+        }
+      })();
 
-      if (!dateKey) {
-        return;
-      }
-
-      void queryClient.invalidateQueries({
-        queryKey: dailyLogByDateQueryKey(dateKey),
-        exact: true,
-        refetchType: "active",
-      });
-      void queryClient.invalidateQueries({
-        queryKey: statsDailyDetailQueryKey(dateKey),
-        exact: true,
-        refetchType: "active",
-      });
-      void queryClient.invalidateQueries({
-        queryKey: dailyLogsByMonthQueryKey(dateKey.slice(0, 7)),
-        exact: false,
-        refetchType: "active",
-      });
-      if (eventId) {
-        ackNativeFocusLiveActivityControlEvent(eventId);
-      }
     };
 
     window.addEventListener(
@@ -476,7 +352,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!isLoggedIn || !authToken) {
+    if (!isSessionVerified || !authToken || isAuthCallbackRoute) {
       syncedNotificationAuthTokenRef.current = null;
       return;
     }
@@ -503,9 +379,9 @@ function App() {
             isNativeWebViewRuntime() && !hasSeenSettingsGuidePrompt(currentSettings.userId);
           if (shouldPromptSettingsGuide) {
             const result = await confirm({
-              title: "알림/위치 설정을 확인해볼까요?",
+              title: "알림 설정을 확인해볼까요?",
               message:
-                "리마인드 알림과 위치(날씨) 기능은 설정 페이지에서 한 번에 조정할 수 있어요. 지금 바로 이동할까요?",
+                "리마인드 알림은 설정에서 조정할 수 있어요. 지금 바로 이동할까요?",
               closeOnBackdrop: false,
               buttons: [
                 { label: "다음에", value: "later" },
@@ -561,50 +437,37 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [authToken, goSettings, isLoggedIn]);
+  }, [authToken, goSettings, isSessionVerified, isAuthCallbackRoute]);
 
   const renderOverlayBody = (
     route: RouteKey,
     options?: {
       forcedPathname?: string;
       forcedSearch?: string;
-      isActive?: boolean;
     }
   ) => {
     switch (route) {
       case "settings":
         return <LazySettingsPage forcedPathname={options?.forcedPathname} />;
       case "routine":
-        return <LazyRoutineRoutePage forcedPathname={options?.forcedPathname} />;
       case "dateTasks":
-        return (
-          <DateTodosRoutePage
-            forcedPathname={options?.forcedPathname}
-            forcedSearch={options?.forcedSearch}
-            isActive={options?.isActive ?? true}
-            appearance={
-              options?.forcedPathname === CALENDAR_DATE_TASKS_PATH ? "sketchbook" : "default"
-            }
-          />
-        );
       case "tasks":
-        return (
-          <LazyTaskManagementRoutePage
-            forcedPathname={options?.forcedPathname}
-            forcedSearch={options?.forcedSearch}
-            isActive={options?.isActive ?? true}
-          />
-        );
+        return null;
       case "stats":
-        return <LazyStatsRoutePage forcedSearch={options?.forcedSearch} />;
+        return <DayloActivityPage forcedSearch={options?.forcedSearch} />;
+      case "later":
+        return <LazyLaterPage />;
       case "memo":
         return <LazyMemoArchiveRoutePage />;
-      case "calendar":
-        return (
-          <LazyCalendarRootPage
-            showHeader={false}
-          />
-        );
+      case "thinking": {
+        const params = new URLSearchParams(options?.forcedSearch);
+        return <ThinkingSpaceRoutePage key={params.toString()} dateKey={params.get("date") ?? formatDateKey(new Date())} pageId={params.get("page")} />;
+      }
+      case "calendar": {
+        const params = new URLSearchParams(options?.forcedSearch);
+        if (params.get("sheet") === "1") return null;
+        return <DayloCalendarPage selectedDate={params.get("date") ?? formatDateKey(new Date())} />;
+      }
       default: {
         const _exhaustive: never = route;
         return _exhaustive;
@@ -612,7 +475,7 @@ function App() {
     }
   };
 
-  if (!isLoggedIn && !isAuthCallbackRoute) {
+  if ((!isLoggedIn || hasAuthSessionScopeMismatch) && !isAuthCallbackRoute) {
     return (
       <>
         <LoginPage />
@@ -624,9 +487,9 @@ function App() {
   if (isAuthCallbackRoute) {
     return (
       <>
-        <main className="app-root bg-gradient-to-b from-base-200 via-base-100 to-base-200">
-          <section className="app-shell mx-auto flex h-full w-full items-center justify-center border border-base-300 bg-base-100/95">
-            <p className="text-sm text-base-content/70">로그인 처리 중...</p>
+        <main className="app-root daylo-root" {...focusHandlers}>
+          <section className="app-shell daylo-shell">
+            <p className="daylo-state" role="status">로그인 처리 중...</p>
           </section>
         </main>
         <Toast />
@@ -634,63 +497,72 @@ function App() {
     );
   }
 
+  if (!isSessionVerified) {
+    return (
+      <main className="app-root daylo-root" {...focusHandlers}>
+        <section className="app-shell daylo-shell">
+          {backendBootState === "error" ? (
+            <div className="daylo-state">
+              <p role="alert">{backendBootError ?? "로그인 정보를 확인할 수 없어요."}</p>
+              <button className="btn btn-primary" onClick={retryBackendBoot}>다시 시도</button>
+              <button className="btn btn-ghost" onClick={() => useAuthStore.getState().clearAuth()}>다시 로그인</button>
+            </div>
+          ) : (
+            <p className="daylo-state" role="status">로그인 확인 중...</p>
+          )}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <AppNavigationProvider value={navigationActions}>
-      <main className="app-root bg-gradient-to-b from-base-200 via-base-100 to-base-200">
+      <main className="app-root daylo-root" {...focusHandlers}>
         <BackendConnectionBanner
           state={backendBootState}
           errorMessage={backendBootError}
           onRetry={retryBackendBoot}
         />
 
-        <section className="app-shell mx-auto relative flex h-full w-full flex-col overflow-hidden border border-base-300 bg-base-100/95 shadow-xl backdrop-blur">
-          <TodayTasksRootPage
-            isActive={!overlayRoute || shouldRevealMainRouteBackdrop}
-            search={locationSearch}
-          />
+        <section key={getAuthSessionGeneration()} className="app-shell daylo-shell">
+          <div className="daylo-home-wrap" inert={Boolean(overlayRoute) || isDrawerOpen}>
+            <DayloHomeRootPage isActive={!overlayRoute && !isDrawerOpen} search={locationSearch} />
+          </div>
 
           {overlayCurrentEntry ? (
             <>
               {overlayRenderEntries.map((entry) => {
                 const isActiveEntry = entry.stackIndex === overlayCurrentEntry.stackIndex;
-                const isCalendarDateTasksEntry =
-                  entry.route === "dateTasks" && entry.pathname === CALENDAR_DATE_TASKS_PATH;
-                const isSavedTasksEntry =
-                  entry.route === "dateTasks" && entry.pathname === "/date-tasks/add";
-
+                if (overlayCurrentEntry.route === "thinking" && !isActiveEntry) return null;
+                if (entry.route === "thinking") {
+                  return isActiveEntry ? renderOverlayBody(entry.route, { forcedSearch: entry.search }) : null;
+                }
+                const calendarSheet = entry.route === "calendar";
+                if (entry.route === "dateTasks" || entry.route === "routine" || entry.route === "tasks") return null;
                 return (
-	                  <div
-	                    key={entry.stackIndex}
-	                    aria-hidden={!isActiveEntry}
-	                    className={[
-	                      "absolute inset-0 flex flex-col px-1.5 py-1.5",
-	                      entry.route === "calendar"
-	                        ? "sketchbook-page sketchbook-page--calendar"
-	                        : isCalendarDateTasksEntry || isSavedTasksEntry
-	                          ? "sketchbook-page sketchbook-page--tasks"
-	                          : "sketchbook-secondary-overlay",
-	                      isActiveEntry ? "z-20 backdrop-blur-sm" : "z-10 pointer-events-none",
-	                      isActiveEntry && isOverlayEntering && overlaySwipeState === "idle" ? "overlay-enter" : "",
-	                    ]
-	                      .filter(Boolean)
-	                      .join(" ")}
-	                    style={getOverlayEntryStyle(isActiveEntry)}
-	                    {...getOverlayTouchHandlers(entry, isActiveEntry)}
-	                  >
-                    {entry.route === "calendar" || isCalendarDateTasksEntry || isSavedTasksEntry ? (
-                      <NativePaperWeatherLayer />
-                    ) : null}
-                    <PageHeader
-                      route={entry.route}
-                      forcedPathname={entry.pathname}
-                      forcedSearch={entry.search}
-                      onBack={
-                        isCalendarDateTasksEntry
-                          ? () => navigationActions.goBack({ animated: true })
-                          : undefined
-                      }
-                    />
-                    <div className="sketchbook-secondary-content relative min-h-0 flex flex-1 flex-col overflow-hidden">
+                  <div
+                    key={entry.stackIndex}
+                    aria-hidden={!isActiveEntry}
+                    inert={!isActiveEntry}
+                    className={[
+                      "daylo-overlay",
+                      calendarSheet ? "daylo-calendar-overlay" : "",
+                      isActiveEntry ? "daylo-overlay-active" : "daylo-overlay-inactive",
+                      isActiveEntry && !calendarSheet && isOverlayEntering && overlaySwipeState === "idle" ? "overlay-enter" : "",
+                    ].join(" ")}
+                    style={getOverlayEntryStyle(isActiveEntry)}
+                    {...getOverlayTouchHandlers(entry, isActiveEntry)}
+                  >
+                    {!calendarSheet && (
+                      <header className="daylo-overlay-header">
+                        <button type="button" className="daylo-icon-button" aria-label="뒤로 가기" onClick={() => navigationActions.goBack()}>
+                          <FiChevronLeft />
+                        </button>
+                        <h1>{entry.route === "memo" ? "생각 보관함" : entry.route === "stats" ? "활동 기록" : entry.route === "settings" ? settingsTitle(entry.pathname) : ROUTE_LABEL[entry.route]}</h1>
+                        <span />
+                      </header>
+                    )}
+                    <div className="daylo-overlay-body">
                       <Suspense
                         fallback={
                           <RoutePageFallback
@@ -702,7 +574,6 @@ function App() {
                         {renderOverlayBody(entry.route, {
                           forcedPathname: entry.pathname,
                           forcedSearch: entry.search,
-                          isActive: isActiveEntry,
                         })}
                       </Suspense>
                     </div>
@@ -711,9 +582,9 @@ function App() {
               })}
             </>
           ) : null}
+          {!overlayRoute && <DayloPopMenu open={isDrawerOpen} dateSearch={locationSearch}/> }
         </section>
 
-        <DrawerMenu isOpen={isDrawerOpen} />
         <Toast />
         <ConfirmModal />
         <ActionSheet />

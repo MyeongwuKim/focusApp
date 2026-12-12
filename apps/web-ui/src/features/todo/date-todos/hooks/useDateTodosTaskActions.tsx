@@ -1,3 +1,5 @@
+import { readTimerDefaults } from "../../../settings/timerDefaults";
+import { captureAuthSession, isCurrentAuthSession } from "../../../../api/authSession";
 import { useRef, type MutableRefObject } from "react";
 import { FiCheckCircle, FiClock, FiRotateCcw, FiTarget, FiTrash2 } from "react-icons/fi";
 import { actionSheet, confirm, toast } from "../../../../stores";
@@ -72,7 +74,7 @@ function buildFocusLiveActivityPayload(
  * 서버가 반환한 할 일 상태를 iOS 실시간 현황에 반영한다.
  * 진행 중이거나 일시정지된 할 일은 같은 카드를 갱신하고, 삭제·완료된 할 일만 카드를 종료한다.
  */
-function syncNativeFocusLiveActivityFromLog(
+export function syncNativeFocusLiveActivityFromLog(
   dateKey: string,
   nextLog: DailyLogWithTodos,
   taskId: string
@@ -203,6 +205,7 @@ export function useDateTodosTaskActions({
       }
     }
 
+    const actionSession = captureAuthSession();
     const actionLockKey = `${dateKey}:${taskId}`;
     if (pendingTaskActionKeyRef.current) {
       return;
@@ -225,6 +228,7 @@ export function useDateTodosTaskActions({
       runLockedTaskAction(async () => {
         try {
           const nextLog = await pauseTodo({ dateKey, todoId: taskId });
+          if (!isCurrentAuthSession(actionSession)) return;
           applyDailyLog(nextLog);
           syncNativeFocusLiveActivityFromLog(dateKey, nextLog, taskId);
         } catch (error) {
@@ -251,9 +255,11 @@ export function useDateTodosTaskActions({
 
           if (isRestActive) {
             await stopRestSessionRef.current({ dateKey });
+            if (!isCurrentAuthSession(actionSession)) return;
             setActiveRestDurationMin(null);
           }
           const nextLog = await startTodo({ dateKey, todoId: taskId });
+          if (!isCurrentAuthSession(actionSession)) return;
           applyDailyLog(nextLog);
           syncNativeFocusLiveActivityFromLog(dateKey, nextLog, taskId);
           return;
@@ -273,9 +279,11 @@ export function useDateTodosTaskActions({
 
           if (isRestActive) {
             await stopRestSessionRef.current({ dateKey });
+            if (!isCurrentAuthSession(actionSession)) return;
             setActiveRestDurationMin(null);
           }
           const nextLog = await resumeTodo({ dateKey, todoId: taskId });
+          if (!isCurrentAuthSession(actionSession)) return;
           applyDailyLog(nextLog);
           syncNativeFocusLiveActivityFromLog(dateKey, nextLog, taskId);
           return;
@@ -283,6 +291,7 @@ export function useDateTodosTaskActions({
 
         if (action === "complete") {
           const nextLog = await completeTodo({ dateKey, todoId: taskId });
+          if (!isCurrentAuthSession(actionSession)) return;
           cancelNativeTodoNotifications({ dateKey, todoId: taskId });
           applyDailyLog(nextLog);
           endNativeFocusLiveActivity({ dateKey, todoId: taskId });
@@ -297,6 +306,41 @@ export function useDateTodosTaskActions({
         toast.show({ type: "error", title: "업데이트 실패", message, duration: 2200 });
       }
     });
+  };
+
+  /** Daylo 체크박스는 집중 기록 입력 모달 없이 완료를 확정하고, 서버 성공 여부를 Flip에 전달한다. */
+  const toggleDayloTaskDone = async (taskId: string): Promise<boolean> => {
+    if (!dateKey || pendingTaskActionKeyRef.current) return false;
+    const target = items.find((item) => item.id === taskId);
+    if (!target) return false;
+    const actionSession = captureAuthSession();
+    const lock = `${dateKey}:${taskId}`;
+    pendingTaskActionKeyRef.current = lock;
+    try {
+      if (target.status === "done") {
+        if (target.completedDurationMs || target.accumulatedMs) {
+          const result = await confirm({ title: "완료를 취소할까요?", message: "기존 할 일 초기화 규칙에 따라 이 항목의 집중 기록도 초기화돼요.", buttons: [{label: "취소", value: "cancel"}, {label: "초기화", value: "reset", tone: "danger"}] });
+          if (result !== "reset") return false;
+        }
+        if (!isCurrentAuthSession(actionSession)) return false;
+        const nextLog=await resetTodo({dateKey, todoId: taskId});
+        if (!isCurrentAuthSession(actionSession)) return false;
+        applyDailyLog(nextLog);
+        endNativeFocusLiveActivity({dateKey, todoId: taskId});
+      } else {
+        const nextLog=await completeTodo({dateKey, todoId: taskId});
+        if (!isCurrentAuthSession(actionSession)) return false;
+        applyDailyLog(nextLog);
+        cancelNativeTodoNotifications({dateKey, todoId: taskId});
+        endNativeFocusLiveActivity({dateKey, todoId: taskId});
+      }
+      return true;
+    } catch (error) {
+      toast.error(getUserFacingErrorMessage(error, "할 일 상태를 바꾸지 못했어요."));
+      return false;
+    } finally {
+      if (pendingTaskActionKeyRef.current === lock) pendingTaskActionKeyRef.current = null;
+    }
   };
 
   const handleEditActualFocus = (taskId: string) => {
@@ -429,7 +473,7 @@ export function useDateTodosTaskActions({
 
     setEditingTargetFocus({
       taskId,
-      initialMinutes: Math.max(target.targetFocusMinutes ?? 1, 1),
+      initialMinutes: Math.max(target.targetFocusMinutes ?? readTimerDefaults().focus ?? 1, 1),
     });
   };
 
@@ -902,6 +946,7 @@ export function useDateTodosTaskActions({
 
   return {
     handleDateTaskAction,
+    toggleDayloTaskDone,
     handleEditTargetFocus,
     handleSaveActualFocus,
     handleSaveTargetFocus,
