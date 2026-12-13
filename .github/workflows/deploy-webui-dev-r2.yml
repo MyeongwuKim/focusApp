@@ -6,6 +6,7 @@ on:
       - develop
     paths:
       - "apps/web-ui/**"
+      - "scripts/next-webui-version.mjs"
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-webui-dev-r2.yml"
@@ -54,35 +55,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          LATEST_MANIFEST_URL="${R2_PUBLIC_BASE_URL}/latest/manifest.json"
-          LATEST_JSON="$(curl -fsSL "$LATEST_MANIFEST_URL" || true)"
-
-          NEXT_VERSION="$(LATEST_JSON="$LATEST_JSON" node - <<'NODE'
-          const raw = process.env.LATEST_JSON?.trim() ?? "";
-
-          const fallback = "1.0.0";
-          if (!raw) {
-            process.stdout.write(fallback);
-            process.exit(0);
-          }
-
-          try {
-            const parsed = JSON.parse(raw);
-            const version = String(parsed?.version ?? "").trim();
-            const matched = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-            if (!matched) {
-              process.stdout.write(fallback);
-              process.exit(0);
-            }
-            const major = Number(matched[1]);
-            const minor = Number(matched[2]);
-            const patch = Number(matched[3]);
-            process.stdout.write(`${major}.${minor}.${patch + 1}`);
-          } catch {
-            process.stdout.write(fallback);
-          }
-          NODE
-          )"
+          RELEASES="$RUNNER_TEMP/webui-releases.json"
+          aws s3api list-objects-v2 \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --bucket "$R2_BUCKET_NAME" --prefix releases/ --delimiter / \
+            --output json > "$RELEASES"
+          NEXT_VERSION="$(node scripts/next-webui-version.mjs dev "$RELEASES")"
 
           echo "next_version=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
           echo "Next version: $NEXT_VERSION"
