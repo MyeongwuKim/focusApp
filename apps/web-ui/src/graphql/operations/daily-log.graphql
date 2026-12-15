@@ -14,11 +14,14 @@ fragment DailyLogTodoFields on TodoItem {
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks { id title done completedAt }
 }
 
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -37,6 +40,7 @@ query DailyLogsByMonth($monthKey: String!) {
     doneCount
     previewTodos
     revision
+    stoppedFocusSeconds
     restAccumulatedSeconds
     restStartedAt
     pages { id order createdAt todoCount doneCount }
@@ -191,6 +195,22 @@ mutation StartRestSession($input: RestSessionInput!) {
 
 mutation StopRestSession($input: RestSessionInput!) {
   stopRestSession(input: $input) {
+    ...DailyLogDetailFields
+  }
+}
+
+mutation SuggestTodoBreakdown($input: SuggestTodoBreakdownInput!) {
+  suggestTodoBreakdown(input: $input)
+}
+
+mutation ApplyTodoBreakdown($input: ApplyTodoBreakdownInput!) {
+  applyTodoBreakdown(input: $input) {
+    ...DailyLogDetailFields
+  }
+}
+
+mutation SetTodoSubtaskDone($input: SetTodoSubtaskDoneInput!) {
+  setTodoSubtaskDone(input: $input) {
     ...DailyLogDetailFields
   }
 }

@@ -261,6 +261,7 @@ async function installGraphqlMock(page: Page, state: MockGraphqlState, options?:
     const query = body?.query ?? "";
     const variables = body?.variables ?? {};
 
+    if (query.includes("query DayloExecution")) return route.fulfill({ json: { data: { activeFlow: null, activeTimer: null } } });
     if (query.includes("query Me")) {
       const mode = meSequence.length > 0 ? meSequence.shift() ?? "success" : "success";
 
@@ -717,7 +718,7 @@ test.describe("core app flow", () => {
       json: { message: "테스트 안내", ttlSeconds: 60 },
     }));
     await page.goto(`/#/date-tasks?date=${todayKey}`);
-    const recoverButton = page.getByRole("button", { name: "집중 재개", exact: true });
+    const recoverButton = page.getByRole("button", { name: "E2E 할일 집중 재개", exact: true });
     await expect(recoverButton).toBeVisible();
 
     const sendRunningSnapshot = () => page.evaluate(({ dateKey, todoId }) => {
@@ -744,7 +745,7 @@ test.describe("core app flow", () => {
     const resumedResponse = page.waitForResponse(isDailyLogResponse, { timeout: 3000 });
     await sendRunningSnapshot();
     await resumedResponse;
-    await expect(page.getByRole("button", { name: "집중 일시정지", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "E2E 할일 집중 일시정지", exact: true })).toBeVisible();
   });
 
   test("Live Activity 결과를 반영한 뒤 늦은 복귀 조회가 할일을 진행 중으로 되돌리지 않음", async ({ page }) => {
@@ -754,7 +755,7 @@ test.describe("core app flow", () => {
       json: { message: "테스트 안내", ttlSeconds: 60 },
     }));
     await page.goto(`/#/date-tasks?date=${todayKey}`);
-    await expect(page.getByRole("button", { name: "집중 일시정지", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "E2E 할일 집중 일시정지", exact: true })).toBeVisible();
 
     let releaseRefetch!: () => void;
     const refetchGate = new Promise<void>((resolve) => { releaseRefetch = resolve; });
@@ -806,7 +807,7 @@ test.describe("core app flow", () => {
         }));
       }, pausedLog);
 
-      const resumeButton = page.getByRole("button", { name: "집중 재개", exact: true });
+      const resumeButton = page.getByRole("button", { name: "E2E 할일 집중 재개", exact: true });
       await expect(resumeButton).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-focus-control-acknowledged", "pause-e2e");
 

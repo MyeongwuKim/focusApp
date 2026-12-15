@@ -47,7 +47,7 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     const text = phrases.join(". ");
     const { id } = await repo.create(auth, input(text));
     const service = new ThoughtService(repo, async () => phrases.map(title => ({
-      title, start: text.indexOf(title), end: text.indexOf(title) + title.length,
+      title, suggestBreakdown: title === "파리 여행 가기", start: text.indexOf(title), end: text.indexOf(title) + title.length,
       classification: "action" as const, dateKey: day, scheduledStartAt: null,
     })));
     await service.convert(auth, id, false, true, true);
@@ -67,6 +67,8 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     const [one, two] = await Promise.all([repo.resolveLater(auth, move), repo.resolveLater(auth, move)]);
     expect(one).toMatchObject({ status: "created", dateKey: nextDay });
     expect(two).toEqual(one);
+    const moved = await prisma.dailyLog.findFirstOrThrow({ where: { userId: auth.userId, dateKey: nextDay } });
+    expect(moved.todos[0].suggestBreakdown).toBe(true);
     const original = recordView(await repo.get(auth.userId, id));
     expect(original.results.filter(item => item.status === "created")).toHaveLength(1);
     const archive = await repo.archive(auth.userId, 10);
@@ -103,6 +105,8 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     expect(await repo.resolveLater(auth, pick)).toEqual(placed);
     expect(await repo.resolveLater(auth, { ...pick, useSuggestion: false })).toEqual({ status: "unavailable" });
     expect((await repo.linkedTodos(auth.userId, id))[1].currentTitle).toBe(title);
+    const moved = await prisma.dailyLog.findFirstOrThrow({ where: { userId: auth.userId, dateKey: nextDay } });
+    expect(moved.todos[0].suggestBreakdown).toBe(false);
     await expect(repo.suggestLater(auth, id, second, async () => { throw new Error("private"); }))
       .rejects.toThrow("LATER_AI_FAILED");
     expect((await repo.listLater(auth.userId)).items[0]).toMatchObject({ title: "빵 굽기", suggestion: null });
@@ -147,6 +151,7 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     const service = new ThoughtService(repo, async () => phrases.map((phrase, i) => ({
       title: ["밥 먹기", "포트폴리오 만들기", "파리 여행 가기"][i],
       start: text.indexOf(phrase), end: text.indexOf(phrase) + phrase.length,
+      suggestBreakdown: i === 1,
       classification: "action" as const, dateKey: i === 1 ? nextDay : day,
       explicitDate: i === 1 ? nextDay : null, explicitTime: i === 1 ? "15:00" : null,
       scheduledStartAt: i === 1 ? new Date("2026-12-12T06:00:00Z") : null,
@@ -163,6 +168,8 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     const result = await repo.confirm(auth, id, [day, moved, "later"]);
     expect(await repo.confirm(auth, id, [day, nextDay, day])).toEqual(result);
     expect(recordView(result).affectedDates).toEqual([day, moved]);
+    const saved = await prisma.dailyLog.findFirstOrThrow({ where: { userId: auth.userId, dateKey: moved } });
+    expect(saved.todos[0]).toMatchObject({ content: "포트폴리오 만들기", suggestBreakdown: true });
     expect(readThoughtResults(result)[1].initialScheduledStartAt).toBe("2026-12-15T06:00:00.000Z");
     expect(await repo.linkedTodos(auth.userId, id)).toHaveLength(2);
     const undone = await repo.undo(auth, id);

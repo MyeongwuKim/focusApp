@@ -123,7 +123,6 @@ const publicErrors: Record<string, string> = {
   THOUGHT_NOT_COMMITTED: "되돌릴 변환 결과가 없어요.", THOUGHT_UNDO_CONFLICT: "이미 수정하거나 실행한 할 일이 있어요. 직접 편집해 주세요.",
   INVALID_ARCHIVE_CURSOR: "기록 조회 위치를 확인해 주세요.", INVALID_DATE_RANGE: "조회할 날짜 범위를 확인해 주세요.",
   DAILY_LOG_CONFLICT: "할 일이 동시에 변경되었어요. 다시 시도해 주세요.",
-  DAYLO_RENEWAL_DISABLED: "현재 새 Daylo 기능을 사용할 수 없어요.",
 };
 
 function repo(context: GraphQLContext) {
@@ -140,7 +139,6 @@ function owner(context: GraphQLContext) {
 /** 민감한 기록의 입력·DB·AI 예외 원문이 GraphQL 오류나 로그에 전달되지 않게 한다. */
 async function safe<T>(action: () => Promise<T>, context: GraphQLContext): Promise<T> {
   try {
-    if (!env.DAYLO_RENEWAL_ENABLED) throw new Error("DAYLO_RENEWAL_DISABLED");
     return await action();
   } catch (error) {
     const knownCode = error instanceof GraphQLError ? error.extensions.code : error instanceof Error ? error.message : null;
@@ -164,7 +162,8 @@ function pageCompletionRows(args: { fromDateKey: string; toDateKey: string }, ct
 
 export const thoughtResolvers = {
   Query: {
-    dayloRenewalEnabled: () => env.DAYLO_RENEWAL_ENABLED,
+    // 기존 클라이언트의 기능 지원 여부 조회를 유지한다.
+    dayloRenewalEnabled: () => true,
     thoughtConversionStatus: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(async () => recordView(await repo(ctx).get(requireUserId(ctx), args.id)), ctx),
     thoughtRecord: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(async () => recordView(await repo(ctx).get(requireUserId(ctx), args.id), "archive"), ctx),
     linkedThoughtTodos: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(() => repo(ctx).linkedTodos(requireUserId(ctx), args.id), ctx),

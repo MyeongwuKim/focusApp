@@ -7,6 +7,7 @@ import {
   fetchDailyLogsWithMemo,
 } from "../../api/dailyLogApi";
 
+export const dayloExecutionQueryKey = ["daylo-execution"] as const;
 export const dailyLogsByMonthQueryKey = (monthKey: string) => ["daily-logs", monthKey] as const;
 export const dailyLogsWithMemoBaseQueryKey = ["daily-logs-with-memo"] as const;
 export const dailyLogsWithMemoQueryKey = (input?: {

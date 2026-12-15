@@ -58,15 +58,17 @@ private struct FocusLiveActivityInput {
   }
 
   @available(iOS 16.1, *)
-  var state: FocusActivityAttributes.ContentState {
-    FocusActivityAttributes.ContentState(
-      title: title,
+  func state(ownerScope: String) -> FocusActivityAttributes.ContentState {
+    let showTitles = FocusLiveActivityCredentials.showsTitles(ownerScope)
+    return FocusActivityAttributes.ContentState(
+      title: showTitles ? String(title.prefix(96)) : "",
       startedAt: startedAt,
       timerStartedAt: timerStartedAt,
       isPaused: isPaused,
       pausedElapsedSeconds: pausedElapsedSeconds,
       targetFocusMinutes: targetFocusMinutes,
-      deepLink: deepLink
+      deepLink: deepLink,
+      showTitles: showTitles
     )
   }
 
@@ -107,7 +109,7 @@ private struct FocusLiveActivityInput {
     return false
   }
 
-  private static func resolveDeepLink(
+  fileprivate static func resolveDeepLink(
     explicitDeepLink: String,
     path: String,
     dateKey: String,
@@ -124,7 +126,7 @@ private struct FocusLiveActivityInput {
     return "\(resolvePrimaryAppScheme()):///?focusPath=\(encodedTargetPath)"
   }
 
-  private static func resolvePrimaryAppScheme() -> String {
+  fileprivate static func resolvePrimaryAppScheme() -> String {
     guard
       let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
     else {
@@ -177,29 +179,164 @@ class FocusLiveActivityModule: NSObject {
     let loggedIn = (payload["loggedIn"] as? NSNumber)?.boolValue ?? false
     let token = FocusLiveActivityModule.readString(payload["token"])
     let apiOrigin = FocusLiveActivityModule.readString(payload["apiOrigin"])
-    let previousScope = FocusLiveActivityCredentials.read()?.scopeIdentifier
-
-    FocusLiveActivityCredentials.update(
-      loggedIn: loggedIn,
-      token: token,
-      apiOrigin: apiOrigin
+    let ownerId = Self.readString(payload["ownerId"])
+    let configured = FocusLiveActivityCredentials.update(
+      loggedIn: loggedIn, token: token, apiOrigin: apiOrigin, ownerId: ownerId.isEmpty ? nil : ownerId
     )
-    let nextScope = FocusLiveActivityCredentials.read()?.scopeIdentifier
-    if previousScope != nextScope && previousScope != nil {
-      FocusLiveActivityControlEvents.clear()
-      if #available(iOS 16.1, *) {
-        // 로그아웃/계정 전환 시 표시 중이던 이전 계정의 Activity만 즉시 닫는다.
-        let previousActivities = Activity<FocusActivityAttributes>.activities.filter {
-          $0.attributes.ownerScope == previousScope || $0.attributes.ownerScope == nil
-        }
-        Task {
-          for activity in previousActivities { await Self.endActivity(activity, state: activity.contentState) }
-          resolve(["configured": true])
-        }
-        return
+    let nextScope = loggedIn ? FocusLiveActivityCredentials.configuredScope : nil
+    FocusLiveActivityControlEvents.clear(except: nextScope)
+    DayloWidgetStore.clear(except: ownerId.isEmpty ? nil : nextScope)
+    if #available(iOS 16.1, *) {
+      // 로그아웃·재설치·계정 교체 시 이전 실행만 정리한다.
+      let focus = Activity<FocusActivityAttributes>.activities.filter { nextScope == nil || $0.attributes.ownerScope != nextScope }
+      let flows = Activity<FlowActivityAttributes>.activities.filter { $0.attributes.ownerScope != nextScope }
+      Task {
+        for activity in focus { await Self.endActivity(activity, state: activity.contentState) }
+        for activity in flows { await Self.endFlow(activity) }
+        resolve(["configured": configured && (!loggedIn || nextScope != nil)])
+      }
+      return
+    }
+    resolve(["configured": configured])
+  }
+
+  // 확장 번들에는 앱 스킴이 없으므로 검증된 앱에서만 복귀 스킴을 설정한다.
+  @objc
+  func syncWidget(
+    _ payload: NSDictionary,
+    resolver resolve: RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    resolve(DayloWidgetStore.sync(payload, scheme: FocusLiveActivityInput.resolvePrimaryAppScheme()))
+  }
+
+  // Web의 서버 상태 반영이 끝난 이벤트만 대기열에서 제거한다.
+  @objc
+  func ackPendingEvent(
+    _ payload: NSDictionary,
+    resolver resolve: RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    resolve(FocusLiveActivityControlEvents.acknowledge(Self.readString(payload["eventId"])))
+  }
+
+  private var lastFlowWrite: Task<Void, Never>?
+
+  // React Native 모듈의 직렬 호출 순서를 ActivityKit 비동기 갱신에도 유지한다.
+  @objc
+  func syncFlow(
+    _ payload: NSDictionary,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    guard #available(iOS 16.1, *),
+          let credentials = FocusLiveActivityCredentials.read(),
+          let ownerId = credentials.ownerId, ownerId == Self.readString(payload["ownerId"]) else {
+      resolve(false)
+      return
+    }
+    let previous = lastFlowWrite
+    lastFlowWrite = Task {
+      await previous?.value
+      do {
+        let success = try await Self.applyFlow(payload, scope: credentials.scopeIdentifier)
+        resolve(success)
+      } catch {
+        reject("FLOW_SYNC_FAILED", "페이지 실행 상태를 갱신하지 못했어요.", nil)
       }
     }
-    resolve(["configured": true])
+  }
+
+  @available(iOS 16.1, *)
+  private static func applyFlow(_ payload: NSDictionary, scope: String) async throws -> Bool {
+    guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else { return false }
+    let showTitles = payload["showTitles"] as? Bool == true
+    FocusLiveActivityCredentials.setTitles(showTitles, scope: scope)
+    let timer = payload["activeTimer"] as? NSDictionary
+    let focus = Activity<FocusActivityAttributes>.activities.filter { $0.attributes.ownerScope == scope }
+    for activity in focus {
+      var state = activity.contentState
+      let previous = state
+      if !showTitles {
+        state.title = ""
+        state.showTitles = false
+      } else if readString(timer?["dateKey"]) == activity.attributes.dateKey,
+                readString(timer?["todoId"]) == activity.attributes.todoId {
+        state.title = String(readString(timer?["title"]).prefix(96))
+        state.showTitles = true
+      }
+      if state != previous { await updateActivity(activity, state: state) }
+    }
+    let existing = Activity<FlowActivityAttributes>.activities.filter { $0.attributes.ownerScope == scope }
+    // 캐시가 비어 아직 실행 상태를 모르는 경우에도 숨김은 즉시 반영한다.
+    if !showTitles {
+      for activity in existing where !activity.contentState.currentTitle.isEmpty || activity.contentState.nextTitle != nil {
+        var hidden = activity.contentState
+        hidden.currentTitle = ""
+        hidden.nextTitle = nil
+        await updateFlow(activity, state: hidden)
+      }
+    }
+    guard let raw = payload["flow"] else { return true }
+    if raw is NSNull {
+      let ended = readString(payload["endedSessionId"])
+      for activity in existing where ended.isEmpty || activity.attributes.sessionId == ended { await endFlow(activity) }
+      return true
+    }
+    let flow = try JSONDecoder().decode(FlowSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
+    let matching = existing.first { $0.attributes.sessionId == flow.sessionId }
+    if let state = matching?.contentState,
+       state.version > flow.version || state.revision > flow.revision { return false }
+    for activity in existing where activity.id != matching?.id || flow.paused || timer != nil {
+      await endFlow(activity)
+    }
+    guard !flow.paused, timer == nil else { return true }
+    guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope,
+          ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+    for activity in focus { await endActivity(activity, state: activity.contentState) }
+    let link = FocusLiveActivityInput.resolveDeepLink(
+      explicitDeepLink: "", path: readString(payload["deepLink"]), dateKey: flow.dateKey, todoId: flow.currentTodoId
+    )
+    let state = flow.state(deepLink: link, showTitles: showTitles)
+    guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else { return false }
+    if let matching {
+      if matching.contentState != state { await updateFlow(matching, state: state) }
+      return true
+    }
+    let attributes = FlowActivityAttributes(
+      sessionId: flow.sessionId, dateKey: flow.dateKey, pageId: flow.pageId, ownerScope: scope
+    )
+    let created: Activity<FlowActivityAttributes>
+    if #available(iOS 16.2, *) {
+      created = try Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: nil))
+    } else {
+      created = try Activity.request(attributes: attributes, contentState: state)
+    }
+    guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else {
+      await endFlow(created)
+      return false
+    }
+    return true
+  }
+
+  @available(iOS 16.1, *)
+  private static func updateFlow(_ activity: Activity<FlowActivityAttributes>, state: FlowActivityAttributes.ContentState) async {
+    guard activity.contentState.version <= state.version,
+          activity.contentState.revision <= state.revision else { return }
+    if #available(iOS 16.2, *) {
+      await activity.update(ActivityContent(state: state, staleDate: nil))
+    } else {
+      await activity.update(using: state)
+    }
+  }
+
+  @available(iOS 16.1, *)
+  private static func endFlow(_ activity: Activity<FlowActivityAttributes>) async {
+    if #available(iOS 16.2, *) {
+      await activity.end(nil, dismissalPolicy: .immediate)
+    } else {
+      await activity.end(using: nil, dismissalPolicy: .immediate)
+    }
   }
 
   @objc
@@ -320,7 +457,7 @@ class FocusLiveActivityModule: NSObject {
       "activityId": activity.id,
       "todoId": activity.attributes.todoId,
       "dateKey": activity.attributes.dateKey,
-      "title": state.title,
+      "title": state.showTitles == true && FocusLiveActivityCredentials.showsTitles(scope) ? state.title : "",
       "startedAtMs": Int(state.startedAt.timeIntervalSince1970 * 1000),
       "timerStartedAtMs": Int(state.timerStartedAt.timeIntervalSince1970 * 1000),
       "isPaused": state.isPaused,
@@ -342,9 +479,11 @@ class FocusLiveActivityModule: NSObject {
     _ input: FocusLiveActivityInput, ownerScope: String
   ) async throws -> Activity<FocusActivityAttributes>? {
     guard FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope else { return nil }
+    for flow in Activity<FlowActivityAttributes>.activities where flow.attributes.ownerScope == ownerScope { await endFlow(flow) }
     let existing = Activity<FocusActivityAttributes>.activities
     let matchingActivity = existing.first {
-      $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == input.todoId && $0.attributes.dateKey == input.dateKey
+      $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == input.todoId && $0.attributes.dateKey == input.dateKey &&
+        abs($0.contentState.startedAt.timeIntervalSince(input.startedAt)) < 0.001
     }
 
     for activity in existing where activity.id != matchingActivity?.id {
@@ -354,7 +493,7 @@ class FocusLiveActivityModule: NSObject {
 
     guard FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope else { return nil }
     if let matchingActivity {
-      await updateActivity(matchingActivity, state: input.state)
+      await updateActivity(matchingActivity, state: input.state(ownerScope: ownerScope))
       return FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope ? matchingActivity : nil
     }
 
@@ -362,13 +501,13 @@ class FocusLiveActivityModule: NSObject {
     if #available(iOS 16.2, *) {
       createdActivity = try Activity<FocusActivityAttributes>.request(
         attributes: input.attributes(ownerScope: ownerScope),
-        content: ActivityContent(state: input.state, staleDate: nil),
+        content: ActivityContent(state: input.state(ownerScope: ownerScope), staleDate: nil),
         pushType: nil
       )
     } else {
       createdActivity = try Activity<FocusActivityAttributes>.request(
         attributes: input.attributes(ownerScope: ownerScope),
-        contentState: input.state,
+        contentState: input.state(ownerScope: ownerScope),
         pushType: nil
       )
     }
@@ -383,12 +522,13 @@ class FocusLiveActivityModule: NSObject {
   private static func updateActivity(_ input: FocusLiveActivityInput, ownerScope: String) async -> Bool {
     guard FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope,
           let activity = Activity<FocusActivityAttributes>.activities.first(where: {
-            $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == input.todoId && $0.attributes.dateKey == input.dateKey
+            $0.attributes.ownerScope == ownerScope && $0.attributes.todoId == input.todoId && $0.attributes.dateKey == input.dateKey &&
+              abs($0.contentState.startedAt.timeIntervalSince(input.startedAt)) < 0.001
           }) else {
       return false
     }
 
-    await updateActivity(activity, state: input.state)
+    await updateActivity(activity, state: input.state(ownerScope: ownerScope))
     return FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope
   }
 

@@ -40,7 +40,7 @@ async function assertPretendard(page: Page) {
 }
 
 /** GraphQL 경계에만 테스트 데이터를 제공한다. 외부 API나 브라우저 데이터의 실제 계정은 사용하지 않는다. */
-async function setup(page: Page, options: { failFirstConvert?: boolean; holdConvert?: boolean } = {}) {
+async function setup(page: Page, options: { failCreate?: boolean; failFirstConvert?: boolean; holdConvert?: boolean } = {}) {
   const logs = new Map<string, DailyLogPayload>();
   const later = {
     offline: false, aiUnavailable: false, duplicate: false,
@@ -167,6 +167,7 @@ async function setup(page: Page, options: { failFirstConvert?: boolean; holdConv
     const fail = (message: string) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ errors: [{ message }] }) });
     if (name === "DayloRenewalEnabled") return send({ dayloRenewalEnabled: true });
     if (name === "Me") return send({ me: { id: "qa-fixture-user", email: "qa@example.test" } });
+    if (name === "DayloExecution") return send({ activeFlow: null, activeTimer: null });
     if (name === "DailyLogByDate") return send({ dailyLog: getLog(date) });
     if (name === "DailyLogsByMonth") return send({ dailyLogsByMonth: [...logs.values()].filter(l => l.dateKey.startsWith(String(variables?.monthKey))).map(l => ({ ...l, id: `day-${l.dateKey}`, userId: "qa-fixture-user", monthKey: l.dateKey.slice(0, 7), todoCount: l.todos.length, doneCount: l.todos.filter(t => t.done).length, previewTodos: l.todos.map(t => t.content) })) });
     if (name === "ActivityDates") return send({ activityDates: [today] });
@@ -187,6 +188,7 @@ async function setup(page: Page, options: { failFirstConvert?: boolean; holdConv
       return send({ addTodoToPage: log });
     }
     if (name === "CreateThought" && input) {
+      if (options.failCreate) return fail("저장 응답 오류");
       const existing = [...records.values()].find(record => record.clientRecordId === input.clientRecordId);
       const record: ThoughtRecord = existing ?? { ...input, id: `record-${records.size + 1}`, state: "saved", createdAt, results: [], affectedDates: [], errorCode: null };
       records.set(record.id, record);
@@ -1200,4 +1202,126 @@ test("AC-02/05/12 나중에 목록 · 오류 재시도와 중복 및 AI 실패 �
   await expect(paris).toBeVisible();
   expect(await page.locator("body").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await evidence(info, fixture);
+});
+
+test("CAPTURE: iOS 키보드 겹침만 전달돼도 긴 글 아래 정리 버튼을 누르고 저장 오류를 확인한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { calls, errors, unexpectedRequests } = await setup(page, { failCreate: true });
+  await openThinking(page);
+  const input = page.getByRole("textbox", { name: "생각 입력" });
+  const text = "테스트 메모\n".repeat(30);
+  await input.fill(text);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail: 360 })));
+  const button = page.getByRole("button", { name: "정리하기" });
+  await expect.poll(() => button.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThan(484);
+  await page.locator(".daylo-thinking-sheet").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const position = await button.boundingBox();
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, "height", { configurable: true, value: 484 });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  expect(await button.boundingBox()).toEqual(position);
+  await screenshot(page, info, "ios-inset");
+  await button.click();
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window.visualViewport!, "height");
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail: 0 }));
+  });
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText("저장 여부를 확인할 수 없어요.");
+  await expect(input).toHaveValue(text);
+  expect(calls.filter(call => call.name === "CreateThought")).toHaveLength(1);
+  expect(errors).toEqual([]);
+  expect(unexpectedRequests).toEqual([]);
+  const retry = page.getByRole("button", { name: "다시 시도" });
+  await expect(retry).toBeEnabled();
+  await expect.poll(() => retry.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(800);
+  await page.screenshot({ path: info.outputPath("save-error.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(retry).toBeInViewport();
+  await expect(alert).toBeInViewport();
+});
+
+test.describe("Thinking Space 터치 입력", () => {
+  test.use({ hasTouch: true });
+  for (const [width, height, keyboard, reported] of [[390, 844, 380, false], [320, 568, 320, true]] as const) {
+    test(`키보드 높이 ${reported ? "수신" : "미수신"} 시 긴 입력 아래 정리하기를 한 번에 누른다`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      const { calls } = await setup(page, { failCreate: true });
+      await openThinking(page);
+      const input = page.getByRole("textbox", { name: "생각 입력" });
+      await input.tap();
+      if (reported) await page.evaluate(detail => window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail })), keyboard);
+      await input.fill("오늘 할 일 확인하기\n".repeat(25));
+      const submit = page.getByRole("button", { name: "정리하기" });
+      await expect.poll(() => submit.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThan(height - keyboard);
+      await screenshot(page, info, "keyboard-touch");
+      await submit.tap();
+      await expect(page.getByRole("alert")).toHaveText("저장 여부를 확인할 수 없어요.");
+      expect(calls.filter(call => call.name === "CreateThought")).toHaveLength(1);
+    });
+  }
+});
+
+test.describe("iOS Thinking Space 가시 영역", () => {
+  test.use({ hasTouch: true, viewport: { width: 402, height: 812 } });
+  test("한글 키보드 높이가 일부만 전달된 경우에도 짧은 입력과 정리 버튼을 함께 표시한다", async ({ page }, info) => {
+    const { calls } = await setup(page, { failCreate: true });
+    await openThinking(page);
+    const input = page.getByRole("textbox", { name: "생각 입력" });
+    await input.tap();
+    await input.fill("여행가기");
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, "height", { configurable: true, value: 602 });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    const submit = page.getByRole("button", { name: "정리하기" });
+    // 874pt 화면에서 상단 안전 영역 62pt를 제외한 웹 영역의 459pt부터 가려지는 조건.
+    await expect.poll(() => submit.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThan(459);
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await screenshot(page, info, "korean-keyboard");
+    await submit.tap();
+    await expect(page.getByRole("alert")).toBeVisible();
+    expect(calls.filter(call => call.name === "CreateThought")).toHaveLength(1);
+  });
+});
+
+test.describe("생각 초안 지우기", () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 700 } });
+  test("제목 옆에서 지우고 되돌려도 입력을 유지하고 닫기와 구분한다", async ({ page }, info) => {
+    const { calls } = await setup(page);
+    await openThinking(page);
+    const input = page.getByRole("textbox", { name: "생각 입력" });
+    const header = page.locator(".daylo-capture-head");
+    const clear = header.getByRole("button", { name: "지우기" });
+    const undo = header.getByRole("button", { name: "실행 취소" });
+    await expect(clear).toHaveCount(0);
+    await input.tap();
+    await input.fill("여행가기");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail: 310 })));
+    await expect(clear).toBeVisible();
+    await screenshot(page, info, "clear");
+    await clear.tap();
+    await expect(input).toHaveValue("");
+    await expect(input).toBeFocused();
+    await screenshot(page, info, "undo");
+    await undo.tap();
+    await expect(input).toHaveValue("여행가기");
+    await expect(input).toBeFocused();
+    await clear.tap();
+    await input.fill("다른 생각");
+    await expect(undo).toHaveCount(0);
+    await page.touchscreen.tap(100, 50);
+    await expect(input).toHaveCount(0);
+    await openThinking(page);
+    await expect(input).toHaveValue("다른 생각");
+    await clear.tap();
+    await header.getByRole("button", { name: "닫기" }).tap();
+    await openThinking(page);
+    await expect(input).toHaveValue("");
+    expect(calls.filter(call => call.name === "CreateThought")).toHaveLength(0);
+  });
 });

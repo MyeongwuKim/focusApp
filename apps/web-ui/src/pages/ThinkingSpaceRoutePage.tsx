@@ -6,5 +6,6 @@ import { useThoughtScope } from "../queries/thought/queries";
 export function ThinkingSpaceRoutePage({dateKey,pageId}:{dateKey:string;pageId:string|null}) {
   const scope = useThoughtScope();
   const targetPageId = pageId === "daylo-virtual-page" ? null : pageId;
-  return <ThinkingSheet>{!scope ? <div className="daylo-state" role="status">로그인한 뒤 생각을 정리해 주세요.</div> : <ThinkingSpace key={JSON.stringify([scope,dateKey,targetPageId])} scope={scope} dateKey={dateKey} pageId={targetPageId}/>}</ThinkingSheet>;
+  if (!scope) return <ThinkingSheet><div className="daylo-state" role="status">로그인한 뒤 생각을 정리해 주세요.</div></ThinkingSheet>;
+  return <ThinkingSpace key={JSON.stringify([scope,dateKey,targetPageId])} scope={scope} dateKey={dateKey} pageId={targetPageId}/>;
 }

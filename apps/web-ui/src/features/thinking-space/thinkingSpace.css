@@ -44,9 +44,19 @@ body:has(.daylo-pop.is-open,.daylo-thinking-sheet) .daylo-thought-notice{visibil
   animation:daylo-sheet-rise .26s var(--daylo-ease);
 }
 .daylo-thinking-sheet[data-keyboard]{min-height:min(46%,calc(var(--sheet-limit) * .82));padding-bottom:10px}
+.daylo-thinking-sheet[data-compact-input] .daylo-thought-editor:has(textarea:focus){min-height:36px}
+.daylo-thinking-sheet[data-compact-input] .daylo-thought-gesture{display:none}
+.daylo-thinking-sheet[data-compact-input] .daylo-thought-footer{gap:4px;padding-top:4px}
 .daylo-capture-head{position:relative;display:flex;align-items:center;justify-content:space-between;flex:none;padding:14px 12px 6px 22px;touch-action:none;user-select:none}
 .daylo-capture-head::before{content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%)}
 .daylo-capture-head h1{font:var(--daylo-type-heading);letter-spacing:var(--daylo-track-heading);margin:0}
+.daylo-capture-head .daylo-draft-action{
+  margin-left:auto;min-height:44px;min-width:44px;padding:0 8px;white-space:nowrap;
+  color:var(--daylo-muted);font:var(--daylo-type-label);touch-action:manipulation;
+}
+@media(prefers-reduced-motion:no-preference){
+  .daylo-draft-action{animation:daylo-submit-in 150ms var(--daylo-ease)}
+}
 .daylo-capture-head .daylo-icon-button{color:var(--daylo-muted)}
 /* 처리 중에는 버튼을 잠그고 기존 강조색과 라벨 대비를 유지한다. */
 .daylo-capture .daylo-thought-submit:disabled { opacity:1; cursor:default; }

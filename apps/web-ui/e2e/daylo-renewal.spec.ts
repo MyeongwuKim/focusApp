@@ -74,6 +74,7 @@ async function installFixture(page: Page, options?: { mixedPages?: boolean; coun
       return logs.get(selectedKey)!;
     };
     const send = async (data: Record<string, unknown>) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data }) });
+    if (query.includes("query DayloExecution")) return send({ activeFlow: null, activeTimer: null });
     if (query.includes("query Me")) return send({ me: { id: "daylo-test-user", email: "daylo@example.test" } });
     if (query.includes("query DailyLogByDate")) return send({ dailyLog: getLog() });
     if (query.includes("query DailyLogsByMonth")) return send({ dailyLogsByMonth: [...logs.values()].filter(log => log.dateKey.startsWith(String(variables?.monthKey))).map(log => ({ ...log, id: `day-${log.dateKey}`, userId: "daylo-test-user", monthKey: log.dateKey.slice(0, 7), todoCount: log.todos.length, doneCount: log.todos.filter(t => t.done).length, previewTodos: log.todos.map(t => t.content) })) });
@@ -962,6 +963,8 @@ test("활동 상세에서 회고 저장본, 이월, 변경 상태와 실행 취�
   await page.setViewportSize({width:390,height:844});
   let log!: DailyLogPayload;
   const today = await installFixture(page, {onReady: value => { log = value; }});
+  log.stoppedFocusSeconds = 425;
+  log.restAccumulatedSeconds = 120;
   const original = [...log.todos];
   const summary = "남은 할 일 3개 · 저녁 장보기";
   let generated = 0, carried = 0, undone = false;
@@ -999,6 +1002,9 @@ test("활동 상세에서 회고 저장본, 이월, 변경 상태와 실행 취�
   await page.getByRole("button",{name:"활동 기록",exact:true}).click();
   await page.locator(`[data-log-date="${today}"]`).click();
   const activity = page.locator(".daylo-activity");
+  await expect(activity.locator(".activity-metrics")).toContainText("집중7분");
+  await expect(activity.locator(".activity-metrics")).toContainText("휴식2분");
+  await page.screenshot({ path: info.outputPath("activity-times.png"), animations: "disabled" });
   await activity.getByText("회고 만들기").click();
   await expect(activity.getByText(summary)).toBeVisible();
   await activity.locator(".activity-date").click();
@@ -1394,3 +1400,473 @@ test("Month Log 월 이동과 빈 날짜 상세 복귀 시 스크롤을 유지�
   await page.getByRole("button",{name:"다음 달"}).click();
   await expect(rows.first()).toHaveAttribute("data-log-date",today);
 });
+
+test("세분화 · 편집한 단계만 저장하고 모두 체크해도 상위는 직접 완료한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  let requests = 0;
+  let daily!: DailyLogPayload;
+  const title = "포트폴리오 만들기";
+  const today = await installFixture(page, { onReady(log) {
+    daily = log;
+    Object.assign(log.todos[0], { content: title, suggestBreakdown: true, subtasks: [] });
+  } });
+  const parent = daily.todos[0];
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON();
+    if (!/suggestTodoBreakdown|applyTodoBreakdown|setTodoSubtaskDone/.test(query)) return route.fallback();
+    const { input } = variables;
+    expect(input).toMatchObject({ dateKey: today, todoId: parent.id, expectedRevision: daily.revision });
+    if (query.includes("suggestTodoBreakdown")) {
+      requests++;
+      return route.fulfill({ json: { data: { suggestTodoBreakdown: ["자료 검토하기", "이미지 준비하기", "최종 결과 확인하기"] } } });
+    }
+    if (query.includes("applyTodoBreakdown")) {
+      expect(input.titles).toEqual(["기존 자료 검토하기", "최종 결과 확인하기"]);
+      parent.subtasks = input.titles.map((value: string, i: number) => ({ id: String(i), title: value, done: false, completedAt: null }));
+      daily.revision!++;
+      return route.fulfill({ json: { data: { applyTodoBreakdown: daily } } });
+    }
+    const step = parent.subtasks!.find(item => item.id === input.subtaskId)!;
+    step.done = input.done;
+    step.completedAt = step.done ? new Date().toISOString() : null;
+    daily.revision!++;
+    return route.fulfill({ json: { data: { setTodoSubtaskDone: daily } } });
+  });
+  await page.goto(`/#/date-tasks?date=${today}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button(title + " 작게 나누기").click();
+  expect(requests).toBe(0);
+  await button("AI로 나누기").click();
+  await page.getByLabel("하위 할 일 1", { exact: true }).fill("기존 자료 검토하기");
+  await page.getByLabel("하위 할 일 2 선택", { exact: true }).click();
+  await expect(button("선택한 2개 적용")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("review.png"), animations: "disabled" });
+  await button("선택한 2개 적용").click();
+  await expect(button(title + " 하위 할 일 0/2 접기")).toBeFocused();
+  await page.getByRole("checkbox", { name: "기존 자료 검토하기 완료", exact: true }).click();
+  await expect(button(title + " 하위 할 일 1/2 접기")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("steps.png"), animations: "disabled" });
+  await page.getByRole("checkbox", { name: "최종 결과 확인하기 완료", exact: true }).click();
+  await button(title + " 하위 할 일 2/2 접기").click();
+  await expect(page.locator('[data-daylo-page-id="page-a"] .daylo-page-count')).toContainText("0/2");
+  await expect(page.getByText("최종 결과 확인하기")).not.toBeVisible();
+  await expect(page.getByRole("checkbox", { name: title + " 완료", exact: true })).toHaveAttribute("aria-checked", "false");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(title + " 하위 할 일 2/2 펼치기").click();
+  await page.screenshot({ path: info.outputPath("desktop.png"), animations: "disabled" });
+  await expect(page.getByRole("checkbox", { name: "최종 결과 확인하기 완료 취소" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("checkbox", { name: title + " 완료", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: title + " 완료 취소" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "최종 결과 확인하기 완료 취소" })).toBeDisabled();
+  await expect(page.locator('[data-daylo-page-id="page-a"] .daylo-page-count')).toContainText("1/2");
+  await button("저녁 장보기 메뉴").click();
+  await page.getByText("작게 나누기", { exact: true }).click();
+  await expect(button("AI로 나누기")).toBeVisible();
+  expect(requests).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test("세분화 · 작은 화면에서 재생성 실패와 빈 결과에도 편집본을 유지하고 취소할 수 있다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("daylo.style.v1", JSON.stringify({ preset: "soft", mode: "dark" })));
+  const today = await installFixture(page);
+  const ids: string[] = [];
+  let writes = 0;
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes("applyTodoBreakdown")) writes++;
+    if (!query.includes("suggestTodoBreakdown")) return route.fallback();
+    ids.push(variables.input.requestId);
+    if (ids.length === 2) return route.fulfill({ json: { errors: [{ message: "다시 시도해 주세요." }] } });
+    return route.fulfill({ json: { data: { suggestTodoBreakdown: ids.length === 1
+      ? Array.from({ length: 7 }, (_, i) => `장보기 목록 ${i + 1} 확인하기`) : [] } } });
+  });
+  await page.goto(`/#/date-tasks?date=${today}`);
+  await page.getByRole("button", { name: "저녁 장보기 메뉴" }).click();
+  await page.getByText("작게 나누기", { exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "작게 나누기" });
+  await sheet.getByRole("button", { name: "AI로 나누기" }).click();
+  const row = sheet.getByLabel("하위 할 일 1", { exact: true });
+  await row.fill("냉장고 확인하기");
+  const redo = sheet.getByRole("button", { name: "다시 만들기" });
+  await redo.click();
+  await expect(sheet.getByRole("alert")).toBeVisible();
+  await expect(row).toHaveValue("냉장고 확인하기");
+  await redo.click();
+  await expect(sheet.getByRole("status")).toContainText("더 나눌 단계가 없어요");
+  await expect(row).toHaveValue("냉장고 확인하기");
+  expect(ids[0]).not.toBe(ids[1]);
+  expect(ids[1]).toBe(ids[2]);
+  expect(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("dark.png"), animations: "disabled" });
+  await sheet.getByRole("button", { name: "닫기" }).click();
+  await expect(sheet).not.toBeVisible();
+  expect(writes).toBe(0);
+});
+
+/** 첫 장에서 시작한 두 항목만 서버 세션으로 유지한다. 제어 요청마다 현재 ID와 버전을 검사한다. */
+async function installExecution(page: Page, withSteps = false) {
+  let daily!: DailyLogPayload;
+  const today = await installFixture(page, { onReady: log => { daily = log; } });
+  const tasks = daily.todos.slice(0, 2);
+  if (withSteps) {
+    tasks[0].content = "다음 주 포트폴리오 발표 자료를 만들고 전체 프로젝트의 이미지 정리하기";
+    tasks[0].subtasks = [{ id: "s1", title: "프로젝트 이미지 모으기", done: false, completedAt: null }];
+  }
+  let position = -1, version = 0, skipped = 0, paused = false;
+  const actions: string[] = [];
+  const session = () => {
+    const current = tasks[position];
+    if (!current) return null;
+    const next = tasks[position + 1];
+    return { sessionId: "run", dateKey: today, pageId: "page-a", currentTodoId: current.id,
+      currentTitle: current.content, nextTodoId: next?.id ?? null, nextTitle: next?.content ?? null,
+      version, revision: daily.revision, paused, skippedCount: skipped, todoCount: tasks.length,
+      doneCount: tasks.filter(t => t.done).length };
+  };
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON();
+    const send = (data: object) => route.fulfill({ json: { data } });
+    const input = variables?.input;
+    if (query.includes("query DayloExecution")) {
+      const timer = daily.todos.find(t => t.startedAt && !t.done);
+      return send({ activeFlow: session(), activeTimer: timer ? {
+        dateKey: today, todoId: timer.id, title: timer.content, rest: false, paused: !!timer.pausedAt,
+      } : null });
+    }
+    if (query.includes("mutation StartFlow")) {
+      expect(input).toMatchObject({ dateKey: today, pageId: "page-a", expectedRevision: daily.revision, requestId: expect.any(String) });
+      position = 0;
+      version++;
+      actions.push("START");
+      return send({ startFlow: session() });
+    }
+    if (query.includes("mutation ControlFlow")) {
+      const current = tasks[position];
+      expect(input).toMatchObject({ sessionId: "run", version, expectedRevision: daily.revision,
+        currentTodoId: current.id, requestId: expect.any(String) });
+      actions.push(input.action);
+      if (input.action === "COMPLETE") {
+        current.done = true;
+        current.completedAt = new Date().toISOString();
+        daily.pages![0].doneCount++;
+        daily.revision!++;
+        position++;
+      } else if (input.action === "SKIP") {
+        skipped++;
+        position++;
+      } else if (input.action === "RESUME") {
+        paused = false;
+      } else if (input.action === "STOP") {
+        position = -1;
+      }
+      version++;
+      return send({ controlFlow: { dailyLog: daily, flow: session(), skippedCount: skipped } });
+    }
+    const timer = /mutation (StartTodo|PauseTodo|ResumeTodo|StopTodoFocus)\(/.exec(query)?.[1];
+    if (!timer) return route.fallback();
+    expect(input).toMatchObject({ dateKey: today, todoId: "a1" });
+    const item = tasks[0];
+    if (timer === "StartTodo") {
+      item.startedAt = new Date(Date.now() - 120000).toISOString();
+      paused = true;
+      version++;
+    }
+    if (timer === "PauseTodo") item.pausedAt = new Date().toISOString();
+    if (timer === "ResumeTodo") item.pausedAt = null;
+    if (timer === "StopTodoFocus") {
+      expect(input).toMatchObject({ expectedRevision: daily.revision, requestId: expect.any(String) });
+      item.startedAt = item.pausedAt = null;
+      daily.stoppedFocusSeconds = 120;
+    }
+    daily.revision!++;
+    actions.push(timer);
+    return send({ [timer[0].toLowerCase() + timer.slice(1)]: daily });
+  });
+  await page.goto(`/#/date-tasks?date=${today}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("페이지 관리").click();
+  await expect(button("페이지 실행하기")).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath("menu.png"), animations: "disabled" });
+  await button("페이지 실행하기").click();
+  await expect(page.getByRole("button", { name: /건너뛰기/ })).toBeVisible();
+  await page.evaluate(() => {
+    const messages: string[] = [];
+    Object.assign(window, { ReactNativeWebView: { postMessage: (raw: string) => {
+      const { type, payload } = JSON.parse(raw);
+      if (type === "REST_NOTIFICATION_CANCEL") messages.push(payload.key);
+      if (type === "REST_FOCUS_LIVE_ACTIVITY_END") messages.push("end-" + payload.dateKey + "-" + payload.todoId);
+      document.body.dataset.timerEvents = JSON.stringify(messages);
+    } } });
+  });
+  return { today, actions, daily, button };
+}
+
+test("페이지 실행 · 다른 장에서 복귀하고 건너뛴 항목을 남긴 채 마지막 항목만 완료한다", async ({page}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { today, actions, daily, button } = await installExecution(page);
+  await page.screenshot({ path: info.outputPath("flow.png"), animations: "disabled" });
+  await button("2페이지로 이동").click();
+  await expect(page.getByRole("heading", { name: "2페이지" })).toBeVisible();
+  await button("페이지 관리").click();
+  await page.getByRole("dialog", { name: "페이지 관리" }).getByRole("button", { name: "실행 중인 페이지로 돌아가기" }).click();
+  await page.getByRole("button", { name: /건너뛰기/ }).click();
+  await expect.poll(() => actions).toEqual(["START", "SKIP"]);
+  await expect(page.locator('[data-daylo-todo-id="a2"]').getByRole("button", { name: /건너뛰기/ })).toBeVisible();
+  await page.getByRole("checkbox", { name: "저녁 장보기 완료", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "저녁 장보기 완료 취소" })).toBeChecked();
+  await expect(page.getByRole("button", { name: /건너뛰기/ })).toHaveCount(0);
+  expect(actions).toEqual(["START", "SKIP", "COMPLETE"]);
+  expect(daily.todos.map(todo => todo.done)).toEqual([false, true, false]);
+  const messages = JSON.parse(await page.locator("body").getAttribute("data-timer-events") ?? "[]");
+  expect(messages).toEqual(expect.arrayContaining([`end-${today}-a2`, `todo-start-${today}-a2`, `focus-target-elapsed-${today}-a2`]));
+  expect(messages).not.toContain(`todo-start-${today}-a1`);
+});
+
+test("페이지 실행 · 개별 집중을 일시정지·재개·종료한 뒤 원래 항목부터 다시 실행한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { actions, daily, today, button } = await installExecution(page);
+  await button("읽던 책 마저 읽기 메뉴").click();
+  await button("집중 시작").click();
+  await page.getByRole("button", { name: /집중 일시정지/ }).click();
+  await page.getByRole("button", { name: /집중 재개/ }).click();
+  await expect(page.getByRole("button", { name: /집중 일시정지/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /건너뛰기/ })).toHaveCount(0);
+  await button("읽던 책 마저 읽기 메뉴").click();
+  await page.screenshot({ path: info.outputPath("focus.png"), animations: "disabled" });
+  await button("집중 종료").click();
+  await expect(page.getByRole("checkbox", { name: "읽던 책 마저 읽기 완료", exact: true })).not.toBeChecked();
+  await page.getByRole("button", { name: /페이지 실행 이어가기/ }).click();
+  await expect(page.locator('[data-daylo-todo-id="a1"]').getByRole("button", { name: /건너뛰기/ })).toBeVisible();
+  await button("페이지 관리").click();
+  await button("실행 종료").click();
+  await expect.poll(() => actions).toEqual(["START", "StartTodo", "PauseTodo", "ResumeTodo", "StopTodoFocus", "RESUME", "STOP"]);
+  expect(daily.stoppedFocusSeconds).toBe(120);
+  expect(daily.todos.some(todo => todo.done)).toBe(false);
+  const messages = JSON.parse(await page.locator("body").getAttribute("data-timer-events") ?? "[]");
+  expect(messages).toContain(`end-${today}-a1`);
+  expect(messages).toContain(`focus-target-elapsed-${today}-a1`);
+});
+
+test("페이지 실행 · 하위 목록과 긴 제목이 있어도 건너뛰기와 펼치기를 구분한다", async ({page}, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("daylo.style.v1", JSON.stringify({ preset: "soft", mode: "dark" })));
+  const { actions } = await installExecution(page, true);
+  const current = page.locator('[data-daylo-todo-id="a1"]');
+  await current.getByRole("button", { name: /하위 할 일 0\/1 펼치기/ }).click();
+  for (const size of [{ width: 320, height: 640 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(size);
+    await expect(current.getByRole("checkbox", { name: "프로젝트 이미지 모으기 완료" })).toBeVisible();
+    await expect(current.getByRole("button", { name: "건너뛰기" })).toBeInViewport();
+    expect(await current.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("steps-" + size.width + ".png"), animations: "disabled" });
+  }
+  expect(actions).toEqual(["START"]);
+});
+
+test("Live Activity 첫 선택과 설정 변경, 잠금화면 완료 재전달을 동기화한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    Object.assign(window, {ReactNativeWebView:{postMessage(raw:string) {
+      const {type, payload} = JSON.parse(raw);
+      if (type === "REST_AUTH_STATE_SYNC" && payload.loggedIn) {
+        setTimeout(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+          detail:{ type:"RN_FLOW_LIVE_ACTIVITY_READY", payload:{ownerId:payload.ownerId} },
+        })), 10);
+      }
+      if (type === "REST_FLOW_LIVE_ACTIVITY_SYNC") document.body.dataset.flow = JSON.stringify(payload);
+      if (type === "REST_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT_ACK") document.body.dataset.ack = payload.eventId;
+    }}});
+  });
+  let daily!: DailyLogPayload;
+  const today = await installFixture(page,{onReady:log => { daily = log; }});
+  let active = false, started = 0;
+  const flow = () => active ? { sessionId:"p3", dateKey:today, pageId:"page-a",
+    currentTodoId:daily.todos[0].done ? "a2" : "a1", currentTitle:daily.todos[daily.todos[0].done ? 1 : 0].content,
+    nextTodoId:"a2", nextTitle:"저녁 장보기", version:daily.revision!+1, revision:daily.revision,
+    paused:false, doneCount:daily.revision, todoCount:2, skippedCount:0 } : null;
+  await page.route("**/graphql", route => {
+    const {query} = route.request().postDataJSON();
+    if(query.includes("query DayloExecution")) return route.fulfill({json:{data:{activeFlow:flow(),activeTimer:null}}});
+    if(query.includes("mutation StartFlow")) {
+      active = true;
+      started++;
+      return route.fulfill({json:{data:{startFlow:flow()}}});
+    }
+    return route.fallback();
+  });
+  const home = "/#/date-tasks?date="+today;
+  const button = (name:string) => page.getByRole("button",{name,exact:true});
+  const body = page.locator("body");
+  await page.goto(home);
+  await expect(body).toHaveAttribute("data-flow", /"showTitles":false/);
+  await button("페이지 관리").click();
+  await button("페이지 실행하기").click();
+  await expect(button("숨기기")).toBeVisible();
+  await page.screenshot({path:info.outputPath("first.png"),animations:"disabled"});
+  expect(started).toBe(0);
+  await button("숨기기").click();
+  await expect(body).toHaveAttribute("data-flow", /"sessionId":"p3"/);
+  await expect(body).not.toHaveAttribute("data-flow", /읽던 책|저녁 장보기/);
+  await page.goto("/#/settings/privacy");
+  const toggle = page.getByRole("switch",{name:"잠금화면에 할 일 제목 표시"});
+  await expect(toggle).toHaveAttribute("aria-checked","false");
+  await toggle.click();
+  await expect(body).toHaveAttribute("data-flow", /읽던 책/);
+  await page.screenshot({path:info.outputPath("privacy.png"),animations:"disabled"});
+  await page.goto(home);
+  await page.reload();
+  await expect(body).toHaveAttribute("data-flow", /저녁 장보기/);
+  daily.todos[0].done = true;
+  daily.revision = 1;
+  daily.pages![0].doneCount = 1;
+  const deliver = () => page.evaluate(dateKey => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge",{
+    detail:{type:"RN_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT",payload:{id:"p3-done",ownerId:"daylo-test-user",dateKey,
+      todoId:"a1",action:"COMPLETE",revision:1,version:2,sessionId:"p3"}},
+  })),today);
+  await Promise.all([deliver(),deliver()]);
+  await expect(body).toHaveAttribute("data-ack","p3-done");
+  await expect(body).toHaveAttribute("data-flow", /"currentTodoId":"a2"/);
+  await expect(page.getByRole("checkbox",{name:"읽던 책 마저 읽기 완료 취소"})).toBeChecked();
+  expect(started).toBe(1);
+});
+
+test("홈 위젯 설정과 완료 이벤트 재전달 시 앱 체크 및 다음 줄을 동기화한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    Object.assign(window, { ReactNativeWebView: { postMessage(raw: string) {
+      const { type, payload } = JSON.parse(raw);
+      if (type === "REST_AUTH_STATE_SYNC" && payload.loggedIn) {
+        setTimeout(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+          detail: { type: "RN_FLOW_LIVE_ACTIVITY_READY", payload: { ownerId: payload.ownerId, homeWidget: true } },
+        })), 10);
+      }
+      if (type === "REST_HOME_WIDGET_SYNC" && payload.day) document.body.dataset.widget = JSON.stringify(payload);
+      if (type === "REST_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT_ACK") document.body.dataset.ack = payload.eventId;
+    } } });
+  });
+  let daily!: DailyLogPayload;
+  const today = await installFixture(page, { onReady: log => { daily = log; } });
+  await page.route("**/graphql", route => {
+    const { query } = route.request().postDataJSON();
+    if (query.includes("query DayloExecution")) return route.fulfill({ json: { data: { activeFlow: null, activeTimer: null } } });
+    return route.fallback();
+  });
+
+  const body = page.locator("body");
+  await page.goto("/#/settings/privacy");
+  const toggle = page.getByRole("switch", { name: /홈 화면 위젯/ });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(body).toHaveAttribute("data-widget", /"showTitles":false/);
+  await expect(body).not.toHaveAttribute("data-widget", /읽던 책|저녁 장보기|내일 준비/);
+  await toggle.click();
+  await expect(page.getByRole("switch", { name: /잠금화면/ })).toHaveAttribute("aria-checked", "false");
+  await expect(body).toHaveAttribute("data-widget", /읽던 책.*저녁 장보기/);
+  await expect(body).not.toHaveAttribute("data-widget", /내일 준비/);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(toggle).toBeInViewport();
+    expect(await toggle.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("widget-" + width + ".png"), animations: "disabled" });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/date-tasks?date=" + today);
+  await expect(page.getByText("읽던 책 마저 읽기", { exact: true }).first()).toBeVisible();
+  daily.todos[0].done = true;
+  daily.revision = 1;
+  daily.pages![0].doneCount = 1;
+  const deliver = () => page.evaluate(dateKey => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+    detail: { type: "RN_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT", payload: {
+      id: "widget-done", ownerId: "daylo-test-user", dateKey, todoId: "a1", action: "COMPLETE", revision: 1,
+    } },
+  })), today);
+  await Promise.all([deliver(), deliver()]);
+  await expect(body).toHaveAttribute("data-ack", "widget-done");
+  await expect(page.getByRole("checkbox", { name: "읽던 책 마저 읽기 완료 취소" })).toBeChecked();
+  await expect(body).toHaveAttribute("data-widget", /저녁 장보기.*내일 준비하기/);
+  await expect(body).not.toHaveAttribute("data-widget", /읽던 책/);
+
+  // 이벤트를 받지 못했어도 다른 화면에서 복귀하면 서버의 오늘 일지로 갱신한다.
+  await page.goto("/#/settings/privacy");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  daily.todos[1].done = true;
+  daily.revision = 2;
+  daily.pages![0].doneCount = 2;
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+    detail: { type: "RN_APP_STATE_CHANGED", payload: { isActive: true } },
+  })));
+  await expect(body).toHaveAttribute("data-widget", /"revision":2.*내일 준비하기/);
+  await expect(body).not.toHaveAttribute("data-widget", /저녁 장보기/);
+  await toggle.click();
+  await expect(body).not.toHaveAttribute("data-widget", /내일 준비하기/);
+});
+
+for (const source of ["위젯 완료", "Flow 완료", "앱 복귀"]) {
+  test(`활동 상세를 연 채 ${source} 시 기록과 회고 변경 안내만 갱신한다`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      Object.assign(window, { ReactNativeWebView: { postMessage(raw: string) {
+        const { type, payload } = JSON.parse(raw);
+        if (type === "REST_AUTH_STATE_SYNC" && payload.loggedIn) {
+          setTimeout(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+            detail: { type: "RN_FLOW_LIVE_ACTIVITY_READY", payload: { ownerId: payload.ownerId, homeWidget: true } },
+          })), 10);
+        }
+      } } });
+    });
+    let daily!: DailyLogPayload;
+    const today = await installFixture(page, { onReady: log => { daily = log; } });
+    daily.stoppedFocusSeconds = 125;
+    daily.todos[0].subtasks = [{ id: "step", title: "책 펼치기", done: true, completedAt: new Date().toISOString() }];
+    let generated = 0;
+    await page.route("**/graphql", async route => {
+      const { query } = route.request().postDataJSON();
+      const send = (data: object) => route.fulfill({ json: { data } });
+      if (query.includes("query ActivityDates")) return send({ activityDates: [today] });
+      if (query.includes("query RecapDates")) return send({ recapDates: [today] });
+      if (query.includes("query TodoCarries")) return send({ todoCarries: [] });
+      if (query.includes("query DailyRecap")) return send({ dailyRecap: {
+        dateKey: today, summary: "저장된 회고", stale: daily.revision === 1, generatedAt: new Date().toISOString(),
+      } });
+      if (query.includes("mutation GenerateDailyRecap")) {
+        generated++;
+        return send({ generateDailyRecap: null });
+      }
+      return route.fallback();
+    });
+    await page.goto(`/#/date-tasks?date=${today}`);
+    await page.getByRole("button", { name: "메뉴 열기" }).click();
+    await page.getByRole("button", { name: "활동 기록", exact: true }).click();
+    await page.locator(`[data-log-date="${today}"]`).click();
+    const activity = page.locator(".daylo-activity");
+    const metrics = activity.locator(".activity-metrics");
+    await expect(activity.getByText("저장된 회고")).toBeVisible();
+    await expect(metrics).toContainText("완료0/3집중2분페이지0/2");
+    daily.revision = 1;
+    daily.restAccumulatedSeconds = 130;
+    daily.pages![0].doneCount = 1;
+    Object.assign(daily.todos[0], { done: true, actualFocusSeconds: 305, completedAt: new Date().toISOString() });
+    if (source === "앱 복귀") {
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+        detail: { type: "RN_APP_STATE_CHANGED", payload: { isActive: true } },
+      })));
+    } else await page.evaluate(payload => {
+      for (let i = 0; i < 2; i++) {
+        window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+          detail: { type: "RN_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT", payload },
+        }));
+      }
+    }, {
+      id: "external-complete", dateKey: today, ownerId: "daylo-test-user", todoId: "a1", action: "COMPLETE", revision: 1,
+      ...(source === "Flow 완료" ? { sessionId: "flow", version: 2 } : {}),
+    });
+    await expect(metrics).toContainText("완료1/3집중7분페이지0/2휴식2분");
+    await expect(activity.getByText("회고를 만든 뒤 기록이 바뀌었어요.")).toBeVisible();
+    await expect(activity.getByText("다시 생성")).toBeVisible();
+    expect(generated).toBe(0);
+  });
+}

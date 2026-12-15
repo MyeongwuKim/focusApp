@@ -9,6 +9,7 @@ import { captureSourcePoints, prepareThoughtFlow, runThoughtFlow } from "./thoug
 import { showThoughtFlowNotice } from "./thoughtFlowNotice";
 import { isThoughtSessionCurrent, type ThoughtSession } from "./thoughtDraft";
 import { isAiFailure, useThinkingDraft } from "./useThinkingDraft";
+import { ThinkingSheet } from "./ThinkingSheet";
 import { ManualTaskEditor } from "./ManualTaskEditor";
 import { AnimatedExample } from "./AnimatedExample";
 import { PlanningControls } from "./PlanningControls";
@@ -111,6 +112,13 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
   const [flowRecord, setFlowRecord] = useState<ThoughtRecord|null>(null);
   const [manual, setManual] = useState(false);
   const [editing, setEditing] = useState(false);
+  // 지운 원문은 열린 시트에서만 잠시 복원할 수 있게 한다.
+  const [clearedText, setClearedText] = useState("");
+  useEffect(() => {
+    if (!clearedText) return;
+    const timer = window.setTimeout(() => setClearedText(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [clearedText]);
   const composing = useRef(false);
   const hint = useFirstGestureHint(scope);
   useEffect(() => { mountedRef.current=true; return ()=>{mountedRef.current=false;}; }, []);
@@ -205,9 +213,27 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
   const previousTarget = state.draft.targetDateKey !== dateKey || state.draft.targetPageId !== pageId;
   const canAddManually = !state.isBusy && isAiFailure(state.record);
   if (manual && canAddManually) {
-    return <ManualTaskEditor draft={state.draft} scope={scope} previousTarget={previousTarget} dateLabel={dateLabel} onCancel={() => setManual(false)} onAdded={navigateToDate} />;
+    return <ThinkingSheet><ManualTaskEditor draft={state.draft} scope={scope} previousTarget={previousTarget} dateLabel={dateLabel} onCancel={() => setManual(false)} onAdded={navigateToDate} /></ThinkingSheet>;
   }
+  const draftAction = !state.isBusy && !retry && !state.record && !flowRecord &&
+    (state.draft.sourceText || clearedText) ? (
+      <button type="button" className="daylo-draft-action"
+        onPointerDown={event => event.preventDefault()}
+        onClick={() => {
+          const editor = editorRef.current;
+          if (!editor) return;
+          const text = editor.value;
+          // 조합 중인 마지막 글자까지 확정한 뒤 같은 탭 안에서 입력 포커스를 복구한다.
+          if (composing.current) editor.blur();
+          state.edit(clearedText);
+          setClearedText(text);
+          editor.focus({ preventScroll: true });
+        }}>
+        {clearedText ? "실행 취소" : "지우기"}
+      </button>
+    ) : null;
   return (
+    <ThinkingSheet action={draftAction}>
     <section className="daylo-thinking-space" onKeyDown={event => {
       if (active !== null && event.key === "Escape") {
         event.stopPropagation();
@@ -230,7 +256,7 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
           onPointerDown={()=>setEditing(true)}
           onFocus={()=>setEditing(true)}
           onBlur={()=>setEditing(false)}
-          onChange={event=>state.edit(event.target.value)}
+          onChange={event => { setClearedText(""); state.edit(event.target.value); }}
           onCompositionStart={()=>{composing.current=true; setEditing(true);}}
           onCompositionEnd={()=>{composing.current=false;}}
         />
@@ -279,5 +305,6 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
         </>}
       </div>
     </section>
+    </ThinkingSheet>
   );
 }

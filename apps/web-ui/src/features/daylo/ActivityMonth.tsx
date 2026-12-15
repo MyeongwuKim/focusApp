@@ -72,7 +72,7 @@ export function ActivityMonth({ date, today, initialTop, select }: {
     const log = logs.get(key);
     const todos = log?.todos ?? [];
     const done = todos.filter(todo => todo.done).length;
-    const seconds = dailyFocusSeconds(todos, day, key === today, now);
+    const seconds = dailyFocusSeconds(todos, day, key === today, now, log?.stoppedFocusSeconds);
     return { key, done, incomplete: todos.length - done, seconds, focusMin: Math.floor(seconds / 60),
       rested: !!(log?.restAccumulatedSeconds || log?.restStartedAt) };
   });

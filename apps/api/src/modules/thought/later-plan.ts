@@ -82,6 +82,7 @@ export async function resolveLaterItem(tx: Prisma.TransactionClient, record: Tho
   const dates = new DailyLogRepository(tx);
   const log = await dates.upsertDailyLog({ userId, dateKey, monthKey: dateKey.slice(0, 7) });
   const plan = planThoughtDate(normalizeDatePages(log), [{
+    suggestBreakdown: !useSuggestion && !!item.suggestBreakdown,
     title, start, end: item.end, dateKey, scheduledStartAt: null,
   }], { targetDateKey: dateKey, targetPageId: null, mode: "current" }, dateKey, new Date());
   if (!plan.changed) return { status: "duplicate", dateKey };

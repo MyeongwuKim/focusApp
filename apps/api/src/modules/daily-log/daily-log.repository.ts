@@ -1,4 +1,5 @@
-import type { DailyLog, Prisma, PrismaClient } from "@prisma/client";
+import { reconcileFlow } from "../execution/execution.state.js";
+import type { DailyLog, TodoSubtask, Prisma, PrismaClient } from "@prisma/client";
 import { normalizeDatePages, type DailyPageRecord } from "./daily-log.pages.js";
 
 export interface UpsertDailyLogInput {
@@ -9,6 +10,8 @@ export interface UpsertDailyLogInput {
 }
 
 export interface TodoItemRecord {
+  suggestBreakdown?: boolean | null;
+  subtasks?: TodoSubtask[];
   id: string;
   pageId?: string | null;
   taskId?: string | null;
@@ -118,18 +121,23 @@ export class DailyLogRepository {
    */
   async replaceTodos(
     userId: string, dateKey: string, todos: TodoItemRecord[], snapshot: DailyLog,
-    pages?: DailyPageRecord[], completion?: PageCompletion,
+    pages?: DailyPageRecord[], completion?: PageCompletion, stoppedSeconds = 0,
   ) {
     if (snapshot.userId !== userId || snapshot.dateKey !== dateKey) throw new Error("DAILY_LOG_NOT_FOUND");
     const state = normalizeDatePages({ ...snapshot, todos, pages: pages ?? normalizeDatePages(snapshot).pages });
+    // 삭제·이동·완료는 일반 체크, 이월, 생각 취소를 포함해 같은 트랜잭션에서 실행 대상에서도 제거한다.
+    const pending = new Map(state.todos.filter(todo => !todo.done).map(todo => [todo.id, todo.pageId]));
+    const pruneFlow = snapshot.todos.some(todo => !todo.done && (!pending.has(todo.id) || pending.get(todo.id) !== todo.pageId));
     const write = async (client: DateWriter) => {
       const result = await this.updateRevision(client, snapshot, {
         todos: state.todos as never,
+        ...(stoppedSeconds > 0 ? { stoppedFocusSeconds: (snapshot.stoppedFocusSeconds ?? 0) + stoppedSeconds } : {}),
         pages: state.pages,
         todoCount: state.todos.length,
         doneCount: state.todos.filter((todo) => todo.done).length,
         previewTodos: [...state.todos].sort((a, b) => a.order - b.order).slice(0, 3).map((todo) => todo.content),
       });
+      if (pruneFlow) await reconcileFlow(client, result);
       if (completion) {
         await client.pageCompletionEvent.create({ data: {
           userId, dateKey, pageId: completion.pageId,
@@ -140,7 +148,7 @@ export class DailyLogRepository {
       return result;
     };
     try {
-      if (completion && "$transaction" in this.prisma) return await this.prisma.$transaction(write);
+      if ((completion || pruneFlow) && "$transaction" in this.prisma) return await this.prisma.$transaction(write);
       return await write(this.prisma);
     } catch (error) {
       if (isDailyLogConflict(error)) throw new Error("DAILY_LOG_CONFLICT");

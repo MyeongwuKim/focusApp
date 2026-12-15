@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery, type QueryClient } from "@tanstack/react-qu
 import { fetchLinkedThoughtTodos, fetchThoughtArchive } from "../../api/thoughtApi";
 import { getApiSessionScope } from "../../api/graphqlEndpoint";
 import { useAuthStore } from "../../stores/useAuthStore";
-import { dailyLogByDateQueryKey, dailyLogsByMonthQueryKey, statsDailyDetailQueryKey } from "../daily-log/queries";
+import { dayloExecutionQueryKey, dailyLogByDateQueryKey, dailyLogsByMonthQueryKey, statsDailyDetailQueryKey } from "../daily-log/queries";
 
 /** 원문과 연결 결과는 API 환경·사용자별 쿼리로 분리해 계정 간 캐시가 공유되지 않게 한다. */
 export function useThoughtScope() {
@@ -38,6 +38,7 @@ export async function reconcileThoughtQueries(client: QueryClient, dates: readon
       client.invalidateQueries({ queryKey: statsDailyDetailQueryKey(date), refetchType: "all" }),
       client.invalidateQueries({ queryKey: dailyLogsByMonthQueryKey(date.slice(0, 7)), refetchType: "all" }),
     ]),
+    client.invalidateQueries({ queryKey: dayloExecutionQueryKey }),
     client.invalidateQueries({ queryKey: ["daylo-thought"] }),
     client.invalidateQueries({ queryKey: ["daylo-page-completion"] }),
   ]);

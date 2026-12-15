@@ -102,7 +102,10 @@ export const activityResolvers = {
     async activityDates(_: unknown, { monthKey }: { monthKey: string }, ctx: GraphQLContext) {
       const { userId, dateKey } = monthScope(ctx, monthKey);
       const [logs, thoughts, carries, recaps] = await Promise.all([
-        ctx.prisma.dailyLog.findMany({ where: { userId, monthKey, OR: [{ todoCount: { gt: 0 } }, { memo: { not: null } }] }, select: { dateKey: true } }),
+        ctx.prisma.dailyLog.findMany({ where: { userId, monthKey, OR: [
+          { todoCount: { gt: 0 } }, { memo: { not: null } },
+          { stoppedFocusSeconds: { gt: 0 } }, { restAccumulatedSeconds: { gt: 0 } },
+        ] }, select: { dateKey: true } }),
         ctx.prisma.thoughtRecord.findMany({ where: { userId, recordedDateKey: dateKey }, select: { recordedDateKey: true }, distinct: ["recordedDateKey"] }),
         ctx.prisma.todoCarry.findMany({ where: { userId, dateKey, undone: false }, select: { dateKey: true } }),
         savedRecaps(ctx, { userId, dateKey }),

@@ -12,6 +12,14 @@ function reply(selection: unknown) {
 }
 
 describe("하루 회고 AI", () => {
+  it("휴식은 서버에서만 요약에 반영하고 추가 전송하지 않는다", async () => {
+    const fetcher = vi.fn(async (_url: string, _init: RequestInit) => reply({ plans: [], done: [0], pending: [0], notes: [0] }));
+    const { summary } = await summarizeDay({ ...facts, restSeconds: 125 }, { ...options, fetcher });
+    expect(summary).toContain("휴식 2분");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).input[1].content).not.toContain("restSeconds");
+  });
+
   it("선택한 원문과 할 일을 상태별로 구분하고 서버에서 집계한다", async () => {
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => reply({ plans: [], done: [1], pending: [0], notes: [1] }));
     const { summary } = await summarizeDay(facts, { ...options, fetcher });

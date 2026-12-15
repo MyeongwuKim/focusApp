@@ -48,7 +48,9 @@ function ActivityRail({ done, total }: { done: number; total: number }) {
 export function ActivityDay({ dateKey, openMonth }: Props) {
   const { goPage } = useAppNavigation();
   const { dailyLogByDateQuery: log } = useDailyLogQuery({ dateKey });
-  const { scope, thoughtActionId, recap, history, generate, carry, undo, pending, processing, success, addedPlan, error } = useActivityDetail(dateKey);
+  const { scope, thoughtActionId, recap, history, generate, carry, undo, pending, processing, success, addedPlan, error } = useActivityDetail(
+    dateKey, log.isPending ? null : log.data?.revision ?? 0,
+  );
   const [plan, setPlan] = useState<Plan | null>(null);
   const [flipping, setFlipping] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -73,7 +75,8 @@ export function ActivityDay({ dateKey, openMonth }: Props) {
   const done = todos.filter(todo => todo.done).length;
   const pages = log.data?.pages ?? [];
   const completed = pages.filter(p => p.todoCount > 0 && p.doneCount === p.todoCount).length;
-  const focus = Math.floor(dailyFocusSeconds(todos, date, today, now) / 60);
+  const focus = Math.floor(dailyFocusSeconds(todos, date, today, now, log.data?.stoppedFocusSeconds) / 60);
+  const rest = Math.max(0, log.data?.restAccumulatedSeconds ?? 0);
   const canGenerate = recap.isSuccess && (!recap.data || recap.data.stale);
 
   const reflection = recap.data?.stale ? null : recap.data?.reflection;
@@ -90,10 +93,11 @@ export function ActivityDay({ dateKey, openMonth }: Props) {
       <time dateTime={dateKey}>{dateKey.slice(5).replace("-", ".")}</time>
       <span>{weekday.format(date)}{today && " · 오늘"}</span>
     </button>
-    <dl className="activity-metrics">
+    <dl className="activity-metrics" data-rest={rest > 0 || undefined}>
       <div><dt>완료</dt><dd>{log.isSuccess ? done + "/" + todos.length : "—"}</dd></div>
       <div><dt>집중</dt><dd>{log.isSuccess ? focus + "분" : "—"}</dd></div>
       <div><dt>페이지</dt><dd>{log.isSuccess ? completed + "/" + pages.length : "—"}</dd></div>
+      {rest > 0 && <div><dt>휴식</dt><dd>{rest < 60 ? "1분 미만" : Math.floor(rest / 60) + "분"}</dd></div>}
     </dl>
     <ActivityRail done={done} total={todos.length} />
     <section className="activity-recap">

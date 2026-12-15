@@ -19,6 +19,7 @@ type WeatherSettingsRawPayload = {
 
 export type AuthStateSyncPayload = {
   loggedIn?: unknown;
+  ownerId?: unknown;
   token?: unknown;
   apiOrigin?: unknown;
 };

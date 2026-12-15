@@ -245,3 +245,9 @@
 @media (prefers-reduced-motion:reduce) {
   .daylo-overlay.overlay-enter { animation:none; }
 }
+
+.daylo-current-label { color:var(--daylo-primary-ink); font:var(--daylo-type-note); font-weight:var(--daylo-weight-action); }
+.daylo-task-row .daylo-skip { min-width:44px; white-space:nowrap; }
+.daylo-task-row[data-flow-current] .daylo-subtask-progress { order:1; margin-left:var(--title-start); }
+.daylo-task-row[data-flow-current][data-subtasks] .daylo-task-detail { flex-basis:calc(100% - var(--title-start) - var(--style-gap) - 4em); }
+.daylo-task-row[data-flow-current] .daylo-subtask-list { order:2; }

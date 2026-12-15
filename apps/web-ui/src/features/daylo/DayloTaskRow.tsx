@@ -1,8 +1,9 @@
 import { useSortableItem } from "../../hooks/useSortableItem";
 import { useId } from "react";
-import { FiCheck, FiPause, FiPlay } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronUp, FiGitBranch, FiPause, FiPlay } from "react-icons/fi";
 import type { DailyLogTodo } from "../../api/dailyLogApi";
 import { DayloPageComplete, DayloPageHeading } from "./DayloPageChrome";
+import "./breakdown.css";
 import type { TaskItem } from "../todo/types";
 
 function timeLabel(item: TaskItem, todo?: DailyLogTodo) {
@@ -25,22 +26,32 @@ type Props = {
   onSelect: () => void;
   canFocus: boolean;
   onCheck: () => void;
+  onSkip?: () => void;
   onFocus: () => void;
   onMenu: () => void;
+  expanded: boolean;
+  onExpand: () => void;
+  onBreakdown: () => void;
+  onSubtask: (id: string, done: boolean) => void;
 };
 
 /** 실제 할 일 행을 표시하며 Flow의 도착 위치와 접근성 포커스가 참조할 안정적인 ID를 제공한다. */
-export function DayloTaskRow({ item, todo, disabled, sortable, selected, onSelect, canFocus, onCheck, onFocus, onMenu }: Props) {
+export function DayloTaskRow({ item, todo, disabled, sortable, selected, onSelect, canFocus, onCheck, onSkip, onFocus, onMenu, expanded, onExpand, onBreakdown, onSubtask }: Props) {
   const canDrag = sortable && !disabled;
   const { setNodeRef, setActivatorNodeRef, style, isDragging, attributes, listeners } = useSortableItem({
     id: item.id, disabled: !canDrag, stylePreset: "elevateOnDrag",
   });
   const done = item.status === "done";
   const running = item.status === "in_progress";
+  const showFocus = (running || item.status === "paused") && canFocus && selected === undefined;
+  const subtasks = todo?.subtasks ?? [];
+  const hasChildren = selected === undefined && subtasks.length > 0;
+  const progress = `${subtasks.filter(step => step.done).length}/${subtasks.length}`;
+  const current = !!onSkip && selected === undefined && !showFocus && !done;
   const timeId = useId();
   const time = timeLabel(item, todo);
   return (
-    <div ref={setNodeRef} style={style} data-selected={selected} data-dragging={isDragging} tabIndex={-1} data-daylo-todo-id={item.id} className={`daylo-task-row ${done ? "is-done" : ""}`}>
+    <div ref={setNodeRef} style={style} data-selected={selected} data-dragging={isDragging} tabIndex={-1} data-daylo-todo-id={item.id} data-subtasks={hasChildren || undefined} data-flow-current={current || undefined} className={`daylo-task-row ${done ? "is-done" : ""}`}>
       {selected !== undefined ? (
         <button className="daylo-check daylo-select" aria-label={`${item.label} 선택`} aria-pressed={selected} disabled={disabled} onClick={onSelect}>
           <span>{selected && <FiCheck />}</span>
@@ -49,16 +60,41 @@ export function DayloTaskRow({ item, todo, disabled, sortable, selected, onSelec
         <span>{done && <FiCheck />}</span>
       </button>}
       <button ref={setActivatorNodeRef} className="daylo-task-detail" aria-label={selected === undefined ? `${item.label} 메뉴` : item.label} aria-haspopup={selected === undefined ? "dialog" : undefined} aria-pressed={selected}
-        aria-describedby={[time && timeId, canDrag && attributes["aria-describedby"]].filter(Boolean).join(" ") || undefined}
+        aria-describedby={[(time || current) && timeId, canDrag && attributes["aria-describedby"]].filter(Boolean).join(" ") || undefined}
         disabled={disabled} onClick={selected === undefined ? onMenu : onSelect} {...listeners}
         onKeyDown={event => { if (selected === undefined && event.code === "Space") listeners?.onKeyDown?.(event); }}>
+        {current && <span className="daylo-current-label" id={timeId}>현재</span>}
         <span className="daylo-task-title" data-daylo-todo-title>{item.label}</span>
-        {time && <span className="daylo-task-time" id={timeId}>{running ? "집중 중 · " : item.status === "paused" ? "일시정지 · " : ""}{time}</span>}
+        {time && <span className="daylo-task-time" id={current ? undefined : timeId}>{running ? "집중 중 · " : item.status === "paused" ? "일시정지 · " : ""}{time}</span>}
       </button>
-      {(running || item.status === "paused") && canFocus && selected === undefined && (
+      {current && <button className="daylo-text-button daylo-skip" disabled={disabled} onClick={onSkip}>건너뛰기</button>}
+      {selected === undefined && !current && !done && !showFocus && !hasChildren && todo?.suggestBreakdown && (
+        <button className="daylo-breakdown-trigger" aria-haspopup="dialog"
+          aria-label={`${item.label} 작게 나누기`} disabled={disabled} onClick={onBreakdown}>
+          <FiGitBranch aria-hidden />
+        </button>
+      )}
+      {hasChildren && (
+        <button className="daylo-subtask-progress" aria-expanded={expanded} disabled={disabled}
+          aria-label={`${item.label} 하위 할 일 ${progress} ${expanded ? "접기" : "펼치기"}`} onClick={onExpand}>
+          {progress}{expanded ? <FiChevronUp aria-hidden /> : <FiChevronDown aria-hidden />}
+        </button>
+      )}
+      {showFocus && (
         <button className={`daylo-icon-button ${running ? "daylo-active-control" : ""}`} aria-label={`${item.label} ${running ? "집중 일시정지" : "집중 재개"}`} onClick={onFocus}>
           {running ? <FiPause /> : <FiPlay />}
         </button>
+      )}
+      {hasChildren && expanded && (
+        <div className="daylo-subtask-list" role="group" aria-label={`${item.label} 하위 할 일`} data-disable-date-sheet-swipe="true">
+          {subtasks.map(step => (
+            <button key={step.id} role="checkbox" aria-checked={step.done} disabled={disabled || done}
+              aria-label={`${step.title} ${step.done ? "완료 취소" : "완료"}`} onClick={() => onSubtask(step.id, !step.done)}>
+              <span className={`daylo-check ${step.done ? "is-done" : ""}`}><span>{step.done && <FiCheck />}</span></span>
+              <span>{step.title}</span>
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );

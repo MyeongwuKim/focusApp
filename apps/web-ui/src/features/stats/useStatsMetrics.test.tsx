@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as dailyLogApi from "../../api/dailyLogApi";
 import { dailyLogsByMonthQueryKey, statsDailyDetailQueryKey } from "../../queries/daily-log/queries";
-import { useStatsMetrics } from "./useStatsMetrics";
+import { dailyFocusSeconds, useStatsMetrics } from "./useStatsMetrics";
 
 vi.mock("../../api/dailyLogApi", async () => {
   const actual = await vi.importActual<typeof import("../../api/dailyLogApi")>("../../api/dailyLogApi");
@@ -189,4 +189,12 @@ describe("useStatsMetrics cache recompute", () => {
       expect(result.current.time.totalFocus).toBe(60);
     });
   });
+});
+
+it("집중을 종료한 뒤 미완료 상태나 이월 때문에 해당 날짜의 확정 시간이 사라지지 않는다", () => {
+  const day = new Date(2026, 3, 25);
+  expect(dailyFocusSeconds([], day, false, day.getTime(), 140)).toBe(140);
+  const completed = buildDailyDetail(true).todos;
+  expect(dailyFocusSeconds(completed, day, false, day.getTime(), 140)).toBe(3740);
+  expect(dailyFocusSeconds(completed, day, false, day.getTime())).toBe(3600);
 });

@@ -449,7 +449,8 @@ describe("DailyLogService", () => {
     const { service, repository } = createService();
     const before = createLog([createTodo()], { revision: 1 });
     const added = createTodo({ id: "concurrent", order: 1, content: "새 기기 추가" });
-    const concurrent = createLog([createTodo({ startedAt: new Date("2026-04-29T08:00:00Z") }), added], { revision: 2 });
+    const subtasks = [{ id: "child", title: "자료 확인", done: true, completedAt: new Date() }];
+    const concurrent = createLog([createTodo({ suggestBreakdown: true, subtasks, startedAt: new Date("2026-04-29T08:00:00Z") }), added], { revision: 2 });
     repository.findByDate.mockResolvedValueOnce(before).mockResolvedValueOnce(concurrent);
     repository.replaceTodos
       .mockRejectedValueOnce(new Error("DAILY_LOG_CONFLICT"))
@@ -458,7 +459,7 @@ describe("DailyLogService", () => {
     expect(repository.findByDate).toHaveBeenCalledTimes(2);
     expect(repository.replaceTodos.mock.calls[1][3]).toBe(concurrent);
     expect(result.todos).toEqual([
-      expect.objectContaining({ id: "todo-1", content: "수정 제목", startedAt: new Date("2026-04-29T08:00:00Z") }),
+      expect.objectContaining({ id: "todo-1", content: "수정 제목", suggestBreakdown: false, subtasks, startedAt: new Date("2026-04-29T08:00:00Z") }),
       added
     ]);
   });
@@ -563,5 +564,54 @@ describe("DailyLogService.movePageTodos", () => {
     });
     expect(moved.pages[0].id).toBe("legacy:legacy-log-1");
     expect(moved.todos[0]).toEqual(createTodo({ pageId: moved.pages[1].id }));
+  });
+});
+
+describe("홈 위젯 완료", () => {
+  const task = { userId: "user-1", dateKey: "2026-04-29", todoId: "todo-1" };
+  const widget = { pageId: "legacy:legacy-log-1", expectedRevision: 0 };
+
+  it("서울 자정 경계를 넘은 어제 위젯은 완료하지 않는다", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-29T15:00:00Z"));
+    const { service, repository } = createService();
+    repository.findByDate.mockResolvedValue(createLog([createTodo()]));
+    await expect(service.completeTodo(task, widget)).rejects.toThrow("STALE_WIDGET");
+    expect(repository.replaceTodos).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...widget, pageId: "moved" },
+    { ...widget, expectedRevision: 1 },
+  ])("다른 페이지 또는 버전의 위젯은 저장하지 않는다 %o", async (snapshot) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-29T14:59:59Z"));
+    const { service, repository } = createService();
+    repository.findByDate.mockResolvedValue(createLog([createTodo()], { revision: null }));
+    await expect(service.completeTodo(task, snapshot)).rejects.toThrow("STALE_WIDGET");
+    expect(repository.replaceTodos).not.toHaveBeenCalled();
+  });
+
+  it.each(["Unknown/City", "+09:00", "", "A".repeat(100)])("잘못된 기기 시간대는 저장하지 않는다 %s", async (timeZone) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-29T14:59:59Z"));
+    const { service, repository } = createService();
+    repository.findByDate.mockResolvedValue(createLog([createTodo()]));
+    await expect(service.completeTodo(task, { ...widget, timeZone })).rejects.toThrow("INVALID_WIDGET_TIME_ZONE");
+    expect(repository.replaceTodos).not.toHaveBeenCalled();
+  });
+
+  it("legacy 위젯 완료도 일시정지 시간을 제외해 저장한다", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-29T14:59:59Z"));
+    const { service, repository } = createService();
+    repository.findByDate.mockResolvedValue(createLog([createTodo({
+      startedAt: new Date("2026-04-29T14:57:00Z"),
+      pausedAt: new Date("2026-04-29T14:58:00Z"),
+      deviationSeconds: 10,
+    })], { revision: null }));
+    repository.replaceTodos.mockImplementation(async (_userId, _date, todos) => createLog(todos));
+    const log = await service.completeTodo(task, widget);
+    expect(log.todos[0]).toMatchObject({ done: true, pausedAt: null, actualFocusSeconds: 50 });
   });
 });

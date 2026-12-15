@@ -64,9 +64,6 @@ const envSchema = z.object({
   // 로컬·개발 서버에서만 Luna를 먼저 사용하고 운영은 기존 모델 선택을 유지한다.
   OPENAI_THOUGHT_MODEL: z.string().trim().min(1).optional()
     .transform(model => model ?? (process.env.NODE_ENV === "development" ? "gpt-6-luna" : undefined)),
-  DAYLO_RENEWAL_ENABLED: z.enum(["true", "false"])
-    .default(process.env.NODE_ENV === "production" ? "false" : "true")
-    .transform((value) => value === "true"),
   THOUGHT_DAILY_LIMIT: z.coerce.number().int().min(1).max(500).default(30),
   THOUGHT_RECORD_DAILY_LIMIT: z.coerce.number().int().min(1).max(1000).default(120),
   BATCH_API_SECRET: z.string().min(1).optional(),

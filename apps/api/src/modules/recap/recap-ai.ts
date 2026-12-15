@@ -9,13 +9,15 @@ export type RecapFacts = {
   /** 미완료 목록 중 집중 타이머가 없고 아직 세분화하지 않은 항목의 인덱스. */
   eligible: number[];
   focusSeconds: number;
+  /** 종료한 휴식만 로컬 문장 작성과 회고 변경 판정에 쓴다. */
+  restSeconds?: number;
   pages: number;
   carried: number;
 };
 
 /** 배열 인덱스의 근거가 사라지지 않도록 큰 입력은 자르지 않고 호출 전에 거절한다. */
 export function serializeFacts(facts: RecapFacts) {
-  const input = JSON.stringify(facts);
+  const input = JSON.stringify({ ...facts, restSeconds: undefined });
   if (input.length > 48_000) throw new Error("RECAP_TOO_LONG");
   return input;
 }
@@ -108,6 +110,15 @@ function groundedAction(idea: z.infer<typeof reflection>, facts: RecapFacts, pla
   });
 }
 
+/** 종료된 세션은 분 단위로 합산하되 1분 미만의 기록도 구별한다. */
+export function activitySummary(facts: RecapFacts) {
+  const duration = (seconds: number) => seconds > 0 && seconds < 60 ? "1분 미만" : Math.floor(seconds / 60) + "분";
+  const focus = duration(facts.focusSeconds);
+  return facts.restSeconds
+    ? `집중 ${focus}, 휴식 ${duration(facts.restSeconds)}을 기록했어요. 완료한 페이지는 ${facts.pages}페이지예요.`
+    : `기록된 집중 시간은 ${focus}, 완료한 페이지는 ${facts.pages}페이지예요.`;
+}
+
 /** 모델이 고른 문장과 제목은 원본에서 다시 가져와 계획을 성과로 바꾸거나 없는 문장을 만들어 낼 수 없게 한다. */
 function render(facts: RecapFacts, value: unknown) {
   const choice = selection.parse(value);
@@ -115,14 +126,12 @@ function render(facts: RecapFacts, value: unknown) {
   const pending = excerpts(facts.pending, choice.pending);
   const notes = excerpts(facts.notes, choice.notes);
   const total = facts.done.length + facts.pending.length;
-  const minutes = Math.floor(facts.focusSeconds / 60);
-  const focus = minutes || !facts.focusSeconds ? minutes + "분" : "1분 미만";
   const highlights = done.length ? done.join(", ") + (done.length < facts.done.length ? " 등 " : " 포함 ") : "";
   const rest = pending.length < facts.pending.length ? ` 외 ${facts.pending.length - pending.length}개` : "";
   const summary = [
     notes.length ? notes.map(text => "“" + text + "”").join(" ") : null,
     total ? `${highlights}할 일 ${total}개 중 ${facts.done.length}개를 마쳤어요.` : null,
-    `기록된 집중 시간은 ${focus}, 완료한 페이지는 ${facts.pages}페이지예요.`,
+    activitySummary(facts),
     pending.length ? `남은 할 일은 ${pending.join(", ")}${rest}입니다.` : null,
     facts.carried ? `할 일 ${facts.carried}개를 이월했어요.` : null,
   ].filter(Boolean).join(" ");

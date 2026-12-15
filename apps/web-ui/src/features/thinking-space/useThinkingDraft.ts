@@ -202,7 +202,7 @@ export function useThinkingDraft({
       if (!isActive(op) || op.cancelStarted) return;
       // 재시도 응답이 유실됐다면 이전 실패 영수증으로 직접 추가를 허용하지 않는다.
       setRecord(null);
-      setFeedback({ message: op.recordId ? "정리 상태를 확인하지 못했어요. 원문을 보관했으니 다시 시도해 주세요." : "원문 저장을 확인하지 못했어요. 입력한 내용은 이 화면에 남아 있어요.", error: true });
+      setFeedback({ message: op.recordId ? "정리 상태를 확인하지 못했어요. 원문을 보관했으니 다시 시도해 주세요." : "저장 여부를 확인할 수 없어요.", error: true });
       finish(op);
     }
   }, [scope, updateDraft, isActive, cancelKnown, applyRecord, observe, finish, queryClient, record?.state, reconcileDetached]);

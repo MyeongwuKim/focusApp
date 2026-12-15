@@ -22,6 +22,8 @@ export type FocusLiveActivityControlEventAckPayload = {
 };
 
 export type FocusLiveActivityBridgeHandlerDeps = {
+  syncWidget: (payload: Record<string, unknown>) => Promise<unknown>;
+  syncFlow: (payload: Record<string, unknown>) => Promise<unknown>;
   startFocusLiveActivity: (payload: FocusLiveActivityPayload) => Promise<unknown>;
   updateFocusLiveActivity: (payload: FocusLiveActivityPayload) => Promise<unknown>;
   endFocusLiveActivity: (payload: Pick<FocusLiveActivityPayload, "todoId" | "dateKey">) => Promise<unknown>;
@@ -35,6 +37,16 @@ export async function handleFocusLiveActivityBridgeMessage(
   const messageType = readBridgeType(parsedData);
   if (!messageType) {
     return false;
+  }
+
+  if (messageType === "REST_FLOW_LIVE_ACTIVITY_SYNC" || messageType === "REST_HOME_WIDGET_SYNC") {
+    const payload = readBridgePayloadRecord(parsedData);
+    if (payload && typeof payload.showTitles === "boolean" &&
+        typeof payload.ownerId === "string" && payload.ownerId.trim()) {
+      if (messageType === "REST_HOME_WIDGET_SYNC") await deps.syncWidget(payload);
+      else await deps.syncFlow(payload);
+    }
+    return true;
   }
 
   if (messageType === "REST_FOCUS_LIVE_ACTIVITY_START") {

@@ -1,9 +1,10 @@
+import { requestActivityPreference } from "../settings/activityPreference";
 import { readTimerDefaults } from "../settings/timerDefaults";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { FiCornerUpLeft, FiPlus, FiChevronRight, FiClock, FiEdit2, FiLayers, FiPause, FiPlay, FiTrash2 } from "react-icons/fi";
+import { FiGitBranch, FiCornerUpLeft, FiPlus, FiChevronRight, FiClock, FiEdit2, FiLayers, FiPause, FiPlay, FiSquare, FiTrash2 } from "react-icons/fi";
 import { captureAuthSession, isCurrentAuthSession } from "../../api/authSession";
-import { movePageTodos, createTodoPage, deleteTodoPage, reorderPageTodos, reorderTodoPages, updateTodoContent, type DailyLogPayload } from "../../api/dailyLogApi";
+import { setTodoSubtaskDone, movePageTodos, createTodoPage, deleteTodoPage, reorderPageTodos, reorderTodoPages, updateTodoContent, type DailyLogPayload } from "../../api/dailyLogApi";
 import { shiftDateKey, parseDateKey } from "../calendar/utils/date";
 import { useHorizontalSwipeGesture } from "../../hooks/useHorizontalSwipeGesture";
 import { useAppNavigation } from "../../providers/AppNavigationProvider";
@@ -15,9 +16,12 @@ import { syncNativeFocusLiveActivityFromLog } from "../todo/date-todos/hooks/use
 import { useDateTodosRouteContext } from "../todo/date-todos/DateTodosRouteProvider";
 import { shouldCompletePageTurn } from "../todo/date-todos/utils/pageTurnMotion";
 import type { TaskItem } from "../todo/types";
+import { BreakdownSheet } from "./BreakdownSheet";
+import { requestId } from "./requestId";
 import { PageManager } from "./PageManager";
 import { DayloPageComplete, DayloPageHeading, DayloPageIndicator } from "./DayloPageChrome";
 import { DayloMovePreview, DayloMoveTargets } from "./DayloMoveUI";
+import { useDayloExecution } from "./useDayloExecution";
 import { useTaskMove } from "./useTaskMove";
 import { DayloTaskOrder } from "./DayloTaskOrder";
 import { DayloTaskRow, DayloPagePreview } from "./DayloTaskRow";
@@ -35,6 +39,9 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
   const { goPage } = useAppNavigation();
   const { pages, index, page } = useMemo(() => resolveDayloPage(log, search), [log, search]);
   const pageId = page.id;
+  const execution = useDayloExecution(isActive);
+  const { flow, timer } = execution;
+  const onFlowPage = flow?.dateKey === dateKey && flow.pageId === pageId;
   const linkedTodoId = new URLSearchParams(search).get("todoId");
   const linkedTodo = linkedTodoId ? log?.todos.find(todo => todo.id === linkedTodoId) : undefined;
   const linkHandledRef = useRef<string | null>(null);
@@ -58,7 +65,9 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
 
   const today = formatDateKey(new Date());
   const { dailyLogByDateQuery: todayQuery } = useDailyLogQuery({ dateKey: dateKey !== today ? today : null });
-  const otherDateActive = todayQuery.data?.todos.find(todo => todo.startedAt && !todo.done);
+  const todayFocus = todayQuery.data?.todos.find(todo => todo.startedAt && !todo.done);
+  const otherDateActive = timer ? (timer.dateKey !== dateKey ? timer : null)
+    : todayFocus && { dateKey: today, todoId: todayFocus.id, paused: !!todayFocus.pausedAt, title: todayFocus.content, rest: false };
   const selectionRef = useRef({ dateKey, pageId, isActive, search, session: captureAuthSession() });
   useLayoutEffect(() => { selectionRef.current = { dateKey, pageId, isActive, search, session: captureAuthSession() }; }, [dateKey, pageId, isActive, search]);
   function isOriginalRoute(snapshot: typeof selectionRef.current) {
@@ -167,7 +176,7 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
   }
   const [managing, setManaging] = useState(false);
   useEffect(() => { setManaging(false); }, [dateKey, isActive]);
-  const canManage = isActive && query.isSuccess && !isItemsHydrating && !working && !checking && !editing && !managing;
+  const canManage = isActive && !execution.pending && query.isSuccess && !isItemsHydrating && !working && !checking && !editing && !managing;
   const flip = useDayloFlip({
     pageIds: pages.map(p => p.id), index, dateKey, active: isActive, onNavigate: navigatePage,
     onPastEnd: canManage ? openManager : undefined,
@@ -198,13 +207,46 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     if (last) navigatePage(last.id);
     requestDayloHaptic("selection");
   }
+  const activeFocus = items.find(item => item.status === "in_progress" || item.status === "paused");
+  const occupied = Boolean(timer || activeFocus || otherDateActive || session.active === "rest");
+  const currentId = onFlowPage && !flow.paused && !occupied ? flow.currentTodoId : null;
+
+  // 현재 행이 바뀌면 실행 중인 페이지에서만 드러낸다. 다른 페이지 탐색과 이동 모션은 유지한다.
+  useEffect(() => {
+    if (!isActive || !currentId || isItemsHydrating) return;
+    const stage = flip.stageRef.current;
+    const frame = requestAnimationFrame(() => {
+      stage?.querySelector<HTMLElement>("[data-flow-current]")?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentId, isActive, isItemsHydrating, flip.stageRef]);
+
+  /** 사용자가 복귀를 눌렀을 때만 원래 실행 날짜와 페이지를 연다. */
+  function returnToFlow() {
+    if (!flow) return;
+    goPage("/date-tasks", { query: { date: flow.dateKey, page: flow.pageId, todoId: flow.currentTodoId }, replace: true });
+  }
+
+  /** 선택 시트가 열려 있는 동안 다른 날짜나 페이지로 이동했으면 이전 페이지를 실행하지 않는다. */
+  async function startPageFlow() {
+    const origin = selectionRef.current;
+    if (!(await requestActivityPreference()) || !isOriginalRoute(origin) || selectionRef.current.pageId !== pageId) return;
+    await execution.start(dateKey, pageId, log?.revision ?? 0);
+  }
+
+  async function resumeFlow() {
+    const origin = selectionRef.current;
+    if (await execution.control("RESUME") && !onFlowPage && isOriginalRoute(origin)) returnToFlow();
+  }
+
   async function handleCheck(item: TaskItem) {
-    if (checking || working) return;
+    if (checking || working || execution.pending) return;
     flip.cancelAutoFlip();
     setChecking(item.id);
     const before = selectionRef.current;
     try {
-      if (!(await context.toggleDayloTaskDone(item.id))) return;
+      const completeCurrent = currentId === item.id && item.status !== "done";
+      if (!(await (completeCurrent ? execution.control("COMPLETE") : context.toggleDayloTaskDone(item.id)))) return;
       requestDayloHaptic("check");
       if (item.status === "done") return;
       const latest = queryClient.getQueryData<DailyLogPayload | null>(dailyLogByDateQueryKey(dateKey));
@@ -216,13 +258,35 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       setChecking(null);
     }
   }
-  /** 제목 수정, 집중 및 알림, 삭제를 현재 페이지의 실제 할 일로 처리한다. */
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [breakdownId, setBreakdownId] = useState<string | null>(null);
+  const breakdown = log?.todos.find(todo => todo.id === breakdownId && !todo.done && page.todoIds.includes(todo.id));
+  useEffect(() => {
+    setBreakdownId(null);
+    setExpanded([]);
+  }, [dateKey, pageId, isActive]);
+
+  /** 하위 체크는 상위 완료·자동 넘김을 호출하지 않고 원래 날짜와 revision에만 저장한다. */
+  async function checkSubtask(todoId: string, subtaskId: string, done: boolean) {
+    if (!log || checking || workingRef.current) return;
+    const origin = selectionRef.current;
+    const result = await persist(() => setTodoSubtaskDone({
+      dateKey, todoId, expectedRevision: log.revision ?? 0, subtaskId, done, requestId: requestId(),
+    }));
+    if (!result && isOriginalRoute(origin)) void query.refetch();
+  }
+  /** 제목 수정, 세분화, 집중 및 알림, 삭제를 현재 페이지의 실제 할 일로 처리한다. */
   async function rowMenu(item: TaskItem) {
     const origin = selectionRef.current;
+    const todo = log?.todos.find(t => t.id === item.id);
     const choice = await actionSheet({
       title: item.label,
       items: [
+        ...(item.status === "paused" || item.status === "in_progress"
+          ? [{ label: "집중 종료", value: "stopFocus", icon: <FiSquare /> }] : []),
         ...(dateKey <= today && item.status === "todo" ? [{ label: "집중 시작", value: "start", icon: <FiPlay /> }] : []),
+        ...(todo && !todo.done && (todo.subtasks?.length ?? 0) < 7
+          ? [{ label: "작게 나누기", value: "breakdown", icon: <FiGitBranch /> }] : []),
         { label: "할 일 선택", value: "select", icon: <FiLayers /> },
         { label: "제목 수정", value: "edit", icon: <FiEdit2 /> },
         { label: "집중·알림 설정", value: "focus", icon: <FiClock /> },
@@ -230,10 +294,13 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       ],
     });
     if (!isOriginalRoute(origin)) return;
-    if (choice === "select") move.toggle(item.id);
+    if (choice === "breakdown") setBreakdownId(item.id);
+    else if (choice === "select") move.toggle(item.id);
     else if (choice === "edit") {
       setEditing(item.id);
       setInput(item.label);
+    } else if (choice === "stopFocus") {
+      await execution.stopFocus(dateKey, item.id, log?.revision ?? 0);
     } else if (choice === "start") {
       context.handleDateTaskAction(item.id, "start");
     } else if (choice === "focus") {
@@ -290,7 +357,6 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     if (result && isOriginalRoute(origin)) navigatePage(projectDayloPages(result)[Math.max(0, index - 1)]?.id ?? VIRTUAL_PAGE_ID);
   }
   const preview = flip.targetIndex === null ? null : pages[flip.targetIndex];
-  const activeFocus = items.find(item => item.status === "in_progress" || item.status === "paused");
   return <div className="daylo-home" aria-label="할 일" onPointerDownCapture={flip.cancelAutoFlip} data-daylo-date={dateKey}>
     <header className="daylo-date-header" onTouchStart={dateGesture.handleTouchStart} onTouchMove={dateGesture.handleTouchMove} onTouchEnd={dateGesture.handleTouchEnd} onTouchCancel={dateGesture.handleTouchCancel}>
       <div className="daylo-date-meta">
@@ -315,7 +381,16 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     </header>
     {linkedTodoId && query.isSuccess && !linkedTodo && <p className="daylo-link-missing" role="status">이 할 일은 삭제되었거나 날짜에 없어요.</p>}
     {activeFocus && !page.todoIds.includes(activeFocus.id) && <button className="daylo-focus-link" onClick={() => { const target = pages.findIndex(p => p.todoIds.includes(activeFocus.id)); flip.flipTo(target); }}><FiClock /> {activeFocus.status === "paused" ? "일시정지" : "집중 중"} · {activeFocus.label} <FiChevronRight /></button>}
-    {otherDateActive && <button className="daylo-focus-link" onClick={() => goPage("/date-tasks", { query: { date: today, todoId: otherDateActive.id }, replace: true })}><FiClock /> {otherDateActive.pausedAt ? "일시정지" : "집중 중"} · {otherDateActive.content} <FiChevronRight /></button>}
+    {otherDateActive && <button className="daylo-focus-link" onClick={() => goPage("/date-tasks", {
+      query: { date: otherDateActive.dateKey, ...(otherDateActive.todoId ? {todoId:otherDateActive.todoId} : {}) }, replace: true,
+    })}><FiClock /> {otherDateActive.rest ? "휴식 중" : otherDateActive.paused ? "일시정지" : "집중 중"}
+      {otherDateActive.title && ` · ${otherDateActive.title}`} <FiChevronRight /></button>}
+    {flow && !occupied && (flow.paused || !onFlowPage) && (
+      <button className="daylo-focus-link" disabled={execution.pending}
+        onClick={flow.paused ? resumeFlow : returnToFlow}>
+        <FiPlay aria-hidden />{flow.paused ? "페이지 실행 이어가기" : "실행 중인 페이지로 돌아가기"}<FiChevronRight aria-hidden />
+      </button>
+    )}
     {session.active === "rest" && <button className="daylo-focus-link" onClick={() => context.toggleRestSession()}><FiPause /> 휴식 중 · {session.restMinutes}분 <span>종료</span></button>}
     <div className="daylo-page-stage" data-edge={move.drag && !destination && index + move.drag.edge >= 0 ? move.drag.edge : 0} data-depth={Math.min(2, pages.length - 1)} ref={flip.stageRef} style={flip.style} data-settling={flip.settling} onTouchStartCapture={selecting ? undefined : flip.gesture.handleTouchStart} onTouchMoveCapture={flip.gesture.handleTouchMove} onTouchEndCapture={flip.gesture.handleTouchEnd} onTouchCancelCapture={flip.gesture.handleTouchCancel}>
       {flip.pastEnd && <div className="daylo-page-add-hint" aria-hidden="true"><FiPlus size={22} />새 페이지</div>}
@@ -341,10 +416,15 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
                 const item = itemMap.get(id);
                 if (!item) return null;
                 return <DayloTaskRow key={id} item={item} todo={log?.todos.find(todo => todo.id === id)}
-                  disabled={Boolean(checking) || working}
+                  disabled={Boolean(checking) || working || execution.pending}
                   selected={selecting ? move.group.includes(id) : undefined} onSelect={() => move.toggle(id)}
                   sortable={isActive && !editing && !flip.settling && !isItemsHydrating && visibleItems.length === page.todoIds.length}
                   canFocus={dateKey <= today && item.status !== "overdue"}
+                  expanded={expanded.includes(id)}
+                  onExpand={() => setExpanded(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id])}
+                  onBreakdown={() => setBreakdownId(id)}
+                  onSubtask={(subtaskId, done) => void checkSubtask(id, subtaskId, done)}
+                  onSkip={currentId === id ? () => void execution.control("SKIP") : undefined}
                   onCheck={() => void handleCheck(item)}
                   onFocus={() => context.handleDateTaskAction(id, item.status === "in_progress" ? "pause" : item.status === "paused" ? "resume" : "start")}
                   onMenu={() => void rowMenu(item)} />;
@@ -384,12 +464,37 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       hover={move.drag?.button ?? destination?.page ?? null} dragging={!!move.drag} disabled={working || move.busy}
       onMove={target => void move.send(move.selected,target,null)} onCancel={move.clear} /> :
     <DayloPageIndicator target={flip.targetIndex} progress={flip.progress} ids={pages.map(p => p.id)} index={index} disabled={flip.settling} onSelect={flip.flipTo} />}
+    {breakdown && isActive && <BreakdownSheet key={JSON.stringify([dateKey, breakdown.id, breakdown.content])}
+      dateKey={dateKey} revision={log?.revision ?? 0} todo={breakdown}
+      onClose={() => setBreakdownId(null)}
+      onSaved={() => {
+        setExpanded(ids => ids.includes(breakdown.id) ? ids : [...ids, breakdown.id]);
+        setBreakdownId(null);
+        // 추천 버튼은 적용 직후 사라지므로 원래 버튼으로 돌아갈 수 없을 때 진행 버튼을 선택한다.
+        requestAnimationFrame(() => {
+          if (document.activeElement !== document.body || !selectionRef.current.isActive) return;
+          const rows = flip.stageRef.current?.querySelectorAll<HTMLElement>("[data-daylo-todo-id]");
+          const row = Array.from(rows ?? []).find(el => el.dataset.dayloTodoId === breakdown.id);
+          row?.querySelector<HTMLElement>(".daylo-subtask-progress")?.focus({ preventScroll: true });
+        });
+      }}
+    />}
     {managing && isActive && <PageManager
       pages={pages.map(p => ({ id: p.id, todos: p.todoIds.flatMap(id => {
         const item = itemMap.get(id);
         return item ? [{ id, label: item.label, done: item.status === "done" }] : [];
       }) }))}
-      currentId={pageId} busy={working} restMinutes={session.restMinutes ?? 0}
+      currentId={pageId} busy={working || execution.pending} restMinutes={session.restMinutes ?? 0}
+      flow={{
+        active: !!flow,
+        canStart: !occupied && pageId !== VIRTUAL_PAGE_ID && completeCount < visibleItems.length,
+        onOpen: () => {
+          setManaging(false);
+          if (flow) returnToFlow();
+          else void startPageFlow();
+        },
+        onStop: () => { setManaging(false); void execution.control("STOP"); },
+      }}
       onClose={() => setManaging(false)}
       onSelect={id => { setManaging(false); flip.flipTo(pages.findIndex(p => p.id === id)); }}
       onCreate={() => { setManaging(false); void createPage(); }}

@@ -1,3 +1,4 @@
+import { supportsNativeFlow } from "../focus-live-activity/nativeFocusLiveActivityBridge";
 import Constants from "expo-constants";
 import { Linking, Platform } from "react-native";
 import type { VersionBridgeHandlerDeps } from "../bridge/handlers/versionBridgeHandlers";
@@ -60,7 +61,11 @@ export function createNativeVersionBridgeDeps(input: {
 }): VersionBridgeHandlerDeps {
   return {
     ...input,
-    capabilities: hasNativeHapticsCapability() ? ["haptics", "style-v1"] : ["style-v1"],
+    capabilities: [
+      "style-v1",
+      ...(hasNativeHapticsCapability() ? ["haptics"] : []),
+      ...(supportsNativeFlow() ? ["flow-live-activity"] : []),
+    ],
     getNativeAppVersion: resolveNativeAppVersion,
     getStoredWebUiReleaseSnapshot: readStoredWebUiReleaseSnapshot,
   };

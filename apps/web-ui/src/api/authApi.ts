@@ -1,3 +1,4 @@
+import { clearDeletedActivityPreference } from "../features/settings/activityPreference";
 import { clearDeletedAccountTimers } from "../features/settings/timerDefaults";
 import { useAuthStore } from "../stores";
 import { assertCurrentAuthSession, captureAuthSession } from "./authSession";
@@ -43,5 +44,6 @@ export async function deleteAccount() {
   await postAuthAction("/auth/account/delete", token);
   assertCurrentAuthSession(session);
   clearDeletedAccountTimers();
+  clearDeletedActivityPreference();
   clearAuth();
 }

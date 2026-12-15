@@ -77,7 +77,8 @@ function buildFocusLiveActivityPayload(
 export function syncNativeFocusLiveActivityFromLog(
   dateKey: string,
   nextLog: DailyLogWithTodos,
-  taskId: string
+  taskId: string,
+  updateOnly = false,
 ) {
   const todo = nextLog?.todos.find((item) => item.id === taskId);
   if (!todo) {
@@ -91,7 +92,7 @@ export function syncNativeFocusLiveActivityFromLog(
     return;
   }
 
-  if (payload.isPaused) {
+  if (updateOnly || payload.isPaused) {
     updateNativeFocusLiveActivity(payload);
     return;
   }
@@ -319,7 +320,7 @@ export function useDateTodosTaskActions({
     try {
       if (target.status === "done") {
         if (target.completedDurationMs || target.accumulatedMs) {
-          const result = await confirm({ title: "완료를 취소할까요?", message: "기존 할 일 초기화 규칙에 따라 이 항목의 집중 기록도 초기화돼요.", buttons: [{label: "취소", value: "cancel"}, {label: "초기화", value: "reset", tone: "danger"}] });
+          const result = await confirm({ title: "완료를 취소할까요?", message: "할 일을 다시 열어도 이날의 집중 시간은 유지돼요.", buttons: [{label: "취소", value: "cancel"}, {label: "다시 열기", value: "reset"}] });
           if (result !== "reset") return false;
         }
         if (!isCurrentAuthSession(actionSession)) return false;

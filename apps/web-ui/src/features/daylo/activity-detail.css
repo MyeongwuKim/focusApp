@@ -8,6 +8,9 @@
 .activity-metrics {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:32px 0 26px;}
 .activity-metrics div {display:flex;align-items:center;gap:6px;}
 .activity-metrics div+div::before {content:"";background:var(--daylo-muted);width:3px;height:3px;border-radius:50%;margin-right:clamp(2px,2.8vw,24px);}
+.activity-metrics[data-rest] {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px clamp(28px,14vw,72px);}
+.activity-metrics[data-rest] div {justify-content:space-between;flex-wrap:wrap;}
+.activity-metrics[data-rest] div+div::before {display:none;}
 .activity-metrics dt {font:var(--daylo-type-body);}
 .activity-metrics dd {font:var(--daylo-type-progress);letter-spacing:var(--daylo-track-number);margin:0;}
 .activity-rail {position:relative;height:34px;margin:0 -6px 40px;}

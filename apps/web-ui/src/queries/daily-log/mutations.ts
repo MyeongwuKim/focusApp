@@ -21,6 +21,7 @@ import {
   upsertDailyLogMemo,
 } from "../../api/dailyLogApi";
 import {
+  dayloExecutionQueryKey,
   dailyLogByDateQueryKey,
   dailyLogMemoQueryKey,
   dailyLogsByMonthQueryKey,
@@ -63,6 +64,7 @@ function toMonthlySnapshot(payload: DailyLogDetail, previous?: MonthlyLogSnapsho
     dateKey: payload.dateKey,
     monthKey: payload.dateKey.slice(0, 7),
     memo: payload.memo,
+    stoppedFocusSeconds: payload.stoppedFocusSeconds ?? previous?.stoppedFocusSeconds,
     restAccumulatedSeconds: payload.restAccumulatedSeconds,
     restStartedAt: payload.restStartedAt,
     todoCount: orderedTodos.length,
@@ -606,6 +608,10 @@ function applyDailyLogMutationCacheSync(
     return;
   }
   syncDailyLogDetailCaches(queryClient, payload);
+  // 일반 체크·타이머·Swift 조작도 실행 대상과 보류 여부를 바꾸므로 활성 홈만 다시 조회한다.
+  if (!queryClient.isMutating({ mutationKey: dayloExecutionQueryKey })) {
+    void queryClient.invalidateQueries({queryKey: dayloExecutionQueryKey});
+  }
   if (payload.revision !== undefined) void queryClient.invalidateQueries({queryKey:["daylo-page-completion"]});
 
   if (options?.syncMonthCache) {

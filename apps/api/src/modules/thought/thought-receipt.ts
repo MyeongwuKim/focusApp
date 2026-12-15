@@ -4,6 +4,7 @@ import { isDateKey } from "./thought-extraction.js";
 
 export const candidateSchema = z.object({
   title: z.string().min(1).max(160), start: z.number().int().nonnegative(), end: z.number().int().positive(),
+  suggestBreakdown: z.boolean().optional(),
   dateKey: z.string().refine(isDateKey),
 });
 

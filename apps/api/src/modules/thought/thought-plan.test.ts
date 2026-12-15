@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planThoughtDate, type ThoughtTarget } from "./thought-plan.js";
+import { isUndoableTodo, planThoughtDate, type ThoughtTarget } from "./thought-plan.js";
 import type { TodoItemRecord } from "../daily-log/daily-log.repository.js";
 
 const now = new Date("2026-12-11T03:00:00Z");
@@ -13,6 +13,18 @@ const target: ThoughtTarget = { targetDateKey: "2026-12-11", targetPageId: "p1",
 const item = (title: string, scheduledStartAt: Date | null = null) => ({ title, start: 0, end: title.length, dateKey: "2026-12-11", scheduledStartAt });
 
 describe("planThoughtDate", () => {
+  it("추천만 있는 신규 항목은 취소할 수 있지만 하위를 적용한 뒤에는 보호한다", () => {
+    const plan = planThoughtDate({ pages: [page], todos: [] }, [
+      { ...item("여행 준비하기"), suggestBreakdown: true }, item("빨래하기"),
+    ], target, target.targetDateKey, now);
+    expect(plan.todos.map(row => row.suggestBreakdown)).toEqual([true, false]);
+    const [parent] = plan.todos;
+    expect(isUndoableTodo(parent, plan.results[0])).toBe(true);
+    expect(isUndoableTodo({ ...parent, subtasks: [
+      { id: "step", title: "숙소 예약하기", done: false, completedAt: null },
+    ] }, plan.results[0])).toBe(false);
+  });
+
   it("같은 날짜의 미완료 중복만 제외하고 새로운 페이지까지 만들지 않는다", () => {
     const result = planThoughtDate({ pages: [page], todos: [todo()] }, [item("장보기")], {...target, mode: "new"}, "2026-12-11", now);
     expect(result.pages.map(p => p.id)).toEqual(["p1"]);

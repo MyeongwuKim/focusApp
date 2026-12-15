@@ -1,3 +1,4 @@
+import { requestId } from "./requestId";
 import { useRef } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { carryTodos, fetchDailyRecap, fetchTodoCarries, generateDailyRecap, undoTodoCarry } from "../../api/activityApi";
@@ -12,25 +13,18 @@ type Operation = (
   | { kind: "undo"; receipt: ActivityCarryFragment }
 ) & { session: ThoughtSession };
 
-function requestId() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  // 비보안 컨텍스트의 WebView도 UUID 형식을 유지한다.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  return Array.from(bytes, (byte, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + byte.toString(16).padStart(2, "0")).join("");
-}
-
 /** 날짜와 사용자별로 저장된 회고·이월 기록을 분리하고 명시적 변경 작업을 한 번에 하나로 제한한다. */
-export function useActivityDetail(dateKey: string) {
+export function useActivityDetail(dateKey: string, revision: number | null = 0) {
   const client = useQueryClient();
   const scope = useThoughtScope();
   const key = ["daylo-activity", scope, dateKey];
-  const recapKey = [...key, "recap"];
+  // 위젯·Flow 완료나 앱 복귀로 일지 버전이 바뀌면 저장된 회고의 유효성만 다시 조회한다.
+  const recapPrefix = [...key, "recap"];
+  const recapKey = [...recapPrefix, revision];
   const recap = useQuery({
     queryKey: recapKey,
     queryFn: ({ signal }) => fetchDailyRecap(dateKey, signal),
-    enabled: !!scope, staleTime: 0, meta: { skipGlobalErrorToast: true },
+    enabled: !!scope && revision !== null, staleTime: 0, meta: { skipGlobalErrorToast: true },
   });
   const history = useQuery({
     queryKey: [...key, "history"],
@@ -58,7 +52,7 @@ export function useActivityDetail(dateKey: string) {
     // 응답만 유실됐을 수 있으므로 실패 후에도 서버 상태를 확인한다.
     onSettled: async (_result, _error, op) => {
       if (!isThoughtSessionCurrent(op.session)) return;
-      if (op.kind === "generate") return client.invalidateQueries({ queryKey: recapKey });
+      if (op.kind === "generate") return client.invalidateQueries({ queryKey: recapPrefix });
       const destination = op.kind === "carry" ? op.input.targetDateKey : op.receipt.targetDateKey;
       await Promise.all([
         reconcileThoughtQueries(client, [dateKey, destination]),

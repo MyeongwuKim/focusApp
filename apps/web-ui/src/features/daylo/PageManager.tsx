@@ -3,7 +3,7 @@ import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FiCheck, FiClock, FiPlus, FiTrash2, FiX } from "react-icons/fi";
+import { FiCheck, FiClock, FiPlay, FiSquare, FiPlus, FiTrash2, FiX } from "react-icons/fi";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { useSortableSensors } from "../../hooks/useSortableSensors";
 import { reorderStringIdsByDrag } from "../../utils/dnd";
@@ -25,6 +25,12 @@ type Props = {
   onReorder: (ids: string[]) => void;
   onDelete?: () => void;
   onRest?: () => void;
+  flow: {
+    active: boolean;
+    canStart: boolean;
+    onOpen: () => void;
+    onStop: () => void;
+  };
   restMinutes: number;
 };
 
@@ -68,7 +74,7 @@ function PagePreview({ page, number, current, sortable, busy, onSelect }: {
 }
 
 /** 현재 날짜의 페이지 미리보기를 보여 주고 저장과 화면 이동은 홈에 위임한다. */
-export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClose, onReorder, onDelete, onRest, restMinutes }: Props) {
+export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClose, onReorder, onDelete, onRest, restMinutes, flow }: Props) {
   const ids = pages.map(page => page.id);
   const sensors = useSortableSensors();
   const origin = useRef<string[] | null>(null);
@@ -121,6 +127,15 @@ export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClos
             </div>
           </SortableContext>
         </DndContext>
+        <button type="button" className="action-sheet-panel__item" disabled={busy || (!flow.active && !flow.canStart)}
+          onClick={flow.onOpen}>
+          <span className="action-sheet-panel__item-label"><FiPlay aria-hidden />
+            {flow.active ? "실행 중인 페이지로 돌아가기" : "페이지 실행하기"}
+          </span>
+        </button>
+        {flow.active && <button type="button" className="action-sheet-panel__item" disabled={busy} onClick={flow.onStop}>
+          <span className="action-sheet-panel__item-label"><FiSquare aria-hidden />실행 종료</span>
+        </button>}
         <button type="button" className="page-manager-create" disabled={busy} onClick={onCreate}>
           <FiPlus aria-hidden />새 페이지
         </button>

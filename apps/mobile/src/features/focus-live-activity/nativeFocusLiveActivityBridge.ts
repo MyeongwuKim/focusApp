@@ -8,6 +8,9 @@ import type {
 import { readUnknownRecord } from "../../shared/nativeValues";
 
 type FocusLiveActivityNativeModule = {
+  syncWidget?: (payload: Record<string, unknown>) => Promise<unknown>;
+  syncFlow?: (payload: Record<string, unknown>) => Promise<unknown>;
+  ackPendingEvent?: (payload: { eventId: string }) => Promise<unknown>;
   configure?: (payload: AuthStateSyncPayload) => Promise<unknown>;
   start?: (payload: FocusLiveActivityPayload) => Promise<unknown>;
   update?: (payload: FocusLiveActivityPayload) => Promise<unknown>;
@@ -37,6 +40,26 @@ export async function callFocusLiveActivityModule(
   return await nativeMethod(payload);
 }
 
+/** 새 앱과 실제 ActivityKit 지원 버전에서만 설정과 첫 실행 선택을 제공한다. */
+export function supportsNativeFlow() {
+  const module = getFocusLiveActivityNativeModule();
+  return Platform.OS === "ios" && parseFloat(String(Platform.Version)) >= 16.1 &&
+    typeof module?.syncFlow === "function" && typeof module.ackPendingEvent === "function";
+}
+
+/** Web과 Native의 업데이트 순서가 달라도 지원되는 기기에서만 홈 위젯 설정을 연다. */
+export function supportsHomeWidget() {
+  return supportsNativeFlow() && typeof getFocusLiveActivityNativeModule()?.syncWidget === "function";
+}
+
+/** 영속 큐 삭제 실패 시 현재 항목을 유지한다. 구 모듈은 읽을 때 이미 삭제한다. */
+export async function acknowledgeNativeEvent(eventId: string) {
+  const ack = getFocusLiveActivityNativeModule()?.ackPendingEvent;
+  if (!ack) return true;
+  const result = await ack({ eventId });
+  return result === true || readUnknownRecord(result)?.ok === true;
+}
+
 export async function consumePendingFocusLiveActivityControlEvent() {
   if (Platform.OS !== "ios") return null;
   const nativeMethod = getFocusLiveActivityNativeModule()?.consumePendingControlEvent;
@@ -55,6 +78,8 @@ export function createNativeFocusLiveActivityBridgeDeps(
   ) => void
 ): FocusLiveActivityBridgeHandlerDeps {
   return {
+    syncWidget: async payload => getFocusLiveActivityNativeModule()?.syncWidget?.(payload),
+    syncFlow: async payload => getFocusLiveActivityNativeModule()?.syncFlow?.(payload),
     startFocusLiveActivity: (payload) => callFocusLiveActivityModule("start", payload),
     updateFocusLiveActivity: (payload) => callFocusLiveActivityModule("update", payload),
     endFocusLiveActivity: (payload) => callFocusLiveActivityModule("end", payload),

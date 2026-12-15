@@ -22,7 +22,7 @@ const messages: Record<string, string> = {
 async function handle(ctx: GraphQLContext, dateKey: string, generate: boolean, includePastIdeas = false) {
   const userId = requireUserId(ctx);
   try {
-    if (!env.DAYLO_RENEWAL_ENABLED || (generate && !env.OPENAI_API_KEY)) throw new Error("RECAP_UNAVAILABLE");
+    if (generate && !env.OPENAI_API_KEY) throw new Error("RECAP_UNAVAILABLE");
     if (!isDateKey(dateKey)) throw new Error("RECAP_DATE");
     const service = new RecapService(ctx.prisma, env.THOUGHT_DAILY_LIMIT, facts => summarizeDay(facts, {
       apiKey: env.OPENAI_API_KEY, model: env.OPENAI_THOUGHT_MODEL ?? env.OPENAI_MODEL,

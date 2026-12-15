@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="608" viewBox="0 0 440 608" role="img" aria-labelledby="name">
+<title id="name">페이지 실행 시안. 제목을 표시하면 완료와 건너뛰기, 숨기면 진행 수와 앱 복귀만 제공한다.</title>
+<rect width="440" height="608" fill="#e4e2eb"/>
+<g font-family="Pretendard, Apple SD Gothic Neo, sans-serif" font-size="15" font-weight="600" fill="#23232b">
+<text x="36" y="38">잠금화면 · 제목 표시</text>
+<rect x="32" y="54" width="376" height="148" rx="28" fill="#f8f7f4"/>
+<text x="54" y="91" font-size="19">프로젝트 이미지 모으기</text>
+<text x="386" y="91" text-anchor="end" fill="#5543cf" font-size="19">2/5</text>
+<text x="54" y="118" fill="#686671" font-weight="500">다음 · 문제 해결 사례 작성하기</text>
+<rect x="52" y="138" width="162" height="44" rx="22" fill="#6352e8"/>
+<rect x="226" y="138" width="162" height="44" rx="22" fill="#eae6fc"/>
+<g text-anchor="middle">
+<text x="133" y="166" fill="white">완료</text>
+<text x="307" y="166" fill="#5543cf">건너뛰기</text>
+</g>
+<text x="36" y="248">잠금화면 · 기본 숨김</text>
+<rect x="32" y="264" width="376" height="78" rx="28" fill="#f8f7f4"/>
+<text x="54" y="310" font-size="19" fill="#5543cf">2/5</text>
+<text x="386" y="309" text-anchor="end">Daylo 열기 ›</text>
+<text x="36" y="388">Dynamic Island · 확장</text>
+<rect x="32" y="404" width="376" height="162" rx="40" fill="#050505"/>
+<g fill="#fff">
+<text x="58" y="466" font-size="18">프로젝트 이미지 모으기</text>
+<text x="382" y="466" text-anchor="end" fill="#b1a9ff" font-size="18">2/5</text>
+<text x="58" y="492" fill="#c2c0cb" font-weight="500">다음 · 문제 해결 사례 작성하기</text>
+<text x="58" y="538" fill="#b1a9ff">완료</text>
+<text x="162" y="538">건너뛰기</text>
+<text x="382" y="538" text-anchor="end">실행 종료</text>
+</g></g></svg>

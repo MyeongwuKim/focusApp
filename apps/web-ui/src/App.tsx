@@ -5,8 +5,10 @@ import { ThinkingSpaceRoutePage } from "./pages/ThinkingSpaceRoutePage";
 import { DayloPopMenu } from "./features/daylo/DayloPopMenu";
 import { DayloCalendarPage } from "./features/daylo/DayloCalendarPage";
 import { DayloActivityPage } from "./features/daylo/DayloActivityPage";
-import { captureAuthSession, getAuthSessionGeneration, isCurrentAuthSession } from "./api/authSession";
-import { fetchDailyLogByDate } from "./api/dailyLogApi";
+import { getAuthSessionGeneration } from "./api/authSession";
+import { useHomeWidget } from "./features/daylo/useHomeWidget";
+import { useFlowLiveActivity } from "./features/daylo/useFlowLiveActivity";
+import { reconcileLiveActivity, refreshExecutionOnReturn } from "./queries/reconcileLiveActivity";
 import { ROUTE_LABEL } from "./routes/route-config";
 import "./features/daylo/daylo.css";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -24,7 +26,8 @@ import {
 import {
   prepareDayloHaptics,
   getNativeExpoPushToken,
-  ackNativeFocusLiveActivityControlEvent,
+  markFlowLiveActivityReady,
+  supportsHomeWidget,
   syncNativeAuthState,
   syncNativeTodoView,
   syncNativeWeatherSettings,
@@ -36,7 +39,6 @@ import {
   dailyLogByDateQueryKey,
   dailyLogsByMonthQueryKey,
   statsDailyDetailQueryKey,
-  syncExternalDailyLogPayload,
   type DailyLogDetailPayload,
 } from "./queries";
 import { getApiOrigin } from "./api/graphqlEndpoint";
@@ -171,6 +173,8 @@ function App() {
     activeRoute,
     mainRoutePath,
   });
+  useFlowLiveActivity(isSessionVerified);
+  const refreshWidget = useHomeWidget(isSessionVerified);
   const syncedNotificationAuthTokenRef = useRef<string | null>(null);
   const weatherMood = useWeatherStore((state) => state.weatherMood);
   const weatherParticleClarity = useWeatherStore((state) => state.weatherParticleClarity);
@@ -197,11 +201,22 @@ function App() {
     // 콜드 시작에서는 검증을 기다리고, 계정 교체 중이면 이전 Native 자격부터 해제한다.
     if (isLoggedIn && !isSessionVerified && !nativeSessionSynced.current) return;
     nativeSessionSynced.current = isSessionVerified;
-    syncNativeAuthState({
-      loggedIn: isSessionVerified,
-      token: isSessionVerified ? authToken : null,
-      apiOrigin: getApiOrigin(),
-    });
+    function syncActivityAuth() {
+      syncNativeAuthState({
+        loggedIn: isSessionVerified,
+        ownerId: isSessionVerified ? useAuthStore.getState().user?.id : undefined,
+        token: isSessionVerified ? authToken : null,
+        apiOrigin: getApiOrigin(),
+      });
+    }
+    syncActivityAuth();
+    // 기기를 잠근 사이 Keychain 구성이 실패한 경우 활성화 후 검증된 세션만 재전송한다.
+    const retry = (event: Event) => {
+      if ((event as CustomEvent).detail?.type === "RN_LIVE_ACTIVITY_AUTH_REQUEST" &&
+          isSessionVerified && useAuthStore.getState().token === authToken) syncActivityAuth();
+    };
+    window.addEventListener("focus-hybrid-native-bridge", retry);
+    return () => window.removeEventListener("focus-hybrid-native-bridge", retry);
   }, [authToken, isLoggedIn, isSessionVerified]);
 
   useEffect(() => {
@@ -236,12 +251,21 @@ function App() {
         return;
       }
 
+      void refreshExecutionOnReturn();
       const context = resolveTodayTodoViewContext({
         pathname: locationPathname,
         search: locationSearch,
         activeRoute,
         selectedDateKey,
       });
+      // 다른 날짜나 설정에서 돌아와도 홈 위젯은 오늘 일지로 갱신한다.
+      if (supportsHomeWidget()) {
+        refreshWidget();
+        const today = formatDateKey(new Date());
+        if (context.dateKey !== today) {
+          void queryClient.invalidateQueries({ queryKey: dailyLogByDateQueryKey(today), exact: true });
+        }
+      }
       if (!context.dateKey) {
         return;
       }
@@ -268,7 +292,7 @@ function App() {
     return () => {
       window.removeEventListener("focus-hybrid-native-bridge", handleNativeAppStateChanged as EventListener);
     };
-  }, [activeRoute, locationPathname, locationSearch, selectedDateKey]);
+  }, [activeRoute, locationPathname, locationSearch, selectedDateKey, refreshWidget]);
 
   useEffect(() => {
     syncNativeWeatherSettings({
@@ -285,6 +309,14 @@ function App() {
         payload?: unknown;
       }>;
       const detail = customEvent.detail;
+      if (detail?.type === "RN_FLOW_LIVE_ACTIVITY_READY") {
+        const owner = readUnknownString(readUnknownRecord(detail.payload)?.ownerId);
+        if (owner && owner === useAuthStore.getState().user?.id && nativeSessionSynced.current) {
+          markFlowLiveActivityReady(owner, readUnknownRecord(detail.payload)?.homeWidget === true);
+          void refreshExecutionOnReturn();
+        }
+        return;
+      }
       if (
         detail?.type !== "RN_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT" &&
         detail?.type !== "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT"
@@ -314,27 +346,10 @@ function App() {
         return;
       }
 
-      // Native queued event에는 현재 계정 소유권과 revision이 없으므로 포함된 DailyLog를 캐시에 넣지 않는다.
-      // 이벤트는 해당 날짜를 현재 서버 세션으로 재조회하라는 신호로만 사용한다.
-      const eventId = readUnknownString(payload.id);
+      // 구 슬롯에 포함된 날짜 외에는 이벤트 본문을 서버 데이터로 사용하지 않는다.
       const dailyLog = payload.dailyLog;
-      const reconcileDate = dateKey || (isNativeDailyLogPayload(dailyLog) ? dailyLog.dateKey : "");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(reconcileDate) || !useAuthStore.getState().token) return;
-      const session = captureAuthSession();
-      const queryKey = dailyLogByDateQueryKey(reconcileDate);
-      void (async () => {
-        try {
-          await queryClient.cancelQueries({queryKey, exact:true});
-          if (!isCurrentAuthSession(session)) return;
-          const latest = await queryClient.fetchQuery({queryKey,queryFn:()=>fetchDailyLogByDate(reconcileDate),staleTime:0});
-          if (!isCurrentAuthSession(session)) return;
-          if (latest) await syncExternalDailyLogPayload(queryClient,latest,{syncMonthCache:true});
-          if (!isCurrentAuthSession(session)) return;
-          if (eventId) ackNativeFocusLiveActivityControlEvent(eventId);
-        } catch {
-          // ACK하지 않으면 기존 Native bridge가 다음 동기화 때 이벤트를 다시 전달할 수 있다.
-        }
-      })();
+      const target = dateKey || (isNativeDailyLogPayload(dailyLog) ? dailyLog.dateKey : "");
+      if (nativeSessionSynced.current) void reconcileLiveActivity(target, payload);
 
     };
 

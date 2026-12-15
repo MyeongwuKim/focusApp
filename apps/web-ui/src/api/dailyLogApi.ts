@@ -1,5 +1,18 @@
 import {
   TypedDocumentString,
+  StartFlowDocument,
+  ControlFlowDocument,
+  StopTodoFocusDocument,
+  DayloExecutionDocument,
+  type StartFlowInput,
+  type ControlFlowInput,
+  type StopTodoFocusInput,
+  ApplyTodoBreakdownDocument,
+  SetTodoSubtaskDoneDocument,
+  SuggestTodoBreakdownDocument,
+  type ApplyTodoBreakdownInput,
+  type SetTodoSubtaskDoneInput,
+  type SuggestTodoBreakdownInput,
   AddTodosDocument,
   CompleteTodoDocument,
   DailyLogByDateDocument,
@@ -31,11 +44,18 @@ import {
   type UpdateTodoTargetFocusInput,
   type UpsertDailyLogInput,
 } from "../graphql/generated";
+import { assertCurrentAuthSession, captureAuthSession } from "./authSession";
+import { isBackendAvailabilityError } from "./backendConnectivity";
 import { requestGraphql } from "./graphqlClient";
 
 export type DailyPage = { id: string; order: number; createdAt: string; todoCount: number; doneCount: number };
 
+export type DailySubtask = { id: string; title: string; done: boolean; completedAt: string | null };
+
 export type DailyLogTodo = {
+  // 이전 버전 캐시의 항목에는 추천과 하위 목록이 없을 수 있다.
+  suggestBreakdown?: boolean;
+  subtasks?: DailySubtask[];
   pageId?: string | null;
   id: string;
   taskId: string | null;
@@ -59,6 +79,7 @@ export type DailyLogPayload = {
   pages?: DailyPage[];
   dateKey: string;
   memo: string | null;
+  stoppedFocusSeconds?: number;
   restAccumulatedSeconds: number;
   restStartedAt: string | null;
   todos: DailyLogTodo[];
@@ -99,8 +120,8 @@ async function pageMutation<TInput>(name: string, type: string, input: TInput) {
   const document = new TypedDocumentString<Record<string, DailyLogPayload>, { input: TInput }>(`
     mutation ${operation}($input: ${type}!) {
       ${name}(input: $input) {
-        dateKey memo restAccumulatedSeconds restStartedAt ${PAGE_DETAIL}
-        todos { id pageId taskId titleSnapshot content done order startedAt scheduledStartAt targetFocusMinutes pausedAt completedAt deviationSeconds resumeCount actualFocusSeconds muteReminderDateKey }
+        dateKey memo stoppedFocusSeconds restAccumulatedSeconds restStartedAt ${PAGE_DETAIL}
+        todos { id pageId taskId titleSnapshot content done order startedAt scheduledStartAt targetFocusMinutes pausedAt completedAt deviationSeconds resumeCount actualFocusSeconds muteReminderDateKey suggestBreakdown subtasks { id title done completedAt } }
       }
     }
   `);
@@ -124,7 +145,7 @@ export async function fetchPageCompletionActivity(fromDateKey: string, toDateKey
 
 // 이전 앱의 월 캐시와 메모만 저장한 날짜에는 페이지·타이머 필드가 없을 수 있다.
 type MonthRow = DailyLogsByMonthQuery["dailyLogsByMonth"][number];
-type CacheFields = "pages" | "revision" | "restAccumulatedSeconds";
+type CacheFields = "stoppedFocusSeconds" | "pages" | "revision" | "restAccumulatedSeconds";
 type MonthlyLog = Omit<MonthRow, CacheFields> & Partial<Pick<MonthRow, CacheFields>>;
 
 export async function fetchDailyLogsByMonth(monthKey: string): Promise<MonthlyLog[]> {
@@ -244,4 +265,78 @@ export async function startRestSession(input: RestSessionInput) {
 export async function stopRestSession(input: RestSessionInput) {
   const data = await requestGraphql(pageAwareDocument(StopRestSessionDocument), { input });
   return data.stopRestSession as DailyLogPayload;
+}
+
+/** 서버가 확인한 상위 제목으로 제안만 요청한다. 취소할 때 응답 대기를 중단한다. */
+export async function suggestTodoBreakdown(input: SuggestTodoBreakdownInput, signal: AbortSignal) {
+  const data = await requestGraphql(SuggestTodoBreakdownDocument, { input }, { signal });
+  return data.suggestTodoBreakdown;
+}
+
+/** 저장 요청만 통신 오류 때 같은 요청 ID로 한 번 더 확인한다. 계정 변경 후 재전송은 금지한다. */
+async function saveWithRequestId<T>(operation: (signal: AbortSignal) => Promise<T>) {
+  // 응답이 없는 연결에서도 시트를 계속 잠그지 않도록 각 저장 시도의 대기를 제한한다.
+  async function send() {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      return await operation(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("Save timeout");
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  const session = captureAuthSession();
+  try {
+    return await send();
+  } catch (error) {
+    if (!isBackendAvailabilityError(error) || (error instanceof Error && error.name === "AbortError")) throw error;
+    assertCurrentAuthSession(session);
+    return send();
+  }
+}
+
+/** 검토한 제목을 기존 하위 목록에 추가하고 페이지·revision을 포함한 날짜 기록을 받는다. */
+export async function applyTodoBreakdown(input: ApplyTodoBreakdownInput): Promise<DailyLogPayload> {
+  return saveWithRequestId(async signal => {
+    const data = await requestGraphql(pageAwareDocument(ApplyTodoBreakdownDocument), { input }, { signal });
+    return data.applyTodoBreakdown as DailyLogPayload;
+  });
+}
+
+/** 상위 완료와 별개로 지정한 하위 UUID의 체크 상태만 저장한다. */
+export async function setTodoSubtaskDone(input: SetTodoSubtaskDoneInput): Promise<DailyLogPayload> {
+  return saveWithRequestId(async signal => {
+    const data = await requestGraphql(pageAwareDocument(SetTodoSubtaskDoneDocument), { input }, { signal });
+    return data.setTodoSubtaskDone as DailyLogPayload;
+  });
+}
+
+
+/** 화면에서 선택한 날짜에 관계없이 로그인한 계정의 페이지 실행과 타이머 대상을 조회한다. */
+export function fetchDayloExecution(signal: AbortSignal) {
+  return requestGraphql(DayloExecutionDocument, {}, { signal });
+}
+
+/** 요청한 페이지의 미완료 순서는 서버가 확정한다. */
+export function startFlow(input: StartFlowInput) {
+  return saveWithRequestId(async signal => (await requestGraphql(StartFlowDocument, { input }, { signal })).startFlow);
+}
+
+/** 같은 실행 버전의 현재 항목만 전환하고 원래 날짜의 전체 로그와 갱신된 실행 상태를 받는다. */
+export function controlFlow(input: ControlFlowInput) {
+  return saveWithRequestId(async signal => {
+    const { controlFlow: result } = await requestGraphql(pageAwareDocument(ControlFlowDocument), { input }, { signal });
+    return { ...result, dailyLog: result.dailyLog as DailyLogPayload };
+  });
+}
+
+/** 할 일은 미완료로 유지하면서 현재 집중 시간만 날짜에 확정한다. */
+export function stopTodoFocus(input: StopTodoFocusInput) {
+  return saveWithRequestId(async signal => {
+    const data = await requestGraphql(pageAwareDocument(StopTodoFocusDocument), { input }, { signal });
+    return data.stopTodoFocus as DailyLogPayload;
+  });
 }

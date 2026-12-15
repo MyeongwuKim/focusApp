@@ -13,13 +13,11 @@ const messages: Record<string, string> = {
   CARRY_DUPLICATE: "같은 시간에 같은 할 일이 있어요. 선택한 항목을 확인해 주세요.",
   CARRY_CONFLICT: "할 일이나 페이지가 변경됐어요. 새로고침 후 확인해 주세요.",
   CARRY_SCHEDULE: "해당 날짜에 예약할 수 없는 시각이 있어요.",
-  DAYLO_RENEWAL_DISABLED: "현재 이월을 사용할 수 없어요.",
 };
 
 async function safe<T>(ctx: GraphQLContext, action: (repo: CarryRepository, userId: string) => Promise<T>) {
   const userId = requireUserId(ctx);
   try {
-    if (!env.DAYLO_RENEWAL_ENABLED) throw new Error("DAYLO_RENEWAL_DISABLED");
     return await action(new CarryRepository(ctx.prisma, env.NOTIFICATION_BATCH_TIMEZONE), userId);
   } catch (error) {
     const code = error instanceof Error && Object.hasOwn(messages, error.message) ? error.message : "CARRY_ERROR";

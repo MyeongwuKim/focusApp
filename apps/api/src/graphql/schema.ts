@@ -1,3 +1,6 @@
+import { executionResolvers } from "../modules/execution/execution.resolver.js";
+import { executionTypeDefs } from "../modules/execution/execution.schema.js";
+import { breakdownResolvers, breakdownTypeDefs } from "../modules/breakdown/breakdown.resolver.js";
 import { carryResolvers } from "../modules/carry/carry.resolver.js";
 import { recapResolvers } from "../modules/recap/recap.resolver.js";
 import { activityResolvers, activityTypeDefs } from "../modules/activity/activity.resolver.js";
@@ -53,6 +56,8 @@ export const typeDefs = [
   `,
 
   dailyLogTypeDefs,
+  executionTypeDefs,
+  breakdownTypeDefs,
   userTypeDefs,
   taskCollectionTypeDefs,
   routineTemplateTypeDefs,
@@ -65,6 +70,8 @@ export const typeDefs = [
 
 export const resolvers = mergeResolvers(
   dailyLogResolvers,
+  executionResolvers,
+  breakdownResolvers,
   userResolvers,
   taskCollectionResolvers,
   routineTemplateResolvers,

@@ -52,6 +52,7 @@ export function planThoughtDate(
     const todoId = randomUUID();
     todos.push({
       id: todoId, pageId: targetPage.id, taskId: null, titleSnapshot: null,
+      suggestBreakdown: item.suggestBreakdown ?? false,
       content: item.title, done: false, order: todos.reduce((max, todo) => Math.max(max, todo.order), -1) + 1, createdAt: now,
       startedAt: null, pausedAt: null, completedAt: null, scheduledStartAt: item.scheduledStartAt,
       targetFocusMinutes: null, muteReminderDateKey: null, deviationSeconds: 0, resumeCount: 0, actualFocusSeconds: null,
@@ -61,9 +62,9 @@ export function planThoughtDate(
   return { pages, todos: orderTodosByPages(pages, todos), results, changed: results.some(item => item.status === "created") };
 }
 
-/** 이미 편집·완료·집중 시작된 할 일을 취소로 조용히 삭제하지 않는다. */
+/** 하위 체크를 적용했거나 이미 편집·완료·집중 시작된 할 일을 취소로 조용히 삭제하지 않는다. */
 export function isUndoableTodo(todo: TodoItemRecord, ref: ThoughtResultRef) {
-  return todo.content === ref.title && todo.pageId === ref.pageId && !todo.done &&
+  return !todo.subtasks?.length && todo.content === ref.title && todo.pageId === ref.pageId && !todo.done &&
     !todo.startedAt && !todo.pausedAt && !todo.completedAt && !todo.actualFocusSeconds &&
     !todo.targetFocusMinutes && !todo.muteReminderDateKey && !todo.resumeCount && !todo.deviationSeconds &&
     scheduleKey(todo.scheduledStartAt) === ref.initialScheduledStartAt;

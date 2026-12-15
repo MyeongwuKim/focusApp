@@ -1,3 +1,5 @@
+import type { DayloExecutionQuery, FlowStateFragment } from "../graphql/generated";
+
 type NativeWebViewBridge = {
   postMessage: (message: string) => void;
 };
@@ -36,6 +38,7 @@ export type NativeWeatherSettingsSyncPayload = {
 
 export type NativeAuthStateSyncPayload = {
   loggedIn: boolean;
+  ownerId?: string;
   token: string | null;
   apiOrigin: string;
 };
@@ -87,6 +90,59 @@ export function postNativeBridgeMessage(type: string, payload?: Record<string, u
   return true;
 }
 
+let configuredOwner: string | undefined;
+let configuredHomeWidget = false;
+
+export function supportsHomeWidget() { return !!configuredOwner && configuredHomeWidget; }
+
+type WidgetDay = {
+  dateKey: string;
+  revision: number;
+  todos: { id: string; pageId: string; done: boolean; content: string }[];
+};
+
+/** 일지를 읽기 전에도 제목 숨김은 즉시 적용한다. 위젯의 두 줄을 벗어난 제목은 전송하지 않는다. */
+export function syncHomeWidget(ownerId: string, showTitles: boolean, day?: WidgetDay) {
+  if (!supportsHomeWidget() || configuredOwner !== ownerId) return false;
+  let remaining = showTitles ? 2 : 0;
+  const todos = day?.todos.map(({ id, pageId, done, content }) => ({
+    id, pageId, done, content: !done && remaining-- > 0 ? content : "",
+  }));
+  return postNativeBridgeMessage("REST_HOME_WIDGET_SYNC", {
+    payload: { ownerId, showTitles, day: day && { dateKey: day.dateKey, revision: day.revision, todos } },
+  });
+}
+
+/** 인증과 새 모듈 구성을 확인한 Native에서만 잠금화면 설정을 노출한다. */
+export function supportsFlowLiveActivity() { return !!configuredOwner; }
+
+export function markFlowLiveActivityReady(ownerId: string, homeWidget = false) {
+  configuredHomeWidget = homeWidget;
+  configuredOwner = ownerId;
+  window.dispatchEvent(new Event("daylo-live-activity-ready"));
+}
+
+/** 숨김 상태에서는 다음 제목과 타이머 제목도 브리지에 보내지 않는다. */
+export function syncFlowLiveActivity(
+  flow: FlowStateFragment | null | undefined,
+  showTitles: boolean,
+  ownerId: string,
+  activeTimer?: DayloExecutionQuery["activeTimer"],
+  endedSessionId?: string,
+) {
+  if (!ownerId || configuredOwner !== ownerId) return false;
+  const deepLink = flow ? "/date-tasks?" + new URLSearchParams({
+    date: flow.dateKey, page: flow.pageId, todoId: flow.currentTodoId,
+  }) : undefined;
+  return postNativeBridgeMessage("REST_FLOW_LIVE_ACTIVITY_SYNC", {
+    payload: {
+      ownerId, showTitles, deepLink, endedSessionId,
+      flow: flow && !showTitles ? { ...flow, currentTitle: "", nextTitle: null } : flow,
+      activeTimer: activeTimer && !showTitles ? { ...activeTimer, title: null } : activeTimer,
+    },
+  });
+}
+
 let dayloHapticsEnabled = false;
 let actionSequence = 0;
 
@@ -107,6 +163,8 @@ export function syncNativeWeatherSettings(payload: NativeWeatherSettingsSyncPayl
 }
 
 export function syncNativeAuthState(payload: NativeAuthStateSyncPayload) {
+  configuredHomeWidget = false;
+  configuredOwner = undefined;
   return postNativeBridgeMessage("REST_AUTH_STATE_SYNC", { payload });
 }
 

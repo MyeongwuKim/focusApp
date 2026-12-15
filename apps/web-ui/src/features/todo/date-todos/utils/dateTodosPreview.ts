@@ -1,3 +1,4 @@
+import { resolveDateTaskStatus } from "./dateTaskStatus";
 import type { fetchDailyLogByDate } from "../../../../api/dailyLogApi";
 import { formatDateKey } from "../../../../utils/holidays";
 import type { TaskItem } from "../../types";
@@ -14,7 +15,7 @@ function toEpochMillis(value: string | null) {
 
 /**
  * 인접 날짜의 일일 기록을 페이지 전환 미리보기에 사용하는 읽기 전용 할 일 목록으로 바꾼다.
- * 원본 순서는 변경하지 않으며 지난 날짜의 미완료 항목은 overdue 상태로 표시한다.
+ * 원본 순서는 변경하지 않으며 집중 중인 항목은 자정 뒤에도 진행·일시정지 상태를 유지한다.
  */
 export function mapDailyLogPreviewToTaskItems(
   dateKey: string,
@@ -34,15 +35,7 @@ export function mapDailyLogPreviewToTaskItems(
         : null;
       const completedAt = toEpochMillis(todo.completedAt);
       const completedDurationMs = todo.done ? (todo.actualFocusSeconds ?? 0) * 1000 : null;
-      const status: TaskItem["status"] = todo.done
-        ? "done"
-        : isPastDate
-          ? "overdue"
-          : todo.pausedAt
-            ? "paused"
-            : startedAt
-              ? "in_progress"
-              : "todo";
+      const status = resolveDateTaskStatus(todo, startedAt, isPastDate);
 
       return {
         id: todo.id,

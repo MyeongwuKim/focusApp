@@ -61,6 +61,15 @@ export type AchievementSyncPayload = {
   syncedAt: Scalars['String']['output'];
 };
 
+export type ActiveTimer = {
+  __typename?: 'ActiveTimer';
+  dateKey: Scalars['String']['output'];
+  paused: Scalars['Boolean']['output'];
+  rest: Scalars['Boolean']['output'];
+  title?: Maybe<Scalars['String']['output']>;
+  todoId?: Maybe<Scalars['String']['output']>;
+};
+
 export type AddTaskInput = {
   collectionId: Scalars['ID']['input'];
   order?: InputMaybe<Scalars['Int']['input']>;
@@ -91,6 +100,14 @@ export type AddTodosInput = {
   items: Array<AddTodoItemInput>;
 };
 
+export type ApplyTodoBreakdownInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  requestId: Scalars['String']['input'];
+  titles: Array<Scalars['String']['input']>;
+  todoId: Scalars['String']['input'];
+};
+
 export type CarryTodosInput = {
   dateKey: Scalars['String']['input'];
   expectedRevision: Scalars['Int']['input'];
@@ -100,6 +117,23 @@ export type CarryTodosInput = {
   targetPageId?: InputMaybe<Scalars['ID']['input']>;
   thoughtSuggestionId?: InputMaybe<Scalars['ID']['input']>;
   todoIds: Array<Scalars['ID']['input']>;
+};
+
+export type CompleteWidgetTodoInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  pageId: Scalars['String']['input'];
+  timeZone?: InputMaybe<Scalars['String']['input']>;
+  todoId: Scalars['String']['input'];
+};
+
+export type ControlFlowInput = {
+  action: FlowAction;
+  currentTodoId: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  requestId: Scalars['String']['input'];
+  sessionId: Scalars['String']['input'];
+  version: Scalars['Int']['input'];
 };
 
 export type CreateRoutineTemplateInput = {
@@ -144,6 +178,7 @@ export type DailyLog = {
   restAccumulatedSeconds: Scalars['Int']['output'];
   restStartedAt?: Maybe<Scalars['String']['output']>;
   revision: Scalars['Int']['output'];
+  stoppedFocusSeconds: Scalars['Int']['output'];
   todoCount: Scalars['Int']['output'];
   todos: Array<TodoItem>;
   updatedAt: Scalars['String']['output'];
@@ -197,6 +232,36 @@ export type DeleteTodoPageInput = {
   pageId: Scalars['ID']['input'];
 };
 
+export type FlowAction =
+  | 'COMPLETE'
+  | 'RESUME'
+  | 'SKIP'
+  | 'STOP';
+
+export type FlowResult = {
+  __typename?: 'FlowResult';
+  dailyLog: DailyLog;
+  flow?: Maybe<FlowSession>;
+  skippedCount: Scalars['Int']['output'];
+};
+
+export type FlowSession = {
+  __typename?: 'FlowSession';
+  currentTitle: Scalars['String']['output'];
+  currentTodoId: Scalars['String']['output'];
+  dateKey: Scalars['String']['output'];
+  doneCount: Scalars['Int']['output'];
+  nextTitle?: Maybe<Scalars['String']['output']>;
+  nextTodoId?: Maybe<Scalars['String']['output']>;
+  pageId: Scalars['String']['output'];
+  paused: Scalars['Boolean']['output'];
+  revision: Scalars['Int']['output'];
+  sessionId: Scalars['String']['output'];
+  skippedCount: Scalars['Int']['output'];
+  todoCount: Scalars['Int']['output'];
+  version: Scalars['Int']['output'];
+};
+
 export type LaterPage = {
   __typename?: 'LaterPage';
   items: Array<LaterThought>;
@@ -242,10 +307,13 @@ export type Mutation = {
   addTodo: DailyLog;
   addTodoToPage: DailyLog;
   addTodos: DailyLog;
+  applyTodoBreakdown: DailyLog;
   cancelThoughtConversion: ThoughtRecord;
   carryTodos: TodoCarry;
   completeTodo: DailyLog;
+  completeWidgetTodo: DailyLog;
   confirmThought: ThoughtRecord;
+  controlFlow: FlowResult;
   convertThought: ThoughtRecord;
   createRoutineTemplate: RoutineTemplate;
   createTaskCollection: TaskCollection;
@@ -277,10 +345,14 @@ export type Mutation = {
   resolveLater: LaterResolution;
   resumeTodo: DailyLog;
   setTaskFavorite: Task;
+  setTodoSubtaskDone: DailyLog;
+  startFlow: FlowSession;
   startRestSession: DailyLog;
   startTodo: DailyLog;
   stopRestSession: DailyLog;
+  stopTodoFocus: DailyLog;
   suggestLater: Scalars['String']['output'];
+  suggestTodoBreakdown: Array<Scalars['String']['output']>;
   syncAchievements: AchievementSyncPayload;
   undoThoughtConversion: ThoughtRecord;
   undoTodoCarry: TodoCarry;
@@ -321,6 +393,11 @@ export type MutationAddTodosArgs = {
 };
 
 
+export type MutationApplyTodoBreakdownArgs = {
+  input: ApplyTodoBreakdownInput;
+};
+
+
 export type MutationCancelThoughtConversionArgs = {
   id: Scalars['ID']['input'];
 };
@@ -336,9 +413,19 @@ export type MutationCompleteTodoArgs = {
 };
 
 
+export type MutationCompleteWidgetTodoArgs = {
+  input: CompleteWidgetTodoInput;
+};
+
+
 export type MutationConfirmThoughtArgs = {
   choices?: InputMaybe<Array<Scalars['String']['input']>>;
   id: Scalars['ID']['input'];
+};
+
+
+export type MutationControlFlowArgs = {
+  input: ControlFlowInput;
 };
 
 
@@ -506,6 +593,16 @@ export type MutationSetTaskFavoriteArgs = {
 };
 
 
+export type MutationSetTodoSubtaskDoneArgs = {
+  input: SetTodoSubtaskDoneInput;
+};
+
+
+export type MutationStartFlowArgs = {
+  input: StartFlowInput;
+};
+
+
 export type MutationStartRestSessionArgs = {
   input: RestSessionInput;
 };
@@ -521,9 +618,19 @@ export type MutationStopRestSessionArgs = {
 };
 
 
+export type MutationStopTodoFocusArgs = {
+  input: StopTodoFocusInput;
+};
+
+
 export type MutationSuggestLaterArgs = {
   recordId: Scalars['ID']['input'];
   start: Scalars['Int']['input'];
+};
+
+
+export type MutationSuggestTodoBreakdownArgs = {
+  input: SuggestTodoBreakdownInput;
 };
 
 
@@ -637,6 +744,8 @@ export type Query = {
   _empty?: Maybe<Scalars['String']['output']>;
   achievementHistory: Array<AchievementEvent>;
   achievementProgressList: Array<AchievementProgress>;
+  activeFlow?: Maybe<FlowSession>;
+  activeTimer?: Maybe<ActiveTimer>;
   activityDates: Array<Scalars['String']['output']>;
   dailyLog?: Maybe<DailyLog>;
   dailyLogsByMonth: Array<DailyLog>;
@@ -841,6 +950,36 @@ export type SetTaskFavoriteInput = {
   taskId: Scalars['ID']['input'];
 };
 
+export type SetTodoSubtaskDoneInput = {
+  dateKey: Scalars['String']['input'];
+  done: Scalars['Boolean']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  requestId: Scalars['String']['input'];
+  subtaskId: Scalars['String']['input'];
+  todoId: Scalars['String']['input'];
+};
+
+export type StartFlowInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  pageId: Scalars['String']['input'];
+  requestId: Scalars['String']['input'];
+};
+
+export type StopTodoFocusInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  requestId: Scalars['String']['input'];
+  todoId: Scalars['String']['input'];
+};
+
+export type SuggestTodoBreakdownInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  requestId: Scalars['String']['input'];
+  todoId: Scalars['String']['input'];
+};
+
 export type Task = {
   __typename?: 'Task';
   collectionId: Scalars['String']['output'];
@@ -968,9 +1107,19 @@ export type TodoItem = {
   resumeCount: Scalars['Int']['output'];
   scheduledStartAt?: Maybe<Scalars['String']['output']>;
   startedAt?: Maybe<Scalars['String']['output']>;
+  subtasks: Array<TodoSubtask>;
+  suggestBreakdown: Scalars['Boolean']['output'];
   targetFocusMinutes?: Maybe<Scalars['Int']['output']>;
   taskId?: Maybe<Scalars['ID']['output']>;
   titleSnapshot?: Maybe<Scalars['String']['output']>;
+};
+
+export type TodoSubtask = {
+  __typename?: 'TodoSubtask';
+  completedAt?: Maybe<Scalars['String']['output']>;
+  done: Scalars['Boolean']['output'];
+  id: Scalars['String']['output'];
+  title: Scalars['String']['output'];
 };
 
 export type UpdateNotificationSettingsInput = {
@@ -1093,16 +1242,16 @@ export type AchievementProgressListQueryVariables = Exact<{ [key: string]: never
 
 export type AchievementProgressListQuery = { __typename?: 'Query', achievementProgressList: Array<{ __typename?: 'AchievementProgress', id: string, badgeId: string, title: string, description: string, icon: string, category: string, scope: string, tier: string, goal: number, currentValue: number, isAchieved: boolean, achievedCount: number, lastAchievedAt?: string | null, lastAchievedWeekKey?: string | null, weeklyStreak: number, bestWeeklyStreak: number, updatedAt: string }> };
 
-export type DailyLogTodoFieldsFragment = { __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null };
+export type DailyLogTodoFieldsFragment = { __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> };
 
-export type DailyLogDetailFieldsFragment = { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> };
+export type DailyLogDetailFieldsFragment = { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> };
 
 export type DailyLogsByMonthQueryVariables = Exact<{
   monthKey: Scalars['String']['input'];
 }>;
 
 
-export type DailyLogsByMonthQuery = { __typename?: 'Query', dailyLogsByMonth: Array<{ __typename?: 'DailyLog', id: string, userId: string, dateKey: string, monthKey: string, memo?: string | null, todoCount: number, doneCount: number, previewTodos: Array<string>, revision: number, restAccumulatedSeconds: number, restStartedAt?: string | null, pages: Array<{ __typename?: 'DailyPage', id: string, order: number, createdAt: string, todoCount: number, doneCount: number }>, todos: Array<{ __typename?: 'TodoItem', pageId?: string | null, actualFocusSeconds?: number | null, startedAt?: string | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number }> }> };
+export type DailyLogsByMonthQuery = { __typename?: 'Query', dailyLogsByMonth: Array<{ __typename?: 'DailyLog', id: string, userId: string, dateKey: string, monthKey: string, memo?: string | null, todoCount: number, doneCount: number, previewTodos: Array<string>, revision: number, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, pages: Array<{ __typename?: 'DailyPage', id: string, order: number, createdAt: string, todoCount: number, doneCount: number }>, todos: Array<{ __typename?: 'TodoItem', pageId?: string | null, actualFocusSeconds?: number | null, startedAt?: string | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number }> }> };
 
 export type DailyLogsWithMemoQueryVariables = Exact<{
   limit?: InputMaybe<Scalars['Int']['input']>;
@@ -1134,112 +1283,161 @@ export type DailyLogByDateQueryVariables = Exact<{
 }>;
 
 
-export type DailyLogByDateQuery = { __typename?: 'Query', dailyLog?: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } | null };
+export type DailyLogByDateQuery = { __typename?: 'Query', dailyLog?: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } | null };
 
 export type AddTodosMutationVariables = Exact<{
   input: AddTodosInput;
 }>;
 
 
-export type AddTodosMutation = { __typename?: 'Mutation', addTodos: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type AddTodosMutation = { __typename?: 'Mutation', addTodos: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type DeleteTodoMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type DeleteTodoMutation = { __typename?: 'Mutation', deleteTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type DeleteTodoMutation = { __typename?: 'Mutation', deleteTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type StartTodoMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type StartTodoMutation = { __typename?: 'Mutation', startTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type StartTodoMutation = { __typename?: 'Mutation', startTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type PauseTodoMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type PauseTodoMutation = { __typename?: 'Mutation', pauseTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type PauseTodoMutation = { __typename?: 'Mutation', pauseTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type ResumeTodoMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type ResumeTodoMutation = { __typename?: 'Mutation', resumeTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type ResumeTodoMutation = { __typename?: 'Mutation', resumeTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type CompleteTodoMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type CompleteTodoMutation = { __typename?: 'Mutation', completeTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type CompleteTodoMutation = { __typename?: 'Mutation', completeTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type ResetTodoMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type ResetTodoMutation = { __typename?: 'Mutation', resetTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type ResetTodoMutation = { __typename?: 'Mutation', resetTodo: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type ReorderTodosMutationVariables = Exact<{
   input: ReorderTodosInput;
 }>;
 
 
-export type ReorderTodosMutation = { __typename?: 'Mutation', reorderTodos: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type ReorderTodosMutation = { __typename?: 'Mutation', reorderTodos: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type UpdateTodoActualFocusMutationVariables = Exact<{
   input: UpdateTodoActualFocusInput;
 }>;
 
 
-export type UpdateTodoActualFocusMutation = { __typename?: 'Mutation', updateTodoActualFocus: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type UpdateTodoActualFocusMutation = { __typename?: 'Mutation', updateTodoActualFocus: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type UpdateTodoScheduleMutationVariables = Exact<{
   input: UpdateTodoScheduleInput;
 }>;
 
 
-export type UpdateTodoScheduleMutation = { __typename?: 'Mutation', updateTodoSchedule: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type UpdateTodoScheduleMutation = { __typename?: 'Mutation', updateTodoSchedule: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type UpdateTodoTargetFocusMutationVariables = Exact<{
   input: UpdateTodoTargetFocusInput;
 }>;
 
 
-export type UpdateTodoTargetFocusMutation = { __typename?: 'Mutation', updateTodoTargetFocus: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type UpdateTodoTargetFocusMutation = { __typename?: 'Mutation', updateTodoTargetFocus: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type MuteTodoReminderTodayMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type MuteTodoReminderTodayMutation = { __typename?: 'Mutation', muteTodoReminderToday: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type MuteTodoReminderTodayMutation = { __typename?: 'Mutation', muteTodoReminderToday: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type UnmuteTodoReminderMutationVariables = Exact<{
   input: TodoActionInput;
 }>;
 
 
-export type UnmuteTodoReminderMutation = { __typename?: 'Mutation', unmuteTodoReminder: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type UnmuteTodoReminderMutation = { __typename?: 'Mutation', unmuteTodoReminder: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type StartRestSessionMutationVariables = Exact<{
   input: RestSessionInput;
 }>;
 
 
-export type StartRestSessionMutation = { __typename?: 'Mutation', startRestSession: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type StartRestSessionMutation = { __typename?: 'Mutation', startRestSession: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type StopRestSessionMutationVariables = Exact<{
   input: RestSessionInput;
 }>;
 
 
-export type StopRestSessionMutation = { __typename?: 'Mutation', stopRestSession: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null }> } };
+export type StopRestSessionMutation = { __typename?: 'Mutation', stopRestSession: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
+
+export type SuggestTodoBreakdownMutationVariables = Exact<{
+  input: SuggestTodoBreakdownInput;
+}>;
+
+
+export type SuggestTodoBreakdownMutation = { __typename?: 'Mutation', suggestTodoBreakdown: Array<string> };
+
+export type ApplyTodoBreakdownMutationVariables = Exact<{
+  input: ApplyTodoBreakdownInput;
+}>;
+
+
+export type ApplyTodoBreakdownMutation = { __typename?: 'Mutation', applyTodoBreakdown: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
+
+export type SetTodoSubtaskDoneMutationVariables = Exact<{
+  input: SetTodoSubtaskDoneInput;
+}>;
+
+
+export type SetTodoSubtaskDoneMutation = { __typename?: 'Mutation', setTodoSubtaskDone: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
+
+export type FlowStateFragment = { __typename?: 'FlowSession', sessionId: string, dateKey: string, pageId: string, currentTodoId: string, currentTitle: string, nextTodoId?: string | null, nextTitle?: string | null, version: number, revision: number, doneCount: number, todoCount: number, skippedCount: number, paused: boolean };
+
+export type DayloExecutionQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type DayloExecutionQuery = { __typename?: 'Query', activeFlow?: { __typename?: 'FlowSession', sessionId: string, dateKey: string, pageId: string, currentTodoId: string, currentTitle: string, nextTodoId?: string | null, nextTitle?: string | null, version: number, revision: number, doneCount: number, todoCount: number, skippedCount: number, paused: boolean } | null, activeTimer?: { __typename?: 'ActiveTimer', dateKey: string, todoId?: string | null, title?: string | null, paused: boolean, rest: boolean } | null };
+
+export type StartFlowMutationVariables = Exact<{
+  input: StartFlowInput;
+}>;
+
+
+export type StartFlowMutation = { __typename?: 'Mutation', startFlow: { __typename?: 'FlowSession', sessionId: string, dateKey: string, pageId: string, currentTodoId: string, currentTitle: string, nextTodoId?: string | null, nextTitle?: string | null, version: number, revision: number, doneCount: number, todoCount: number, skippedCount: number, paused: boolean } };
+
+export type ControlFlowMutationVariables = Exact<{
+  input: ControlFlowInput;
+}>;
+
+
+export type ControlFlowMutation = { __typename?: 'Mutation', controlFlow: { __typename?: 'FlowResult', skippedCount: number, flow?: { __typename?: 'FlowSession', sessionId: string, dateKey: string, pageId: string, currentTodoId: string, currentTitle: string, nextTodoId?: string | null, nextTitle?: string | null, version: number, revision: number, doneCount: number, todoCount: number, skippedCount: number, paused: boolean } | null, dailyLog: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } } };
+
+export type StopTodoFocusMutationVariables = Exact<{
+  input: StopTodoFocusInput;
+}>;
+
+
+export type StopTodoFocusMutation = { __typename?: 'Mutation', stopTodoFocus: { __typename?: 'DailyLog', dateKey: string, memo?: string | null, stoppedFocusSeconds: number, restAccumulatedSeconds: number, restStartedAt?: string | null, todos: Array<{ __typename?: 'TodoItem', id: string, taskId?: string | null, titleSnapshot?: string | null, content: string, done: boolean, order: number, startedAt?: string | null, scheduledStartAt?: string | null, targetFocusMinutes?: number | null, pausedAt?: string | null, completedAt?: string | null, deviationSeconds: number, resumeCount: number, actualFocusSeconds?: number | null, muteReminderDateKey?: string | null, suggestBreakdown: boolean, subtasks: Array<{ __typename?: 'TodoSubtask', id: string, title: string, done: boolean, completedAt?: string | null }> }> } };
 
 export type NotificationSettingsFieldsFragment = { __typename?: 'NotificationSettings', id: string, userId: string, pushEnabled: boolean, intervalMinutes: number, activeStartTime: string, activeEndTime: string, dayMode: string, typeRestEnd: boolean, typeIncomplete: boolean, typeFocusStart: boolean, tone: string, systemPermission?: string | null, lastEmptyTodoReminderDate?: string | null, createdAt: string, updatedAt: string };
 
@@ -1473,12 +1671,20 @@ export const DailyLogTodoFieldsFragmentDoc = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
     `, {"fragmentName":"DailyLogTodoFields"}) as unknown as TypedDocumentString<DailyLogTodoFieldsFragment, unknown>;
 export const DailyLogDetailFieldsFragmentDoc = new TypedDocumentString(`
     fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1501,7 +1707,31 @@ export const DailyLogDetailFieldsFragmentDoc = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }`, {"fragmentName":"DailyLogDetailFields"}) as unknown as TypedDocumentString<DailyLogDetailFieldsFragment, unknown>;
+export const FlowStateFragmentDoc = new TypedDocumentString(`
+    fragment FlowState on FlowSession {
+  sessionId
+  dateKey
+  pageId
+  currentTodoId
+  currentTitle
+  nextTodoId
+  nextTitle
+  version
+  revision
+  doneCount
+  todoCount
+  skippedCount
+  paused
+}
+    `, {"fragmentName":"FlowState"}) as unknown as TypedDocumentString<FlowStateFragment, unknown>;
 export const NotificationSettingsFieldsFragmentDoc = new TypedDocumentString(`
     fragment NotificationSettingsFields on NotificationSettings {
   id
@@ -1709,6 +1939,7 @@ export const DailyLogsByMonthDocument = new TypedDocumentString(`
     doneCount
     previewTodos
     revision
+    stoppedFocusSeconds
     restAccumulatedSeconds
     restStartedAt
     pages {
@@ -1796,10 +2027,18 @@ export const DailyLogByDateDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1828,10 +2067,18 @@ export const AddTodosDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1860,10 +2107,18 @@ export const DeleteTodoDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1892,10 +2147,18 @@ export const StartTodoDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1924,10 +2187,18 @@ export const PauseTodoDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1956,10 +2227,18 @@ export const ResumeTodoDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -1988,10 +2267,18 @@ export const CompleteTodoDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2020,10 +2307,18 @@ export const ResetTodoDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2052,10 +2347,18 @@ export const ReorderTodosDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2084,10 +2387,18 @@ export const UpdateTodoActualFocusDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2116,10 +2427,18 @@ export const UpdateTodoScheduleDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2148,10 +2467,18 @@ export const UpdateTodoTargetFocusDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2180,10 +2507,18 @@ export const MuteTodoReminderTodayDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2212,10 +2547,18 @@ export const UnmuteTodoReminderDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2244,10 +2587,18 @@ export const StartRestSessionDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
@@ -2276,16 +2627,259 @@ export const StopRestSessionDocument = new TypedDocumentString(`
   resumeCount
   actualFocusSeconds
   muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
 }
 fragment DailyLogDetailFields on DailyLog {
   dateKey
   memo
+  stoppedFocusSeconds
   restAccumulatedSeconds
   restStartedAt
   todos {
     ...DailyLogTodoFields
   }
 }`) as unknown as TypedDocumentString<StopRestSessionMutation, StopRestSessionMutationVariables>;
+export const SuggestTodoBreakdownDocument = new TypedDocumentString(`
+    mutation SuggestTodoBreakdown($input: SuggestTodoBreakdownInput!) {
+  suggestTodoBreakdown(input: $input)
+}
+    `) as unknown as TypedDocumentString<SuggestTodoBreakdownMutation, SuggestTodoBreakdownMutationVariables>;
+export const ApplyTodoBreakdownDocument = new TypedDocumentString(`
+    mutation ApplyTodoBreakdown($input: ApplyTodoBreakdownInput!) {
+  applyTodoBreakdown(input: $input) {
+    ...DailyLogDetailFields
+  }
+}
+    fragment DailyLogTodoFields on TodoItem {
+  id
+  taskId
+  titleSnapshot
+  content
+  done
+  order
+  startedAt
+  scheduledStartAt
+  targetFocusMinutes
+  pausedAt
+  completedAt
+  deviationSeconds
+  resumeCount
+  actualFocusSeconds
+  muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
+}
+fragment DailyLogDetailFields on DailyLog {
+  dateKey
+  memo
+  stoppedFocusSeconds
+  restAccumulatedSeconds
+  restStartedAt
+  todos {
+    ...DailyLogTodoFields
+  }
+}`) as unknown as TypedDocumentString<ApplyTodoBreakdownMutation, ApplyTodoBreakdownMutationVariables>;
+export const SetTodoSubtaskDoneDocument = new TypedDocumentString(`
+    mutation SetTodoSubtaskDone($input: SetTodoSubtaskDoneInput!) {
+  setTodoSubtaskDone(input: $input) {
+    ...DailyLogDetailFields
+  }
+}
+    fragment DailyLogTodoFields on TodoItem {
+  id
+  taskId
+  titleSnapshot
+  content
+  done
+  order
+  startedAt
+  scheduledStartAt
+  targetFocusMinutes
+  pausedAt
+  completedAt
+  deviationSeconds
+  resumeCount
+  actualFocusSeconds
+  muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
+}
+fragment DailyLogDetailFields on DailyLog {
+  dateKey
+  memo
+  stoppedFocusSeconds
+  restAccumulatedSeconds
+  restStartedAt
+  todos {
+    ...DailyLogTodoFields
+  }
+}`) as unknown as TypedDocumentString<SetTodoSubtaskDoneMutation, SetTodoSubtaskDoneMutationVariables>;
+export const DayloExecutionDocument = new TypedDocumentString(`
+    query DayloExecution {
+  activeFlow {
+    ...FlowState
+  }
+  activeTimer {
+    dateKey
+    todoId
+    title
+    paused
+    rest
+  }
+}
+    fragment FlowState on FlowSession {
+  sessionId
+  dateKey
+  pageId
+  currentTodoId
+  currentTitle
+  nextTodoId
+  nextTitle
+  version
+  revision
+  doneCount
+  todoCount
+  skippedCount
+  paused
+}`) as unknown as TypedDocumentString<DayloExecutionQuery, DayloExecutionQueryVariables>;
+export const StartFlowDocument = new TypedDocumentString(`
+    mutation StartFlow($input: StartFlowInput!) {
+  startFlow(input: $input) {
+    ...FlowState
+  }
+}
+    fragment FlowState on FlowSession {
+  sessionId
+  dateKey
+  pageId
+  currentTodoId
+  currentTitle
+  nextTodoId
+  nextTitle
+  version
+  revision
+  doneCount
+  todoCount
+  skippedCount
+  paused
+}`) as unknown as TypedDocumentString<StartFlowMutation, StartFlowMutationVariables>;
+export const ControlFlowDocument = new TypedDocumentString(`
+    mutation ControlFlow($input: ControlFlowInput!) {
+  controlFlow(input: $input) {
+    flow {
+      ...FlowState
+    }
+    dailyLog {
+      ...DailyLogDetailFields
+    }
+    skippedCount
+  }
+}
+    fragment DailyLogTodoFields on TodoItem {
+  id
+  taskId
+  titleSnapshot
+  content
+  done
+  order
+  startedAt
+  scheduledStartAt
+  targetFocusMinutes
+  pausedAt
+  completedAt
+  deviationSeconds
+  resumeCount
+  actualFocusSeconds
+  muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
+}
+fragment DailyLogDetailFields on DailyLog {
+  dateKey
+  memo
+  stoppedFocusSeconds
+  restAccumulatedSeconds
+  restStartedAt
+  todos {
+    ...DailyLogTodoFields
+  }
+}
+fragment FlowState on FlowSession {
+  sessionId
+  dateKey
+  pageId
+  currentTodoId
+  currentTitle
+  nextTodoId
+  nextTitle
+  version
+  revision
+  doneCount
+  todoCount
+  skippedCount
+  paused
+}`) as unknown as TypedDocumentString<ControlFlowMutation, ControlFlowMutationVariables>;
+export const StopTodoFocusDocument = new TypedDocumentString(`
+    mutation StopTodoFocus($input: StopTodoFocusInput!) {
+  stopTodoFocus(input: $input) {
+    ...DailyLogDetailFields
+  }
+}
+    fragment DailyLogTodoFields on TodoItem {
+  id
+  taskId
+  titleSnapshot
+  content
+  done
+  order
+  startedAt
+  scheduledStartAt
+  targetFocusMinutes
+  pausedAt
+  completedAt
+  deviationSeconds
+  resumeCount
+  actualFocusSeconds
+  muteReminderDateKey
+  suggestBreakdown
+  subtasks {
+    id
+    title
+    done
+    completedAt
+  }
+}
+fragment DailyLogDetailFields on DailyLog {
+  dateKey
+  memo
+  stoppedFocusSeconds
+  restAccumulatedSeconds
+  restStartedAt
+  todos {
+    ...DailyLogTodoFields
+  }
+}`) as unknown as TypedDocumentString<StopTodoFocusMutation, StopTodoFocusMutationVariables>;
 export const NotificationSettingsDocument = new TypedDocumentString(`
     query NotificationSettings {
   notificationSettings {

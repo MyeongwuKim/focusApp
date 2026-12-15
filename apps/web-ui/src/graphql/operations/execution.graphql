@@ -1,0 +1,36 @@
+fragment FlowState on FlowSession {
+  sessionId
+  dateKey
+  pageId
+  currentTodoId
+  currentTitle
+  nextTodoId
+  nextTitle
+  version
+  revision
+  doneCount
+  todoCount
+  skippedCount
+  paused
+}
+
+query DayloExecution {
+  activeFlow { ...FlowState }
+  activeTimer { dateKey todoId title paused rest }
+}
+
+mutation StartFlow($input: StartFlowInput!) {
+  startFlow(input: $input) { ...FlowState }
+}
+
+mutation ControlFlow($input: ControlFlowInput!) {
+  controlFlow(input: $input) {
+    flow { ...FlowState }
+    dailyLog { ...DailyLogDetailFields }
+    skippedCount
+  }
+}
+
+mutation StopTodoFocus($input: StopTodoFocusInput!) {
+  stopTodoFocus(input: $input) { ...DailyLogDetailFields }
+}

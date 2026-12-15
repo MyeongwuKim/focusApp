@@ -59,6 +59,7 @@ model DailyLog {
   todos       DailyTaskEntry[]
   pages       DailyPage[]
   revision    Int?
+  stoppedFocusSeconds Int @default(0)
   restAccumulatedSeconds Int @default(0)
   restStartedAt DateTime?
   todoCount   Int        @default(0)
@@ -279,7 +280,16 @@ model AchievementEvent {
   @@index([userId, badgeId, weekKey])
 }
 
+type TodoSubtask {
+  id          String
+  title       String
+  done        Boolean
+  completedAt DateTime?
+}
+
 type DailyTaskEntry {
+  suggestBreakdown Boolean?
+  subtasks         TodoSubtask[]
   id                 String
   pageId             String?
   taskId             String?
@@ -344,4 +354,42 @@ model TodoCarry {
   createdAt      DateTime @default(now())
 
   @@index([userId, dateKey])
+}
+
+// 사용자와 요청 ID의 해시를 _id로 사용해 날짜 저장과 요청 중복 확인을 한 트랜잭션에서 처리한다.
+model BreakdownRequest {
+  id          String    @id @map("_id")
+  userId      String
+  fingerprint String
+  attemptId   String?
+  suggestions String[]
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// 사용자마다 활성 페이지 실행 한 건만 유지한다. 남은 ID 순서는 시작 시점에 고정한다.
+model ActiveFlow {
+  userId       String   @id @map("_id")
+  sessionId    String
+  dateKey      String
+  pageId       String
+  remainingIds String[]
+  skippedIds   String[]
+  paused       Boolean
+  version      Int
+}
+
+// 제목이나 날짜 기록 사본 없이 실행 요청과 결과 식별자만 저장한다.
+model ExecutionRequest {
+  id           String   @id @map("_id")
+  userId       String
+  fingerprint  String
+  dateKey      String
+  sessionId    String?
+  skippedCount Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
 }

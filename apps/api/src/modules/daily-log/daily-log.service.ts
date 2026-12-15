@@ -63,7 +63,6 @@ export class DailyLogService {
   constructor(
     private readonly repository: DailyLogRepository,
     private readonly timezone = "Asia/Seoul",
-    private readonly recordPageCompletionEvents = true,
     private readonly retryConflicts = true
   ) {}
 
@@ -288,10 +287,12 @@ export class DailyLogService {
 
       const nextTodos = [...log.todos];
       const targetTodo = nextTodos[targetIndex];
+      if (targetTodo.done || targetTodo.pausedAt) throw new Error("TODO_NOT_IN_PROGRESS");
+      if (targetTodo.startedAt) return log;
       nextTodos[targetIndex] = {
         ...targetTodo,
         done: false,
-        startedAt: targetTodo.startedAt ?? new Date(),
+        startedAt: new Date(),
         scheduledStartAt: null,
         pausedAt: null,
         completedAt: null,
@@ -380,20 +381,24 @@ export class DailyLogService {
     });
   }
 
-  async completeTodo(input: CompleteTodoInput) {
+  /** 위젯은 표시한 날짜·페이지·버전이 모두 일치할 때만 일반 완료와 같은 기록을 남긴다. */
+  async completeTodo(input: CompleteTodoInput, widget?: { pageId: string; expectedRevision: number; timeZone?: string | null }) {
     return this.retryWrite(async () => {
       const log = await this.repository.findByDate(input.userId, input.dateKey);
+      const now = new Date();
+      if (widget && (!log || input.dateKey !== widgetDateKey(now, widget.timeZone ?? this.timezone) ||
+          widget.expectedRevision !== (log.revision ?? 0))) throw new Error("STALE_WIDGET");
       if (!log) {
         throw new Error("DAILY_LOG_NOT_FOUND");
       }
 
-      const targetIndex = log.todos.findIndex((todo) => todo.id === input.todoId);
+      const state = normalizeDatePages(log);
+      const targetIndex = state.todos.findIndex((todo) => todo.id === input.todoId);
+      if (widget && state.todos[targetIndex]?.pageId !== widget.pageId) throw new Error("STALE_WIDGET");
       if (targetIndex < 0) {
         throw new Error("TODO_NOT_FOUND");
       }
 
-      const now = new Date();
-      const state = normalizeDatePages(log);
       const nextTodos = [...state.todos];
       const targetTodo = nextTodos[targetIndex];
       if (targetTodo.done) return log;
@@ -422,7 +427,7 @@ export class DailyLogService {
       };
 
       const pageId = targetTodo.pageId!;
-      const completion = this.recordPageCompletionEvents && !isPageComplete(state.todos, pageId) && isPageComplete(nextTodos, pageId)
+      const completion = !isPageComplete(state.todos, pageId) && isPageComplete(nextTodos, pageId)
         ? { pageId, occurredAt: now, occurrenceDateKey: dateKeyInTimezone(now, this.timezone) }
         : undefined;
       return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log, state.pages, completion);
@@ -468,7 +473,9 @@ export class DailyLogService {
         actualFocusSeconds: null
       };
 
-      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log);
+      // 완료를 되돌리면 개별 완료 기록에서 빠지는 집중 시간만 같은 날짜의 확정 합계로 옮긴다.
+      const stopped = targetTodo.done ? Math.max(0, targetTodo.actualFocusSeconds ?? 0) : 0;
+      return this.repository.replaceTodos(input.userId, input.dateKey, nextTodos, log, undefined, undefined, stopped);
     });
   }
 
@@ -869,14 +876,15 @@ export class DailyLogService {
     });
   }
 
-  /** 날짜의 할 일 제목만 수정한다. 원래 ID, Task 연결 및 집중·완료 기록은 유지한다. */
+  /** 제목이 달라지면 원래 제목의 AI 추천을 해제한다. 이미 적용한 하위 목록과 집중·완료 기록은 유지한다. */
   updateTodoContent(input: CompleteTodoInput & { content: string }) {
     validateDateKey(input.dateKey);
     const content = validateContent(input.content);
     return this.retryWrite(async () => {
       const log = await this.requireDate(input);
       if (!log.todos.some((todo) => todo.id === input.todoId)) throw new Error("TODO_NOT_FOUND");
-      const todos = log.todos.map((todo) => todo.id === input.todoId ? { ...todo, content } : todo);
+      const todos = log.todos.map((todo) => todo.id === input.todoId && content !== todo.content
+        ? { ...todo, content, suggestBreakdown: false } : todo);
       return this.repository.replaceTodos(input.userId, input.dateKey, todos, log);
     });
   }
@@ -897,6 +905,18 @@ function hasAnotherInProgressTodo(todos: TodoItemRecord[], excludeTodoId: string
 
 function getMonthKey(dateKey: string) {
   return dateKey.slice(0, 7);
+}
+
+/** 기기 시간대는 위젯의 오늘 판정에만 쓰고 페이지 완료 기록의 집계 기준은 유지한다. */
+function widgetDateKey(now: Date, timeZone: string) {
+  // Intl이 허용하는 숫자 오프셋은 제외하고 실제 지역 이름은 런타임의 시간대 데이터로 검증한다.
+  if (!/^[A-Za-z][A-Za-z0-9_+./-]{0,63}$/.test(timeZone)) throw new Error("INVALID_WIDGET_TIME_ZONE");
+  try {
+    return dateKeyInTimezone(now, timeZone);
+  } catch (error) {
+    if (error instanceof RangeError) throw new Error("INVALID_WIDGET_TIME_ZONE");
+    throw error;
+  }
 }
 
 function dateKeyInTimezone(now: Date, timezone: string) {

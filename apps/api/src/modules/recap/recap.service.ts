@@ -4,7 +4,7 @@ import type { DailyRecap, Prisma, PrismaClient } from "@prisma/client";
 import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
 import type { ThoughtOwner } from "../thought/thought.repository.js";
 import { pastIdeas } from "./reflection.js";
-import { serializeFacts, type RecapFacts, type summarizeDay } from "./recap-ai.js";
+import { activitySummary, serializeFacts, type RecapFacts, type summarizeDay } from "./recap-ai.js";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const recapId = (userId: string, dateKey: string) => digest([userId, dateKey]);
@@ -12,7 +12,7 @@ const recapId = (userId: string, dateKey: string) => digest([userId, dateKey]);
 /** 날짜별 활동과 동일하게 실제 완료 이벤트를 페이지별로 한 번만 센다. 진행 중인 타이머는 종료 시점이 확정된 후 합산한다. */
 async function snapshot(tx: Prisma.TransactionClient, userId: string, dateKey: string, includePastIdeas: boolean) {
   const [log, thoughts, events, carries, ideas] = await Promise.all([
-    tx.dailyLog.findUnique({ where: { userId_dateKey: { userId, dateKey } }, select: { todos: true } }),
+    tx.dailyLog.findUnique({ where: { userId_dateKey: { userId, dateKey } }, select: { todos: true, stoppedFocusSeconds: true, restAccumulatedSeconds: true } }),
     tx.thoughtRecord.findMany({
       where: { userId, recordedDateKey: dateKey }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { sourceText: true },
@@ -38,7 +38,9 @@ async function snapshot(tx: Prisma.TransactionClient, userId: string, dateKey: s
   }
   const pendingIds: string[] = [];
   const facts: RecapFacts = {
-    done: [], pending: [], focusSeconds: 0,
+    done: [], pending: [], focusSeconds: Math.max(0, log?.stoppedFocusSeconds ?? 0),
+    // 휴식이 없는 기존 회고는 같은 근거 해시를 유지한다.
+    ...(log && log.restAccumulatedSeconds > 0 ? { restSeconds: log.restAccumulatedSeconds } : {}),
     pages: new Set(events.map(item => item.pageId)).size,
     carried, eligible: [],
     notes: thoughts.flatMap(row => row.sourceText.split(/(?:\r?\n|(?<=[.!?。！？])\s+)/u)).filter(text => text.trim()),
@@ -139,7 +141,21 @@ export class RecapService {
       const { facts } = state;
       const saved = row && view(row, state);
       if (saved && !saved.stale) return { saved };
-      if (!(facts.done.length || facts.pending.length || facts.notes.length || facts.pages || facts.carried)) throw new Error("RECAP_EMPTY");
+      if (!(facts.done.length || facts.pending.length || facts.notes.length || facts.pages || facts.carried)) {
+        if (!(facts.focusSeconds || facts.restSeconds)) throw new Error("RECAP_EMPTY");
+        // 할 일을 모두 옮긴 뒤 시간만 남았다면 모델이 고를 원문이 없으므로 수치만 저장한다.
+        if (row?.leaseUntil && row.leaseUntil > new Date()) throw new Error("RECAP_BUSY");
+        const data = {
+          summary: activitySummary(facts), generatedAt: new Date(),
+          // 조회 시에도 생성할 때와 같은 과거 생각 범위로 근거 해시를 비교한다.
+          suggestions: includePastIdeas ? { plans: [], reflection: null } : [],
+          fingerprint: state.fingerprint, attemptId: null, leaseUntil: null,
+        };
+        const updated = await tx.dailyRecap.upsert({
+          where: { id }, create: { id, userId, dateKey, ...data }, update: data,
+        });
+        return { saved: view(updated, state)! };
+      }
       serializeFacts(facts);
 
       const quota = await tx.thoughtQuota.findUnique({ where: { userId } });

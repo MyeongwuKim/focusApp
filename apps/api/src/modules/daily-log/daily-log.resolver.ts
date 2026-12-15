@@ -1,3 +1,4 @@
+import { beforeTimerStart } from "../execution/execution.state.js";
 import { gql } from "graphql-tag";
 import { GraphQLError } from "graphql";
 import type { DailyLog } from "@prisma/client";
@@ -12,7 +13,16 @@ import { refreshReminderScheduleForUser } from "../notification-batch/notificati
 import { env } from "../../config/env.js";
 
 export const dailyLogTypeDefs = gql`
+  type TodoSubtask {
+    id: String!
+    title: String!
+    done: Boolean!
+    completedAt: String
+  }
+
   type TodoItem {
+    suggestBreakdown: Boolean!
+    subtasks: [TodoSubtask!]!
     id: ID!
     pageId: ID
     taskId: ID
@@ -49,6 +59,7 @@ export const dailyLogTypeDefs = gql`
     todos: [TodoItem!]!
     pages: [DailyPage!]!
     revision: Int!
+    stoppedFocusSeconds: Int!
     restAccumulatedSeconds: Int!
     restStartedAt: String
     todoCount: Int!
@@ -90,6 +101,14 @@ export const dailyLogTypeDefs = gql`
   input TodoActionInput {
     dateKey: String!
     todoId: ID!
+  }
+
+  input CompleteWidgetTodoInput {
+    timeZone: String
+    dateKey: String!
+    pageId: String!
+    todoId: String!
+    expectedRevision: Int!
   }
 
   input ReorderTodosInput {
@@ -156,6 +175,7 @@ export const dailyLogTypeDefs = gql`
     pauseTodo(input: TodoActionInput!): DailyLog!
     resumeTodo(input: TodoActionInput!): DailyLog!
     completeTodo(input: TodoActionInput!): DailyLog!
+    completeWidgetTodo(input: CompleteWidgetTodoInput!): DailyLog!
     resetTodo(input: TodoActionInput!): DailyLog!
     deleteTodo(input: TodoActionInput!): DailyLog!
     reorderTodos(input: ReorderTodosInput!): DailyLog!
@@ -178,7 +198,7 @@ export const dailyLogTypeDefs = gql`
 
 function buildService(context: GraphQLContext) {
   const repository = new DailyLogRepository(context.prisma);
-  return new DailyLogService(repository, env.NOTIFICATION_BATCH_TIMEZONE, env.DAYLO_RENEWAL_ENABLED);
+  return new DailyLogService(repository, env.NOTIFICATION_BATCH_TIMEZONE);
 }
 
 function toISOStringOrNull(value: Date | null) {
@@ -186,6 +206,7 @@ function toISOStringOrNull(value: Date | null) {
 }
 
 const dailyLogErrorMapping = {
+  FLOW_BUSY: { message: "진행 중인 집중이나 휴식을 먼저 종료해 주세요.", code: "FLOW_BUSY" },
   DAILY_LOG_NOT_FOUND: { message: "데일리 로그를 찾을 수 없어요." },
   TODO_NOT_FOUND: { message: "할일을 찾을 수 없어요." },
   ANOTHER_TODO_ALREADY_IN_PROGRESS: { message: "진행 중인 할일이 있어요." },
@@ -199,12 +220,13 @@ const dailyLogErrorMapping = {
   INVALID_TARGET_FOCUS_MINUTES: { message: "목표 집중 시간은 1분 이상으로 설정해 주세요." },
   SCHEDULE_MUST_BE_FUTURE_FOR_TODAY: { message: "오늘 일정은 현재 시각 이후로만 설정할 수 있어요." },
   DAILY_LOG_CONFLICT: { message: "다른 곳에서 변경된 내용이 있어요. 다시 시도해 주세요.", code: "CONFLICT" },
+  INVALID_WIDGET_TIME_ZONE: { message: "기기의 시간대를 확인해 주세요." },
+  STALE_WIDGET: { message: "오늘의 할 일을 다시 확인해 주세요.", code: "CONFLICT" },
   PAGE_NOT_FOUND: { message: "페이지를 찾을 수 없어요." },
   PAGE_HAS_ACTIVE_TODO: { message: "집중 중인 할 일을 먼저 종료해 주세요." },
   INVALID_PAGE_ORDER_IDS: { message: "정렬할 페이지 목록이 올바르지 않아요." },
   INVALID_TODO_CONTENT: { message: "할 일을 160자 이내로 입력해 주세요." },
   INVALID_DATE_KEY: { message: "날짜 형식이 올바르지 않아요." },
-  DAYLO_RENEWAL_DISABLED: { message: "새 기능을 아직 사용할 수 없어요.", code: "FEATURE_DISABLED" },
   UNAUTHORIZED: { message: "로그인이 필요해요.", code: "UNAUTHORIZED" },
   TASK_NOT_FOUND: { message: "태스크를 찾을 수 없어요." },
 };
@@ -243,19 +265,19 @@ export const dailyLogResolvers = {
   },
   Mutation: {
     createTodoPage: async (_parent: unknown, args: { input: { dateKey: string } }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.createTodoPage({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.createTodoPage({ ...args.input, userId })),
     deleteTodoPage: async (_parent: unknown, args: { input: { dateKey: string; pageId: string } }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.deleteTodoPage({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.deleteTodoPage({ ...args.input, userId })),
     reorderTodoPages: async (_parent: unknown, args: { input: { dateKey: string; pageIds: string[] } }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.reorderTodoPages({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.reorderTodoPages({ ...args.input, userId })),
     reorderPageTodos: async (_parent: unknown, args: { input: { dateKey: string; pageId: string; todoIds: string[] } }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.reorderPageTodos({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.reorderPageTodos({ ...args.input, userId })),
     movePageTodos: async (_parent: unknown, args: { input: MovePageTodosInput }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.movePageTodos({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.movePageTodos({ ...args.input, userId })),
     addTodoToPage: async (_parent: unknown, args: { input: { dateKey: string; pageId?: string | null; content: string } }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.addTodoToPage({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.addTodoToPage({ ...args.input, userId })),
     updateTodoContent: async (_parent: unknown, args: { input: { dateKey: string; todoId: string; content: string } }, context: GraphQLContext) =>
-      runPageMutation(context, (service, userId) => service.updateTodoContent({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.updateTodoContent({ ...args.input, userId })),
 
     upsertDailyLog: async (_parent: unknown, args: { input: { dateKey: string; memo?: string | null } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.upsertDailyLog({ ...args.input, userId })),
@@ -264,13 +286,22 @@ export const dailyLogResolvers = {
     addTodos: async (_parent: unknown, args: { input: { dateKey: string; items: Array<{ content: string; taskId?: string | null; scheduledStartAt?: string | null }> } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.addTodos({ ...args.input, userId })),
     startTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
-      runDateMutation(context, (service, userId) => service.startTodo({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.startTodo({ ...args.input, userId }), true, args.input),
     pauseTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.pauseTodo({ ...args.input, userId })),
     resumeTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
-      runDateMutation(context, (service, userId) => service.resumeTodo({ ...args.input, userId })),
+      runDateMutation(context, (service, userId) => service.resumeTodo({ ...args.input, userId }), true, args.input),
     completeTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.completeTodo({ ...args.input, userId })),
+    completeWidgetTodo: async (
+      _parent: unknown,
+      args: { input: { dateKey: string; pageId: string; todoId: string; expectedRevision: number; timeZone?: string | null } },
+      context: GraphQLContext
+    ) => {
+      const { dateKey, todoId, pageId, expectedRevision, timeZone } = args.input;
+      return runDateMutation(context, (service, userId) =>
+        service.completeTodo({ dateKey, todoId, userId }, { pageId, expectedRevision, timeZone }));
+    },
     resetTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.resetTodo({ ...args.input, userId })),
     deleteTodo: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
@@ -288,7 +319,7 @@ export const dailyLogResolvers = {
     unmuteTodoReminder: async (_parent: unknown, args: { input: { dateKey: string; todoId: string } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.unmuteTodoReminder({ ...args.input, userId })),
     startRestSession: async (_parent: unknown, args: { input: { dateKey: string } }, context: GraphQLContext) =>
-      runDateMutation(context, (service, userId) => service.startRestSession({ ...args.input, userId }), false),
+      runDateMutation(context, (service, userId) => service.startRestSession({ ...args.input, userId }), false, args.input),
     stopRestSession: async (_parent: unknown, args: { input: { dateKey: string } }, context: GraphQLContext) =>
       runDateMutation(context, (service, userId) => service.stopRestSession({ ...args.input, userId }), false),
   },
@@ -296,6 +327,7 @@ export const dailyLogResolvers = {
     createdAt: (parent: { createdAt: Date }) => parent.createdAt.toISOString(),
   },
   DailyLog: {
+    stoppedFocusSeconds: (parent: DailyLog) => parent.stoppedFocusSeconds ?? 0,
     revision: (parent: DailyLog) => parent.revision ?? 0,
     todos: (parent: DailyLog) => normalizeDatePages(parent).todos,
     pages: (parent: DailyLog) => {
@@ -310,7 +342,12 @@ export const dailyLogResolvers = {
     updatedAt: (parent: { updatedAt: Date }) => parent.updatedAt.toISOString(),
     restStartedAt: (parent: { restStartedAt: Date | null }) => toISOStringOrNull(parent.restStartedAt),
   },
+  TodoSubtask: {
+    completedAt: (parent: { completedAt: Date | null }) => toISOStringOrNull(parent.completedAt),
+  },
   TodoItem: {
+    suggestBreakdown: (parent: { suggestBreakdown?: boolean | null }) => parent.suggestBreakdown ?? false,
+    subtasks: (parent: { subtasks?: unknown[] }) => parent.subtasks ?? [],
     createdAt: (parent: { createdAt: Date }) => parent.createdAt.toISOString(),
     startedAt: (parent: { startedAt: Date | null }) => toISOStringOrNull(parent.startedAt),
     scheduledStartAt: (parent: { scheduledStartAt: Date | null }) =>
@@ -327,7 +364,7 @@ function getUserId(context: GraphQLContext) {
 }
 
 /** 저장 이후 알림 일정 재계산의 실패가 이미 성공한 날짜 변경을 취소한 것처럼 보이지 않게 한다. */
-async function refreshReminderAfterCommit(context: GraphQLContext, userId: string) {
+export async function refreshReminderAfterCommit(context: GraphQLContext, userId: string) {
   try {
     await refreshReminderScheduleForUser({ prisma: context.prisma, userId, timezone: env.NOTIFICATION_BATCH_TIMEZONE });
   } catch {
@@ -338,18 +375,19 @@ async function refreshReminderAfterCommit(context: GraphQLContext, userId: strin
 /** 레거시 Swift·Web 호출도 현재 세션과 날짜 쓰기를 동일 transaction에서 보호한다. */
 async function runDateMutation(
   context: GraphQLContext, mutate: (service: DailyLogService, userId: string) => Promise<DailyLog>,
-  refreshReminders = true, requireRenewal = false,
+  refreshReminders = true,
+  timerStart?: { dateKey: string; todoId?: string },
 ) {
   try {
     const userId = getUserId(context);
-    if (requireRenewal && !env.DAYLO_RENEWAL_ENABLED) throw new Error("DAYLO_RENEWAL_DISABLED");
     const sessionToken = getBearerToken(context.request);
     if (!sessionToken) throw new Error("UNAUTHORIZED");
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const result = await context.prisma.$transaction(async (tx) => {
           await assertAuthenticatedWrite(tx, { userId, sessionToken });
-          return mutate(new DailyLogService(new DailyLogRepository(tx), env.NOTIFICATION_BATCH_TIMEZONE, env.DAYLO_RENEWAL_ENABLED, false), userId);
+          if (timerStart) await beforeTimerStart(tx, userId, timerStart);
+          return mutate(new DailyLogService(new DailyLogRepository(tx), env.NOTIFICATION_BATCH_TIMEZONE, false), userId);
         });
         if (refreshReminders) await refreshReminderAfterCommit(context, userId);
         return result;
@@ -362,12 +400,6 @@ async function runDateMutation(
   } catch (error) {
     throwDailyLogError(error, context);
   }
-}
-
-async function runPageMutation(
-  context: GraphQLContext, mutate: (service: DailyLogService, userId: string) => Promise<DailyLog>,
-) {
-  return runDateMutation(context, mutate, true, true);
 }
 
 /** 저장 오류가 사용자 기록의 제목·내용·원본 DB 쿼리를 노출하지 않도록 고정된 코드만 반환한다. */

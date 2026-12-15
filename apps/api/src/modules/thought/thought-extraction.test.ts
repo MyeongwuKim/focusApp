@@ -9,7 +9,7 @@ const context: ExtractionContext = {
 };
 
 function item(sourceText: string, title: string, extra = {}) {
-  return { sourceText, sourceOccurrence: 1, title, dateEvidence: null, explicitDate: null, timeEvidence: null, explicitTime: null, ...extra };
+  return { sourceText, sourceOccurrence: 1, title, suggestBreakdown: false, dateEvidence: null, explicitDate: null, timeEvidence: null, explicitTime: null, ...extra };
 }
 
 function provider(items: unknown[]) {
@@ -17,6 +17,19 @@ function provider(items: unknown[]) {
 }
 
 describe("Thought extraction", () => {
+  it.each([{}, { classify: true }, { manualPlanning: true }])("추천 여부와 원문 위치를 한 번에 추출한다 %o", async options => {
+    const titles = ["밥 먹기", "잠자기", "빨래하기", "엄마에게 전화하기", "책 30페이지 읽기", "로그인 버튼 수정하기",
+      "포트폴리오 만들기", "이직 준비하기", "여행 준비하기", "집 전체 대청소하기", "앱 리뉴얼하기"];
+    const sourceText = titles.join(". ");
+    const fetcher = provider(titles.map((title, index) => item(title, title, {
+      ...("classify" in options ? { classification: "task" } : {}), suggestBreakdown: index >= 6,
+    })));
+    const result = await extractThought({ ...context, sourceText }, { ...options, model: "test-model", apiKey: "fixture", fetcher });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.map(row => row.suggestBreakdown)).toEqual([false, false, false, false, false, false, true, true, true, true, true]);
+    expect(result.map(row => sourceText.slice(row.start, row.end))).toEqual(titles);
+  });
+
   it("같은 날 같은 시각에 반복한 행동은 최초 원문 위치만 남기고 다른 일정은 보존한다", async () => {
     const sourceText = "오늘 오전 9시에 약 먹기. 아 맞다, 오늘 오전 9시에 약 먹기! 오늘 오후 9시에 약 먹기. 내일 오전 9시에 약 먹기.";
     const morning = { dateEvidence: "오늘", explicitDate: "2026-12-11", timeEvidence: "오전 9시", explicitTime: "09:00" };
@@ -40,7 +53,7 @@ describe("Thought extraction", () => {
     await extractThought(context, { apiKey: "fixture", model, fetcher });
     const request = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
     expect(request.model).toBe(model);
-    const fields = ["sourceText", "sourceOccurrence", "title", "dateEvidence", "explicitDate", "timeEvidence", "explicitTime"];
+    const fields = ["sourceText", "sourceOccurrence", "title", "suggestBreakdown", "dateEvidence", "explicitDate", "timeEvidence", "explicitTime"];
     const row = request.text.format.schema.properties.items.items;
     expect(row.additionalProperties).toBe(false);
     expect(Object.keys(row.properties).sort()).toEqual([...fields].sort());
@@ -72,6 +85,7 @@ describe("Thought extraction", () => {
       ]),
     });
     expect(result).toEqual([{
+      suggestBreakdown: false,
       title: "약 먹기", dateKey: "2026-12-12", scheduledStartAt: null,
       start: sourceText.lastIndexOf("약 먹기"), end: sourceText.indexOf(" 잊지"),
     }]);
@@ -98,6 +112,7 @@ describe("Thought extraction", () => {
       ]),
     });
     expect(result).toEqual([{
+      suggestBreakdown: false,
       title: "내일 비가 그치면 산책하기", start: 0, end: sourceText.length - 1,
       dateKey: context.targetDateKey, scheduledStartAt: null,
     }]);
@@ -442,7 +457,8 @@ describe("Thinking Space 사용자 일정 선택", () => {
     ]);
     const request = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
     const row = request.text.format.schema.properties.items.items;
-    expect(row.required).toHaveLength(7);
+    expect(row.required).toHaveLength(8);
+    expect(row.required).toContain("suggestBreakdown");
     expect(row.properties).not.toHaveProperty("classification");
     expect(request.input[0].content).not.toMatch(/set classification|skip .*hopes/i);
   });

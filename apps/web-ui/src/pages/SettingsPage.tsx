@@ -1,3 +1,4 @@
+import { ActivityPrivacy } from "../features/settings/components/ActivityPrivacy";
 import { useQuery } from "@tanstack/react-query";
 import { FiChevronRight } from "react-icons/fi";
 import { useLocation } from "react-router-dom";
@@ -71,6 +72,7 @@ function DeviceInfo({ motion }: { motion: boolean }) {
 function PrivacyInfo() {
   const { goPage } = useAppNavigation();
   return <>
+    <ActivityPrivacy />
     <h2 className="pref-label">OpenAI에 보내는 정보</h2>
     <section className="pref-group">
       <div className="pref-block">Thinking Space<p>정리를 요청한 입력 원문</p></div>

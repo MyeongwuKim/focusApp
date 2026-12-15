@@ -1,3 +1,4 @@
+import { resolveDateTaskStatus } from "./utils/dateTaskStatus";
 import {
   createContext,
   useCallback,
@@ -215,15 +216,7 @@ function mapDailyLogTodosToTaskItems(
         typeof todo.targetFocusMinutes === "number" ? Math.floor(todo.targetFocusMinutes) : null;
       const completedAt = toEpochMillis(todo.completedAt);
       const completedDurationMs = todo.done ? (todo.actualFocusSeconds ?? 0) * 1000 : null;
-      const status: TaskItem["status"] = todo.done
-        ? "done"
-        : isPastDate
-        ? "overdue"
-        : todo.pausedAt
-        ? "paused"
-        : startedAt
-        ? "in_progress"
-        : "todo";
+      const status = resolveDateTaskStatus(todo, startedAt, isPastDate);
 
       return {
         id: todo.id || `${dateKey}-${todo.content}-${todo.order}`,
@@ -1301,13 +1294,14 @@ export function DateTodosRouteProvider({
   const session = useMemo(() => {
     const nowMs = Date.now();
     const todos = dailyLogQuery.data?.todos ?? [];
+    // 완료 없이 종료한 집중은 원래 날짜에만 누적되고 현재 진행·완료 시간과 겹치지 않는다.
     const focusSeconds = todos.reduce((acc, todo) => {
       if (todo.done) {
         return acc + Math.max(todo.actualFocusSeconds ?? 0, 0);
       }
 
       return acc + (getTodoActualFocusSecondsNow(todo, nowMs) ?? 0);
-    }, 0);
+    }, Math.max(dailyLogQuery.data?.stoppedFocusSeconds ?? 0, 0));
 
     const restAccumulatedSeconds = Math.max(dailyLogQuery.data?.restAccumulatedSeconds ?? 0, 0);
     const activeRestSeconds = restStartedAtMs ? Math.max(Math.floor((nowMs - restStartedAtMs) / 1000), 0) : 0;
@@ -1319,6 +1313,7 @@ export function DateTodosRouteProvider({
     };
   }, [
     activeRestDurationMin,
+    dailyLogQuery.data?.stoppedFocusSeconds,
     dailyLogQuery.data?.restAccumulatedSeconds,
     dailyLogQuery.data?.todos,
     hasInProgressTask,

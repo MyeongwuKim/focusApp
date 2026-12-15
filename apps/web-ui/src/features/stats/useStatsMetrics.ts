@@ -17,13 +17,13 @@ function toEpochMillis(value: string | null | undefined) {
   return Number.isFinite(epoch) ? epoch : null;
 }
 
-/** 활동 상세와 월 통계에서 같은 날짜 경계·일시정지·실제 집중 시간을 적용한다. */
+/** 날짜에 남은 종료 시간에 각 할 일의 현재 또는 완료된 집중 시간을 한 번씩 더한다. */
 export function dailyFocusSeconds(
   todos: Array<Pick<DailyLogTodo, "done"> & Partial<Pick<DailyLogTodo,
     "actualFocusSeconds" | "startedAt" | "pausedAt" | "completedAt" | "deviationSeconds">>>,
-  day: Date, isToday: boolean, calculationNowMs: number,
+  day: Date, isToday: boolean, calculationNowMs: number, stoppedFocusSeconds = 0,
 ) {
-  let focusSeconds = 0;
+  let focusSeconds = Math.max(0, stoppedFocusSeconds);
   const dayEndMs = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
   for (const todo of todos) {
     let todoFocusSeconds = 0;
@@ -227,7 +227,8 @@ export function useStatsMetrics({ start, end, todayKey, taskId, taskLabel, enabl
       const detail = detailMap.get(key);
 
       const focusSeconds = dailyFocusSeconds(
-        detail?.todos.filter(item => matchesTask(item, taskId, taskLabel)) ?? [], day, key === todayKey, calculationNowMs
+        detail?.todos.filter(item => matchesTask(item, taskId, taskLabel)) ?? [], day, key === todayKey, calculationNowMs,
+        taskId ? 0 : detail?.stoppedFocusSeconds,
       );
       let restSeconds = taskId ? 0 : Math.max(detail?.restAccumulatedSeconds ?? 0, 0);
 

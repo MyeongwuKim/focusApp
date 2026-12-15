@@ -3,6 +3,10 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecapService, currentSuggestions, currentReflection } from "./recap.service.js";
 import { summarizeDay } from "./recap-ai.js";
+import type { GraphQLContext } from "../../graphql/context.js";
+import { BreakdownService } from "../breakdown/breakdown.service.js";
+import { dailyLogResolvers } from "../daily-log/daily-log.resolver.js";
+import { executionResolvers } from "../execution/execution.resolver.js";
 
 const url = process.env.DAYLO_TEST_MONGO_URL;
 const allowed = Boolean(url && /^mongodb:\/\/127\.0\.0\.1:\d+\/daylo_test_[a-zA-Z0-9_-]+\?replicaSet=daylo-test-rs$/.test(url));
@@ -55,6 +59,7 @@ suite("하루 회고 · 격리 Mongo 및 모의 OpenAI", () => {
     const base = { createdAt: new Date(), deviationSeconds: 0, resumeCount: 0 };
     await db.dailyLog.create({ data: {
       userId, dateKey, monthKey: dateKey.slice(0, 7), pages: [], previewTodos: [],
+      stoppedFocusSeconds: 125, restAccumulatedSeconds: 90,
       todos: [
         { ...base, id: "a", content: "운동", order: 0, done: true, actualFocusSeconds: 180 },
         { ...base, id: "b", content: "산책", order: 1, done: false, startedAt: new Date(0), pausedAt: new Date(110_000), deviationSeconds: 50 },
@@ -71,8 +76,109 @@ suite("하루 회고 · 격리 Mongo 및 모의 OpenAI", () => {
     const summarize = vi.fn(async () => ({ summary:"회고", suggestions: [] }));
     await new RecapService(db, 1, summarize).generate(owner, dateKey);
     expect(summarize).toHaveBeenCalledWith({
-      eligible: [], done: ["운동"], pending: ["산책", "요리"], focusSeconds: 240, pages: 2, carried: 1, notes: ["꽃을 보았다."],
+      eligible: [], done: ["운동"], pending: ["산책", "요리"], focusSeconds: 365, restSeconds: 90, pages: 2, carried: 1, notes: ["꽃을 보았다."],
     });
+  });
+
+  it("하위 체크는 회고를 재사용하고 Flow와 위젯 완료는 상위와 확정된 집중·휴식만 갱신한다", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse(`${dateKey}T04:00:00Z`);
+    vi.setSystemTime(start);
+    try {
+      const owner = await fixture();
+      const { userId, sessionToken } = owner;
+      const ctx: GraphQLContext = {
+        userId, prisma: db,
+        request: { headers: { authorization: "Bearer " + sessionToken }, log: { warn() {} } } as unknown as GraphQLContext["request"],
+        reply: {} as GraphQLContext["reply"],
+      };
+      const pageId = randomUUID();
+      const todos = ["자료 정리", "문서 작성"].map((content, order) => ({
+        id: randomUUID(), pageId, content, order, done: false, createdAt: new Date(),
+        deviationSeconds: 0, resumeCount: 0,
+      }));
+      await db.dailyLog.create({ data: {
+        userId, dateKey, monthKey: dateKey.slice(0, 7), todos, todoCount: 2, previewTodos: [],
+        pages: [{ id: pageId, order: 0, createdAt: new Date() }],
+      } });
+      const summarize = vi.fn(async () => ({ summary: "회고", suggestions: [] }));
+      const service = new RecapService(db, 3, summarize);
+      const original = await service.generate(owner, dateKey);
+      const breakdown = new BreakdownService(db, 1, vi.fn());
+      const first = { dateKey, todoId: todos[0].id };
+      const split = await breakdown.apply(owner, {
+        ...first, requestId: randomUUID(), expectedRevision: 0, titles: ["이전 자료 확인"],
+      });
+      const checked = await breakdown.check(owner, {
+        ...first, requestId: randomUUID(), expectedRevision: split.revision,
+        subtaskId: split.todos[0].subtasks[0].id, done: true,
+      });
+      expect(checked).toMatchObject({ doneCount: 0, todoCount: 2 });
+      expect(await service.generate(owner, dateKey)).toEqual(original);
+
+      const { startFlow, controlFlow } = executionResolvers.Mutation;
+      const flow = await startFlow(null, { input: {
+        dateKey, pageId, requestId: randomUUID(), expectedRevision: checked.revision,
+      } }, ctx);
+      if (!flow || !("sessionId" in flow)) throw new Error("missing flow");
+      const complete = {
+        sessionId: flow.sessionId, currentTodoId: first.todoId, version: 1, expectedRevision: checked.revision,
+        action: "COMPLETE", requestId: randomUUID(),
+      };
+      await controlFlow(null, { input: complete }, ctx);
+      await controlFlow(null, { input: complete }, ctx);
+      const daily = dailyLogResolvers.Mutation;
+      const input = { dateKey, todoId: todos[1].id };
+      await daily.startTodo(null, { input }, ctx);
+      vi.setSystemTime(start + 15_000);
+      await daily.pauseTodo(null, { input }, ctx);
+      await daily.startRestSession(null, { input: { dateKey } }, ctx);
+      vi.setSystemTime(start + 25_000);
+      await daily.stopRestSession(null, { input: { dateKey } }, ctx);
+      const resumed = await daily.resumeTodo(null, { input }, ctx);
+      vi.setSystemTime(start + 40_000);
+      const widget = { ...input, pageId, expectedRevision: resumed.revision ?? 0, timeZone: "Asia/Seoul" };
+      const log = await daily.completeWidgetTodo(null, { input: widget }, ctx);
+      expect(log).toMatchObject({ doneCount: 2, todoCount: 2, restAccumulatedSeconds: 10 });
+      await expect(daily.completeWidgetTodo(null, { input: widget }, ctx)).rejects.toMatchObject({
+        extensions: { code: "CONFLICT" },
+      });
+      expect(await executionResolvers.Query.activeFlow(null, {}, ctx)).toBeNull();
+      expect(await db.pageCompletionEvent.count({ where: { userId, pageId } })).toBe(1);
+      expect(await service.read(userId, dateKey)).toMatchObject({ stale: true });
+      expect(summarize).toHaveBeenCalledTimes(1);
+      const updated = await service.generate(owner, dateKey);
+      expect(summarize).toHaveBeenLastCalledWith({
+        done: ["자료 정리", "문서 작성"], pending: [], eligible: [], pages: 1,
+        focusSeconds: 30, restSeconds: 10, carried: 0, notes: ["꽃을 보았다."],
+      });
+      expect(await service.generate(owner, dateKey)).toEqual(updated);
+      expect(summarize).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("시간만 남은 날은 별도 AI 요청 없이 회고를 저장하고 같은 기록에 재사용한다", async () => {
+    const owner = await fixture();
+    const { userId } = owner;
+    await db.thoughtRecord.updateMany({ where: { userId }, data: {
+      recordedDateKey: "2026-12-09", state: "no_tasks", sourceText: "나중에 영어 공부를 하고 싶다.",
+    } });
+    await db.dailyLog.create({ data: {
+      userId, dateKey, monthKey: dateKey.slice(0, 7), pages: [], previewTodos: [], todos: [],
+      stoppedFocusSeconds: 120, restAccumulatedSeconds: 30,
+    } });
+    const summarize = vi.fn(async () => ({ summary: "AI 회고", suggestions: [] }));
+    const service = new RecapService(db, 1, summarize);
+    const result = await service.generate(owner, dateKey, true);
+    expect(result.summary).toContain("집중 2분, 휴식 1분 미만");
+    expect(await service.read(userId, dateKey)).toEqual(result);
+    expect(await service.generate(owner, dateKey, true)).toEqual(result);
+    expect(summarize).not.toHaveBeenCalled();
+    expect(await db.thoughtQuota.findUnique({ where: { userId } })).toBeNull();
+    await db.dailyLog.updateMany({ where: { userId, dateKey }, data: { restAccumulatedSeconds: 130 } });
+    expect(await service.read(userId, dateKey)).toMatchObject({ stale: true });
   });
 
   it("생성 중에 근거가 변경되면 저장을 거부하고 사용량 한도를 준수한다", async () => {

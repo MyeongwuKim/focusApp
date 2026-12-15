@@ -30,6 +30,7 @@
 - **문제와 원인:** 기존 Native Swift의 집중 제어 응답에는 신규 페이지 metadata와 소유 사용자 정보가 없다. `App.tsx`가 전체 payload를 직접 적용하면 이전 응답/다른 인증 범위의 데이터로 최신 페이지·할 일·집중 상태가 덮일 수 있다는 위험을 독립 보안 및 코드 리뷰에서 확인했다. TanStack Query에서 더 낮은 revision의 조회가 mutation 이후 도착하는 경로도 존재했다.
 - **해결:** `App.tsx`는 Native 이벤트를 현재 인증 범위의 날짜 조회 신호로만 사용하고 서버 재조회 성공 후 ACK한다. `queries/daily-log/revision.ts`, `queryClient.ts`, `mutations.ts`에서 낮은 revision·이전 인증 generation의 응답 및 rollback을 차단한다. `FocusLiveActivityControl.swift`, `FocusLiveActivityModule.swift`, `FocusActivityAttributes.swift`는 Native 이벤트와 신규 Activity를 인증 범위에 연결하고 비동기 시작·갱신·종료 시 현재 scope 재검증과 오래된 신규 Activity의 닫기를 수행한다. 구 Activity의 ownerScope는 optional으로 두고 다음 서버 상태 동기화 시 새 Activity로 교체할 수 있다. 서버 UUID·날짜 기준의 기존 Swift mutation 계약과 실제 집중 기록은 유지한다.
 - **검증:** Frontend 담당이 늦은 read revision 회귀 및 계정 scope 단위 테스트와 구 Live Activity 브라우저 회귀 테스트 2개를 통과했다. 메인은 변경된 Swift 공유 파일과 module을 iPhoneOS SDK에서 타입 검사했다. 실제 iOS 잠금화면/실기기 재현으로 검증한 것은 아니다.
+- Phase 3 독립 QA가 건너뛰기 뒤 날짜 revision은 7로 같지만 실행 버전 3보다 낮은 2가 도착하는 상황과, 실행 버전은 같지만 날짜 revision이 6인 상황을 재현했다. 조회가 끝난 뒤에만 비교하면 이미 이전 항목이 캐시에 기록된다. `apps/web-ui/src/features/daylo/dayloExecutionQuery.ts`에서 캐시 저장 전에 같은 인증 세대·실행 ID의 두 버전을 검사하고 `queries/reconcileLiveActivity.ts`는 복귀 시 비교가 끝난 캐시로 기존 타이머만 갱신한다. 모의 API에서 `reconcileLiveActivity.test.ts` 10건이 통과했다. Swift 영속 큐는 읽은 뒤에도 ACK가 일치할 때까지 보존하며, 선두가 바뀌면 RN 메모리 슬롯을 비워 재조회한다.
 
 ## 내장 번들을 갱신해도 종이 메모장 홈이 표시되는 경우
 
@@ -128,3 +129,52 @@ AI가 같은 조건으로 재검증해 세션 한 개만 남는 것을 확인했
 사용자가 요청한 상세 복귀 동작을 검토하던 중, 코드 리뷰에서 원문까지 열면 월 목록의 로컬 상태가 사라질 수 있음을 확인했다. `apps/web-ui/src/hooks/useOverlayRouteNavigation.ts`는 최근 두 화면만 렌더링하므로 상세에서 바로 돌아올 때와 달리 원문을 거치면 월 목록이 다시 마운트된다.
 
 에이전트는 기존 스택 크기를 유지하고 `apps/web-ui/src/features/daylo/DayloActivityPage.tsx`와 `ActivityMonth.tsx`에서 상세 경로의 날짜와 히스토리 항목의 스크롤 값을 이용해 목록을 복원했다. 수정 전 기기 재현은 하지 않았다. 수정 후 `e2e/daylo-renewal.spec.ts`의 Month Log 테스트에서 지난달 마지막 행으로 스크롤한 뒤 상세와 원문을 거쳐 돌아왔을 때 월과 스크롤 값이 유지됨을 Chromium에서 확인했다.
+
+## Thinking Space의 iOS 키보드와 정리 버튼
+
+- 사용자가 개발 앱에서 키보드가 정리 버튼을 가린다고 보고했다. AI가 Playwright에서 웹 가시 높이가 그대로인 경우를 모의하자 390×844 화면에서 키보드 시작점은 484px인데 버튼 하단은 826px에 남았다. 실제 기기에서 가시 높이가 갱신되지 않았는지는 미확인이다.
+- `apps/mobile/src/features/bridge/useWebViewKeyboardInset.ts`에서 iOS 키보드와 WebView 하단이 겹치는 높이를 전달한다. `apps/web-ui/src/features/thinking-space/ThinkingSheet.tsx`는 웹과 네이티브가 보고한 가시 높이 중 작은 값을 적용해 같은 높이를 두 번 빼지 않는다.
+- AI가 모의 키보드로 웹 단독, 네이티브 단독, 두 신호 동시 도착과 닫힘을 확인했다. Playwright 2건 통과. 실제 기기 한글 입력과 회전은 별도 확인이 필요하다.
+- TestFlight에서 짧은 입력 중에도 버튼이 가려진다는 사용자 캡처를 바탕으로 402×812 웹 영역에서 459px 아래를 가리고 가시 높이가 602px로 일부만 줄어드는 조건을 모의했다. 기존 버튼 하단은 592px이었다. 해당 기기의 실제 높이 이벤트 값은 확인하지 못했다.
+- `apps/web-ui/src/hooks/useSheetViewport.ts`에서 터치 휴대폰의 생각 입력란에 포커스가 유지되면 입력 전 화면 높이로 가시 영역의 상한을 정한다. 더 작은 실측 영역을 우선하고 하단을 두 번 빼지 않는다. 작은 화면에서는 입력란 최소 높이와 안내 간격을 줄였다. 키보드를 쓰지 않는 터치 기기에서도 입력 중 여백이 생길 수 있다.
+- Chromium에서 높이 미수신·부분 수신·작은 화면·중복 신호·닫힘 5건 통과. [iOS 18.6 시뮬레이터 테스트 호스트](thinking-keyboard-ios.png)에서 한글 키보드로 여행가기를 입력하고 정리하기를 한 번 눌러 모의 저장 실패와 초안 유지를 확인했다. TestFlight 실기기 재검증은 남아 있다.
+
+## 하위 체크리스트 적용 응답을 잃은 뒤 저장 여부 확인
+
+- 사용자는 중복 요청을 방지하고 실패 후 다시 시도할 수 있도록 요청했다. 독립 코드 리뷰에서 적용과 자동 재시도의 응답이 모두 유실되면 날짜 재조회가 오히려 재확인을 막을 수 있음을 발견했다. 운영 장애로 확인한 사례는 아니다.
+- 서버가 이미 저장한 행을 새 제안과 비교하면 중복으로 판단한다. 재조회한 revision으로 요청을 새로 만들면 이전 쓰기의 성공 여부도 확인할 수 없다.
+- Web 담당이 `apps/web-ui/src/features/daylo/useBreakdownDraft.ts`에서 응답이 불확실할 때 편집을 잠그고 원래 요청 ID와 revision으로 ‘저장 확인’을 실행하도록 했다. `apps/api/src/modules/breakdown/breakdown.service.ts`는 동일 요청의 성공 기록을 날짜 충돌 검사보다 먼저 확인하고 최신 날짜를 반환한다.
+- `BreakdownSheet.test.tsx`에서 504 두 번과 저장된 행·변경된 revision의 재조회를 모의했다. 세 번째 요청이 첫 요청과 같고 성공 처리가 한 번 실행되는 것을 확인했다. 실기기 통신 단절은 재현하지 않았다.
+
+## 페이지 실행 저장 직후 재조회 실패
+
+개발 에이전트가 실행 시작·종료 저장 성공 후 후속 조회만 503으로 응답하도록 재현했다. 재조회에 의존하면 저장 전 화면이 남을 수 있었다. Web의 `apps/web-ui/src/features/daylo/useDayloExecution.ts`에서 이전 조회를 취소하고 계정과 버전을 확인해 저장 응답을 먼저 반영한다. 종료 대상과 일치하는 타이머만 해제한다. 같은 경로의 `useDayloExecution.test.tsx`에서 시작·종료 후 조회 실패 사례가 통과했다.
+
+## 시간만 남은 날의 회고가 저장 직후 변경됨으로 표시됨
+
+개발 에이전트가 격리 DB에서 과거 생각을 포함해 시간 요약을 저장하고 다시 조회해 재현했다. 빈 추천을 항상 배열로 저장해 조회 시 과거 생각 포함 여부가 달라지고 같은 기록의 해시가 달라졌다. `apps/api/src/modules/recap/recap.service.ts`에서 포함 여부에 따라 기존 객체·배열 형식을 구분했다. `recap.integration.test.ts`에서 추가 AI 호출 없이 같은 회고가 재사용됨을 확인했고 API 전체 289건이 통과했다.
+
+## Flow의 확장 Dynamic Island에서 원형 버튼 하단이 잘리는 현상
+
+미리보기 앱에서 카드가 모두 보였지만 독립된 시스템 영역에는 높이 제한이 있었다. 개발 에이전트가 iPhone 16 Pro iOS 18.6 시뮬레이터에서 XCUITest로 앱을 홈으로 보내고 Dynamic Island를 길게 눌러 [잘림](live-activity/detail/clipped.png)을 확인했다. 페이지 아이콘과 수치부터 세 버튼까지 전부 하단 영역을 사용하고 있었다.
+
+`apps/mobile/targets/focus-live-activity/FocusLiveActivityWidget.swift`에서 아이콘과 진행 수를 카메라 양옆의 leading·trailing 영역으로 옮겼다. 버튼의 순서와 크기, 제목 공개 조건은 유지했다. 재빌드한 확장을 같은 조건에서 열어 [세 버튼 전체가 표시되는 결과](live-activity/detail/system-flow-expanded-preview.png)를 확인했다. 실제 iPhone에서는 미검증이다.
+
+### 홈 위젯 조회 실패 후 이전 체크가 다시 나타나는 문제
+
+공개 설정 변경이나 복귀 시 TanStack Query는 재조회 중에도 이전 성공 데이터를 유지한다. 독립 QA와 보안 검토에서 이 캐시와 Native의 실패 시 저장본 반환이 겹치면 확인되지 않은 항목이 다시 표시될 수 있음을 확인했다.
+
+- Web의 `features/daylo/useHomeWidget.ts`는 재조회 중·실패·중단 시 설정만 보내고 성공 후 같은 일지도 다시 보낸다. Mobile의 `_shared/FocusLiveActivityControl.swift`는 실패 시 기존 버전을 보존해 늦은 응답을 거부하고 표시와 체크를 차단한다. 같은 버전의 Web 데이터가 오면 WidgetKit 재조회를 요청한다.
+- 웹 회귀 테스트와 임시 Swift 저장소에서 각각 캐시 전달과 실패 후 차단을 검증했다. 실제 기기에서 OS가 이미 그린 화면을 교체하는 시점은 미검증이다.
+
+### 활동 상세에서 완료 수만 바뀌고 회고 변경 안내가 누락됨
+
+위젯 또는 Flow 완료를 활동 상세 화면에서 받았을 때 완료 수와 집중 시간은 바뀌었지만 저장된 회고는 이전 상태로 남았다. 개발 에이전트가 모의 브리지로 두 경로를 재현했다. 기존 조회 키는 계정과 날짜만 구분해 같은 화면에서 일지 버전이 바뀌어도 회고를 다시 읽지 않았다.
+
+`apps/web-ui/src/features/daylo/ActivityDay.tsx`에서 받은 일지 버전을 `useActivityDetail.ts`의 저장 회고 조회 키에 포함했다. AI 재생성은 사용자의 명시적 요청으로 유지한다. `daylo-renewal.spec.ts`에서 중복 위젯·Flow 이벤트와 별도 완료 이벤트 없는 복귀까지 변경 안내와 다시 생성 버튼을 확인했다. 세 경우 모두 자동 생성 요청은 없었다.
+
+### 동일한 Flow 완료 요청이 겹칠 때 간헐적인 충돌 응답
+
+격리 MongoDB에서 `execution.integration.test.ts`의 동시 완료 테스트가 한 차례 CONFLICT로 실패했다. 재실행에서는 통과했다. 선행 쓰기가 끝나기 전에 재시도 횟수를 소진할 수 있지만 실패 당시 원인을 확정하지는 못했다.
+
+`apps/api/src/modules/execution/execution.service.ts`에서 기존에 재시도하던 쓰기 충돌에 한해 트랜잭션 밖에서 10·20·40ms 기다리도록 했다. 횟수, 인증, 일지 버전 및 요청 식별자 검사는 유지했다. 변경 후 별도 격리 DB 두 곳에서 전체 API 테스트가 각각 299건 통과했다.
