@@ -16,6 +16,7 @@ type MockTodo = {
 };
 
 type MockDailyLog = {
+  revision?: number;
   dateKey: string;
   memo: string;
   restAccumulatedSeconds: number;
@@ -706,6 +707,50 @@ test.describe("core app flow", () => {
     await expect(completed).toHaveAttribute("aria-checked", "true");
     await page.reload();
     await expect(completed).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("Live Activity 일시정지를 서버 응답 전에 표시하고 실패 시 복원하며 재전달을 무시함", async ({ page }) => {
+    const { todayKey, state } = await setupAuthenticatedMockedApp(page);
+    const log = applyStartTodo(state, todayKey, "todo-e2e-1");
+    const startedAtMs = Date.now() - 16000;
+    log.todos[0].startedAt = new Date(startedAtMs).toISOString();
+    log.revision = 5;
+    state.logsByDate.set(todayKey, log);
+    await page.goto(`/#/date-tasks?date=${todayKey}`);
+    const pause = page.getByRole("button", { name: "E2E 할일 집중 일시정지" });
+    const resume = page.getByRole("button", { name: "E2E 할일 집중 재개" });
+    await expect(pause).toBeVisible();
+    const pending = {
+      ownerId: "user-e2e-1", dateKey: todayKey, todoId: log.todos[0].id, revision: 5,
+      isPaused: true, startedAtMs, timerStartedAtMs: startedAtMs, pausedElapsedSeconds: 16,
+      phase: "pending", operationId: "pause-1", occurredAtMs: Date.now(),
+    };
+    const send = (payload: typeof pending) => page.evaluate(snapshot => {
+      window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+        detail: { type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload: snapshot },
+      }));
+    }, payload);
+    await send({ ...pending, ownerId: "other" });
+    await expect(pause).toBeEnabled();
+    await send(pending);
+    await expect(resume).toBeDisabled();
+    await expect(page.getByText("일시정지 · 00:16")).toBeVisible();
+    await send({ ...pending, phase: "failed", isPaused: false });
+    await send(pending);
+    await expect(pause).toBeEnabled();
+    const retry = { ...pending, operationId: "pause-2", occurredAtMs: Date.now() };
+    await send(retry);
+    await send({ ...pending, phase: "failed", isPaused: false });
+    await expect(resume).toBeDisabled();
+    log.todos[0].pausedAt = new Date(startedAtMs + 17000).toISOString();
+    log.revision = 6;
+    await send({ ...retry, phase: "confirmed", revision: 6 });
+    await expect(resume).toBeEnabled();
+    await expect(page.getByText("일시정지 · 00:17")).toBeVisible();
+    await send({ ...retry, phase: "pending" });
+    await expect(resume).toBeEnabled();
+    await send({ ...retry, operationId: "resume", isPaused: false, occurredAtMs: Date.now(), revision: 6 });
+    await expect(pause).toBeDisabled();
   });
 
   test("Live Activity 재개 스냅샷만 도착해도 서버 상태를 다시 조회함", async ({ page }) => {

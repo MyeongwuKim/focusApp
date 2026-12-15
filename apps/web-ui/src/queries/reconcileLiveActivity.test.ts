@@ -5,7 +5,8 @@ import { useAuthStore } from "../stores/useAuthStore";
 import { server } from "../test/mocks/server";
 import { dailyLogByDateQueryKey, dayloExecutionQueryKey } from "./daily-log";
 import { markFlowLiveActivityReady, syncNativeAuthState } from "../utils/nativeBridge";
-import { reconcileLiveActivity, refreshExecutionOnReturn } from "./reconcileLiveActivity";
+import { shouldReconcileFocusSnapshot } from "../features/daylo/nativeFocusPreview";
+import { reconcileLiveActivity, recoverFocusOperation, refreshExecutionOnReturn, retryFocusRecovery } from "./reconcileLiveActivity";
 
 const dateKey = "2026-12-13";
 const event = {
@@ -196,4 +197,34 @@ it.each(["missing", "running", "rest"])("일시정지 후 서버 실행 상태�
     await reconcileLiveActivity(dateKey, pause);
   }
   expect(acks).toEqual(["pause-8"]);
+});
+
+it("pending 없이 실패 상태만 와도 통신 복구 시 실제 성공한 일시정지를 한 번 반영한다", async () => {
+  const running = { dateKey, todoId: "one", title: "장보기", paused: false, rest: false };
+  const todo = { ...log.todos[0], startedAt: "2026-12-13T01:00:00Z", pausedAt: null };
+  queryClient.setQueryData(dailyLogByDateQueryKey(dateKey), { ...log, todos: [todo] });
+  queryClient.setQueryData(dayloExecutionQueryKey, { activeTimer: running, activeFlow: null });
+  const paused = { ...todo, pausedAt: "2026-12-13T01:02:00Z" };
+  let reads = 0;
+  server.use(
+    graphql.query("DailyLogByDate", () => ++reads === 1 ? HttpResponse.error()
+      : HttpResponse.json({ data: { dailyLog: { ...log, revision: 8, todos: [paused] } } })),
+    graphql.query("DayloExecution", () => HttpResponse.json({ data: { activeFlow: null, activeTimer: { ...running, paused: true } } })),
+  );
+  const failure = { dateKey, todoId: "one", ownerId: "owner", revision: 7, isPaused: false,
+    phase: "failed", operationId: "failed-1", occurredAtMs: Date.now() };
+  let attempt: Promise<void> | undefined;
+  const deliver = () => shouldReconcileFocusSnapshot(failure, operationId => {
+    attempt = recoverFocusOperation(dateKey, "one", operationId);
+  });
+  expect(deliver()).toBe(false);
+  await attempt;
+  expect(reads).toBe(1);
+  retryFocusRecovery();
+  await vi.waitFor(() => expect(queryClient.getQueryData(dayloExecutionQueryKey)).toMatchObject({ activeTimer: { paused: true } }));
+  expect(queryClient.getQueryData(dailyLogByDateQueryKey(dateKey))).toMatchObject({ revision: 8, todos: [paused] });
+  deliver();
+  await attempt;
+  expect(reads).toBe(2);
+  expect(acks).toEqual([]);
 });

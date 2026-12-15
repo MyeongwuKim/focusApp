@@ -192,14 +192,14 @@ enum FocusLiveActivityControlEvents {
     root.map { ActivityEventQueue(directory: $0.appendingPathComponent(scope)) }
   }
 
-  static func record(action: String, todoId: String, dateKey: String, revision: Int?,
+  static func record(id: String = UUID().uuidString, action: String, todoId: String, dateKey: String, revision: Int?,
                      credentials: FocusLiveActivityCredentialSnapshot, sessionId: String? = nil, version: Int? = nil) throws {
     guard FocusLiveActivityCredentials.read()?.scopeIdentifier == credentials.scopeIdentifier,
           let queue = queue(credentials.scopeIdentifier) else { throw FocusLiveActivityControlError.authenticationRequired }
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     try queue.record(ActivityEvent(
-      id: UUID().uuidString, action: action, todoId: todoId, dateKey: dateKey,
+      id: id, action: action, todoId: todoId, dateKey: dateKey,
       occurredAt: formatter.string(from: Date()), revision: revision, sessionId: sessionId,
       version: version, ownerId: credentials.ownerId
     ))
@@ -320,7 +320,12 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
       throw FocusLiveActivityControlError.activityUnavailable
     }
     let activityId = current.id
-    let startedAt = current.content.state.startedAt
+    var preview = current.content.state
+    guard !preview.preservesPreview(against: nil) else { return .result() }
+    let startedAt = preview.startedAt
+    let operation = FocusControlOperation(id: UUID().uuidString, occurredAt: Date())
+    preview.control = operation
+    await updateActivity(current, state: preview)
     do {
       let result: FocusLiveActivityToggleResult
       do {
@@ -333,16 +338,24 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
       guard FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else { return .result() }
       // 기록 실패도 이미 확정된 타이머를 되돌리지 않는다. 앱 복귀 시 서버를 다시 읽는다.
       try? FocusLiveActivityControlEvents.record(
-        action: result.todo.pausedAt == nil ? "resume" : "pause",
+        id: operation.id, action: result.todo.pausedAt == nil ? "resume" : "pause",
         todoId: todoId, dateKey: dateKey, revision: result.dailyLog.revision, credentials: credentials
       )
       WidgetCenter.shared.reloadTimelines(ofKind: DayloWidgetStore.kind)
-      try await updateActivity(todo: result.todo, revision: result.dailyLog.revision,
-                               ownerScope: scope, activityId: activityId, startedAt: startedAt)
+      await confirmActivity(todo: result.todo, revision: result.dailyLog.revision, operation: operation,
+                            ownerScope: scope, activityId: activityId, startedAt: startedAt)
       if (result.todo.pausedAt == nil) != shouldResume { throw FocusLiveActivityControlError.requestFailed }
     } catch {
       if (error as? FocusLiveActivityControlError) == .authenticationRequired {
         await ActivityRequest.expire(scope)
+        NotificationCenter.default.post(name: FocusControlOperation.changed, object: nil)
+      } else if let activity = Activity<FocusActivityAttributes>.activities.first(where: { $0.id == activityId }),
+                activity.content.state.control?.id == operation.id,
+                activity.content.state.control?.phase == .pending {
+        // 더 늦은 조작이나 서버 확정값은 그대로 둔다.
+        var restored = activity.content.state
+        restored.control?.phase = .failed
+        await updateActivity(activity, state: restored)
       }
       throw (error as? FocusLiveActivityControlError) ?? .requestFailed
     }
@@ -390,8 +403,8 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
   }
 
   // 같은 할 일을 다시 시작했거나 앱에서 먼저 상태를 바꾼 경우에는 지연 응답을 폐기한다.
-  private func updateActivity(todo: FocusLiveActivityTodoResponse, revision: Int?, ownerScope: String,
-                              activityId: String, startedAt: Date) async throws {
+  private func confirmActivity(todo: FocusLiveActivityTodoResponse, revision: Int?, operation: FocusControlOperation,
+                               ownerScope: String, activityId: String, startedAt: Date) async {
     guard
       FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope,
       let activity = Activity<FocusActivityAttributes>.activities.first(where: {
@@ -399,6 +412,7 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
           $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
       }),
       activity.content.state.startedAt == startedAt,
+      activity.content.state.control?.id == operation.id,
       activity.content.state.accepts(revision: revision),
       activity.content.state.isPaused == shouldResume,
       let confirmed = parseDate(todo.startedAt), abs(confirmed.timeIntervalSince(startedAt)) < 0.001
@@ -419,7 +433,11 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
       targetFocusMinutes: todo.targetFocusMinutes,
       deepLink: previousState.deepLink,
       showTitles: showTitles,
-      revision: revision
+      revision: revision,
+      control: FocusControlOperation(
+        id: operation.id, occurredAt: operation.occurredAt,
+        phase: (pausedAt == nil) == shouldResume ? .confirmed : .failed
+      )
     )
 
     await updateActivity(activity, state: state)
@@ -434,7 +452,10 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
           FocusLiveActivityCredentials.read()?.scopeIdentifier == scope else { return }
     safeState.showTitles = FocusLiveActivityCredentials.showsTitles(scope)
     if safeState.showTitles != true { safeState.title = "" }
-    await activity.update(ActivityContent(state: safeState, staleDate: nil))
+    let expiry = state.control?.phase == .pending ? state.control?.expiresAt : nil
+    await activity.update(ActivityContent(state: safeState, staleDate: expiry))
+    // 같은 프로세스의 RN에 조회 신호만 보낸다. 다른 프로세스·중단 상태는 복귀 조회로 복원한다.
+    NotificationCenter.default.post(name: FocusControlOperation.changed, object: nil)
   }
 
   private func parseDate(_ value: String?) -> Date? {

@@ -150,3 +150,82 @@ test("다른 날짜에서 잠금화면 일시정지를 받으면 집중 링크�
   expect(actions).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("자정 뒤 잠금화면 재개 실패를 복원하고 서버 확인 후에만 전날 조작을 ACK한다", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { ReactNativeWebView: { postMessage(raw: string) {
+      const { type, payload } = JSON.parse(raw);
+      if (type === "REST_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT_ACK") document.body.dataset.ack = payload.eventId;
+    } } });
+  });
+  const { actions, errors, button, previous, target } = await openAfterMidnight(page, "paused");
+  await button("일시정지 · " + title).click();
+  const resume = button(title + " 집중 재개");
+  const pause = button(title + " 집중 일시정지");
+  const body = page.locator("body");
+  await expect(resume).toBeEnabled();
+  const pending = {
+    ownerId: "qa-midnight", dateKey: yesterday, todoId: target.id, revision: 7,
+    operationId: "resume-failure", phase: "pending", occurredAtMs: Date.parse(now) - 500,
+    isPaused: false, startedAtMs: Date.parse(target.startedAt!), timerStartedAtMs: Date.parse(now) - 300_000,
+    pausedElapsedSeconds: 300,
+  };
+  const send = (payload: object, type = "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT") => page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", { detail }));
+  }, { type, payload });
+  await send(pending);
+  await expect(pause).toBeDisabled();
+  await send({ ...pending, phase: "failed", isPaused: true, timerStartedAtMs: pending.startedAtMs });
+  await expect(resume).toBeEnabled();
+  await expect(body).not.toHaveAttribute("data-ack");
+  const retry = { ...pending, operationId: "resume-retry", occurredAtMs: Date.parse(now) };
+  await send(retry);
+  await expect(pause).toBeDisabled();
+  await expect(button(title + " 메뉴")).toContainText("05:00");
+
+  // 서버에서 날짜별 일지가 갱신되기 전의 전달은 ACK 없이 보류한다.
+  const control = { ownerId: retry.ownerId, dateKey: yesterday, todoId: target.id, id: retry.operationId, action: "RESUME", revision: 8 };
+  const deliver = () => send(control, "RN_FOCUS_LIVE_ACTIVITY_CONTROL_EVENT");
+  const stale = page.waitForResponse(response =>
+    response.request().postData()?.includes("query DailyLogByDate") === true &&
+    response.request().postDataJSON().variables.dateKey === yesterday);
+  await deliver();
+  await (await stale).finished();
+  await expect(body).not.toHaveAttribute("data-ack");
+  previous.revision = 8;
+  target.pausedAt = null;
+  target.deviationSeconds = 600;
+  target.resumeCount = 1;
+  await send({ ...retry, phase: "confirmed", revision: 8 });
+  await expect(pause).toBeEnabled();
+  await expect(body).not.toHaveAttribute("data-ack");
+  await deliver();
+  await expect(body).toHaveAttribute("data-ack", retry.operationId);
+  await expect(button(title + " 메뉴")).toContainText("05:00");
+  await expect(page).toHaveURL(/date=2026-12-31/);
+  expect(actions).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("잠금화면 일시정지 결과가 유실되면 조작 후 16초가 지난 시점에 서버 상태로 복원한다", async ({ page }) => {
+  const { actions, errors, button, target } = await openAfterMidnight(page, "running");
+  await button("집중 중 · " + title).click();
+  const pause = button(title + " 집중 일시정지");
+  await expect(pause).toBeEnabled();
+  // 잠금 해제 후 14초 늦게 받은 신호는 남은 2초 동안만 표시한다.
+  const payload = {
+    ownerId: "qa-midnight", dateKey: yesterday, todoId: target.id, revision: 7,
+    operationId: "pause-lost", phase: "pending", occurredAtMs: Date.parse(now) - 14_000,
+    isPaused: true, startedAtMs: Date.parse(target.startedAt!), timerStartedAtMs: Date.parse(target.startedAt!),
+    pausedElapsedSeconds: 886,
+  };
+  await page.evaluate(snapshot => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+    detail: { type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload: snapshot },
+  })), payload);
+  await expect(button(title + " 집중 재개")).toBeDisabled();
+  await expect(button(title + " 메뉴")).toContainText("14:46");
+  await expect(pause).toBeEnabled();
+  await expect(button(title + " 메뉴")).toContainText("15:00");
+  expect(actions).toEqual([]);
+  expect(errors).toEqual([]);
+});

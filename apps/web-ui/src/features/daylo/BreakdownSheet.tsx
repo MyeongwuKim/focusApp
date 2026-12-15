@@ -26,7 +26,7 @@ export function BreakdownSheet(props: BreakdownTarget & { onClose: () => void })
           <button className="daylo-icon-button" aria-label="닫기" disabled={applying} onClick={close}><FiX /></button>
         </header>
         <div className="daylo-breakdown-body">
-          {!reviewing && !draft.empty && <p>이 할 일의 제목만 OpenAI에 보내요.<br />재시도용 제안은 24시간 후 만료돼요.</p>}
+          {!reviewing && !draft.empty && <p>AI가 실행하기 쉬운 작은 일로 나눠 드려요.</p>}
           {draft.rows.map(({title, selected}, index) => (
             <div key={index} className="daylo-breakdown-row">
               <button role="checkbox" className={`daylo-check ${selected ? "is-done" : ""}`} disabled={locked}

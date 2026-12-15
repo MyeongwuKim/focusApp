@@ -1,4 +1,5 @@
 import { requestActivityPreference } from "../settings/activityPreference";
+import { useNativeFocusPreview } from "./nativeFocusPreview";
 import { readTimerDefaults } from "../settings/timerDefaults";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -41,6 +42,8 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
   const pageId = page.id;
   const execution = useDayloExecution(isActive);
   const { flow, timer } = execution;
+  const pendingFocus = useNativeFocusPreview(log);
+  const focusPreview = timer?.rest || session.active === "rest" ? null : pendingFocus;
   const onFlowPage = flow?.dateKey === dateKey && flow.pageId === pageId;
   const linkedTodoId = new URLSearchParams(search).get("todoId");
   const linkedTodo = linkedTodoId ? log?.todos.find(todo => todo.id === linkedTodoId) : undefined;
@@ -64,10 +67,14 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
   }, [dateKey, search, isActive, linkedTodoId, linkedTodo, isItemsHydrating, query.isSuccess]);
 
   const today = formatDateKey(new Date());
-  const { dailyLogByDateQuery: todayQuery } = useDailyLogQuery({ dateKey: dateKey !== today ? today : null });
-  const todayFocus = todayQuery.data?.todos.find(todo => todo.startedAt && !todo.done);
+  // 자정 이후에는 오늘이 아닌 실제 집중 날짜의 일지로 잠금화면 조작을 대조한다.
+  const timerDate = timer?.dateKey ?? today;
+  const { dailyLogByDateQuery: otherDateQuery } = useDailyLogQuery({ dateKey: dateKey !== timerDate ? timerDate : null });
+  const otherPreview = useNativeFocusPreview(otherDateQuery.data);
+  const todayFocus = otherDateQuery.data?.todos.find(todo => todo.startedAt && !todo.done);
   const otherDateActive = timer ? (timer.dateKey !== dateKey ? timer : null)
     : todayFocus && { dateKey: today, todoId: todayFocus.id, paused: !!todayFocus.pausedAt, title: todayFocus.content, rest: false };
+  const otherPaused = otherPreview && otherDateActive?.todoId === otherPreview.todoId ? otherPreview.isPaused : otherDateActive?.paused;
   const selectionRef = useRef({ dateKey, pageId, isActive, search, session: captureAuthSession() });
   useLayoutEffect(() => { selectionRef.current = { dateKey, pageId, isActive, search, session: captureAuthSession() }; }, [dateKey, pageId, isActive, search]);
   function isOriginalRoute(snapshot: typeof selectionRef.current) {
@@ -208,6 +215,7 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     requestDayloHaptic("selection");
   }
   const activeFocus = items.find(item => item.status === "in_progress" || item.status === "paused");
+  const activePaused = focusPreview && focusPreview.todoId === activeFocus?.id ? focusPreview.isPaused : activeFocus?.status === "paused";
   const occupied = Boolean(timer || activeFocus || otherDateActive || session.active === "rest");
   const currentId = onFlowPage && !flow.paused && !occupied ? flow.currentTodoId : null;
 
@@ -380,10 +388,10 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       <ElasticRail key={dateKey} done={totalDone} total={total} known={hasData} />
     </header>
     {linkedTodoId && query.isSuccess && !linkedTodo && <p className="daylo-link-missing" role="status">이 할 일은 삭제되었거나 날짜에 없어요.</p>}
-    {activeFocus && !page.todoIds.includes(activeFocus.id) && <button className="daylo-focus-link" onClick={() => { const target = pages.findIndex(p => p.todoIds.includes(activeFocus.id)); flip.flipTo(target); }}><FiClock /> {activeFocus.status === "paused" ? "일시정지" : "집중 중"} · {activeFocus.label} <FiChevronRight /></button>}
+    {activeFocus && !page.todoIds.includes(activeFocus.id) && <button className="daylo-focus-link" onClick={() => { const target = pages.findIndex(p => p.todoIds.includes(activeFocus.id)); flip.flipTo(target); }}><FiClock /> {activePaused ? "일시정지" : "집중 중"} · {activeFocus.label} <FiChevronRight /></button>}
     {otherDateActive && <button className="daylo-focus-link" onClick={() => goPage("/date-tasks", {
       query: { date: otherDateActive.dateKey, ...(otherDateActive.todoId ? {todoId:otherDateActive.todoId} : {}) }, replace: true,
-    })}><FiClock /> {otherDateActive.rest ? "휴식 중" : otherDateActive.paused ? "일시정지" : "집중 중"}
+    })}><FiClock /> {otherDateActive.rest ? "휴식 중" : otherPaused ? "일시정지" : "집중 중"}
       {otherDateActive.title && ` · ${otherDateActive.title}`} <FiChevronRight /></button>}
     {flow && !occupied && (flow.paused || !onFlowPage) && (
       <button className="daylo-focus-link" disabled={execution.pending}
@@ -416,7 +424,8 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
                 const item = itemMap.get(id);
                 if (!item) return null;
                 return <DayloTaskRow key={id} item={item} todo={log?.todos.find(todo => todo.id === id)}
-                  disabled={Boolean(checking) || working || execution.pending}
+                  focusPreview={focusPreview?.todoId === id ? focusPreview : null}
+                  disabled={Boolean(checking) || working || execution.pending || focusPreview?.todoId === id}
                   selected={selecting ? move.group.includes(id) : undefined} onSelect={() => move.toggle(id)}
                   sortable={isActive && !editing && !flip.settling && !isItemsHydrating && visibleItems.length === page.todoIds.length}
                   canFocus={dateKey <= today && item.status !== "overdue"}

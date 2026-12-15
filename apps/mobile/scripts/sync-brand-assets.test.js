@@ -8,7 +8,7 @@ const { syncIosBrandAssets } = require("./sync-brand-assets");
 const { test: dev, prod } = require("../native.config.json");
 
 for (const { projectName } of [dev, prod]) {
-  test(`${projectName}은 중앙 정렬된 180pt 스플래시와 동일한 운영 아이콘을 사용한다`, async t => {
+  test(`${projectName}은 아이콘 없는 Electric Iris 시작 화면과 동일한 운영 아이콘을 사용한다`, async t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "align-ios-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const source = path.join(root, projectName);
@@ -16,6 +16,9 @@ for (const { projectName } of [dev, prod]) {
     const legacy = path.join(catalog, "SplashScreenLegacy.imageset");
     fs.mkdirSync(legacy, { recursive: true });
     fs.writeFileSync(path.join(legacy, "image.png"), "legacy");
+    const logo = path.join(catalog, "SplashScreenLogo.imageset");
+    fs.mkdirSync(logo);
+    fs.writeFileSync(path.join(logo, "image.png"), "previous");
     const storyboard = path.join(source, "SplashScreen.storyboard");
     await syncIosBrandAssets(source);
     const xml = fs.readFileSync(storyboard, "utf8");
@@ -23,22 +26,17 @@ for (const { projectName } of [dev, prod]) {
     const cache = path.join(root, ".expo");
     const [backup] = fs.readdirSync(cache);
     assert.equal(fs.readFileSync(path.join(cache, backup, "SplashScreenLegacy.imageset/image.png"), "utf8"), "legacy");
-    assert.match(xml, /firstAttribute="centerX" secondItem="EXPO-ContainerView"/);
-    assert.match(xml, /firstAttribute="centerY" secondItem="EXPO-ContainerView"/);
-    assert.match(xml, /name="SplashScreenLogo" width="180" height="180"/);
-    assert.doesNotMatch(xml, /scaleAspectFill|SplashScreenLegacy/);
-    for (const [i, name] of ["image.png", "image@2x.png", "image@3x.png"].entries()) {
-      const bytes = fs.readFileSync(path.join(catalog, "SplashScreenLogo.imageset", name));
-      assert.equal(bytes.readUInt32BE(16), (i + 1) * 180);
-      assert.equal(bytes.readUInt32BE(20), (i + 1) * 180);
-    }
+    assert.equal(fs.readFileSync(path.join(cache, backup, "SplashScreenLogo.imageset/image.png"), "utf8"), "previous");
+    assert.equal(fs.existsSync(logo), false);
+    assert.match(xml, /key="backgroundColor" name="SplashScreenBackground"/);
+    assert.doesNotMatch(xml, /imageView|SplashScreenLogo|SplashScreenLegacy|EXPO-SplashScreen/);
     const icon = fs.readFileSync(path.join(catalog, "AppIcon.appiconset/App-Icon-1024x1024@1x.png"));
     assert.deepEqual(icon, fs.readFileSync(path.join(__dirname, "../assets/images/icon.png")));
     assert.equal(icon.readUInt32BE(16), 1024);
     assert.equal(icon.readUInt32BE(20), 1024);
     assert.equal(icon[25], 2);
     const { colors } = JSON.parse(fs.readFileSync(path.join(catalog, "SplashScreenBackground.colorset/Contents.json"), "utf8"));
-    assert.deepEqual(["red", "green", "blue"].map(channel => Math.round(Number(colors[0].color.components[channel]) * 255)), [248, 247, 244]);
+    assert.deepEqual(["red", "green", "blue"].map(channel => Math.round(Number(colors[0].color.components[channel]) * 255)), [99, 82, 232]);
     await syncIosBrandAssets(source);
     assert.equal(fs.readFileSync(storyboard, "utf8"), xml);
   });
@@ -69,4 +67,18 @@ test("Android는 어두운 화면에서도 동일한 캔버스와 런처 배경�
       assert.equal(image.readUInt32BE(16), 288 * scale);
     }
   }
+});
+
+test("Expo prebuild도 로고와 잔여 제약 없이 시작 화면을 생성한다", async () => {
+  const { withPlugins, compileModsAsync } = require("expo/config-plugins");
+  const { expo } = require("../app.json");
+  const projectRoot = path.resolve(__dirname, "..");
+  // Expo가 storyboard provider를 등록하기 전에 정리 플러그인이 적용되어야 한다.
+  const plugins = expo.plugins.filter(plugin =>
+    plugin[0] === "expo-splash-screen" || plugin === "./plugins/with-iris-launch");
+  const config = withPlugins({ name: dev.projectName, slug: expo.slug, _internal: { projectRoot } }, plugins);
+  const result = await compileModsAsync(config, { projectRoot, platforms: ["ios"], introspect: true });
+  const storyboard = JSON.stringify(result._internal.modResults.ios.splashScreenStoryboard);
+  assert.match(storyboard, /SplashScreenBackground/);
+  assert.doesNotMatch(storyboard, /imageView|SplashScreenLogo|EXPO-SplashScreen/);
 });

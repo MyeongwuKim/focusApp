@@ -22,14 +22,22 @@ export function useWebViewKeyboardInset(webView: RefObject<WebView | null>, enab
       });
     };
     const update = (event: KeyboardEvent) => measure(event.endCoordinates, event);
+    // 닫힌 뒤 늦게 도착한 프레임이 이전 여백을 되살리지 않도록 한다.
+    let visible = Keyboard.isVisible();
+    const show = (event: KeyboardEvent) => {
+      visible = true;
+      update(event);
+    };
     const hide = (event: KeyboardEvent) => {
+      visible = false;
       revision++;
       if (event.duration) Keyboard.scheduleLayoutAnimation(event);
       setInset(0);
     };
     const subscriptions = [
-      Keyboard.addListener("keyboardWillChangeFrame", update),
-      Keyboard.addListener("keyboardDidShow", update),
+      Keyboard.addListener("keyboardWillShow", show),
+      Keyboard.addListener("keyboardWillChangeFrame", event => { if (visible) update(event); }),
+      Keyboard.addListener("keyboardDidShow", show),
       Keyboard.addListener("keyboardWillHide", hide),
       Keyboard.addListener("keyboardDidHide", hide),
     ];

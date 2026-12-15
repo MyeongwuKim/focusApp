@@ -24,6 +24,11 @@ private extension FocusActivityAttributes.ContentState {
 }
 
 @available(iOS 16.1, *)
+private extension ActivityViewContext where Attributes == FocusActivityAttributes {
+  var focusDisplay: FocusActivityAttributes.ContentState { state.presentation() }
+}
+
+@available(iOS 16.1, *)
 private func elapsedLabel(_ seconds: Int) -> String {
   let safeSeconds = max(seconds, 0)
   let hours = safeSeconds / 3600
@@ -76,13 +81,13 @@ private struct FocusLiveActivityControlButton: View {
     Button(intent: ToggleFocusLiveActivityIntent(
       todoId: context.attributes.todoId,
       dateKey: context.attributes.dateKey,
-      shouldResume: context.state.isPaused
+      shouldResume: context.focusDisplay.isPaused
     )) {
-      ActivitySymbol(symbol: context.state.isPaused ? "play.fill" : "pause.fill",
+      ActivitySymbol(symbol: context.focusDisplay.isPaused ? "play.fill" : "pause.fill",
                      island: island, compact: compact)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(context.state.isPaused ? "집중 재개" : "집중 일시정지")
+    .accessibilityLabel(context.focusDisplay.isPaused ? "집중 재개" : "집중 일시정지")
   }
 }
 
@@ -94,10 +99,10 @@ private struct FocusLiveActivityTimerValue: View {
 
   var body: some View {
     Group {
-      if context.state.isPaused {
-        Text(elapsedLabel(context.state.pausedElapsedSeconds))
+      if context.focusDisplay.isPaused {
+        Text(elapsedLabel(context.focusDisplay.pausedElapsedSeconds))
       } else {
-        Text(context.state.timerStartedAt, style: .timer)
+        Text(context.focusDisplay.timerStartedAt, style: .timer)
       }
     }
     .font(.system(size: size, weight: .bold))
@@ -105,7 +110,7 @@ private struct FocusLiveActivityTimerValue: View {
     .contentTransition(reduceMotion ? .identity : .numericText())
     .lineLimit(1)
     .minimumScaleFactor(0.62)
-    .accessibilityLabel(context.state.isPaused ? "집중 시간" : "집중 경과 시간")
+    .accessibilityLabel(context.focusDisplay.isPaused ? "집중 시간" : "집중 경과 시간")
   }
 }
 
@@ -123,16 +128,16 @@ private struct FocusLiveActivityProgressView: View {
   var body: some View {
     if let targetMinutes = context.state.targetFocusMinutes {
       let targetSeconds = max(TimeInterval(targetMinutes * 60), 1)
-      let targetReachedAt = context.state.timerStartedAt.addingTimeInterval(targetSeconds)
+      let targetReachedAt = context.focusDisplay.timerStartedAt.addingTimeInterval(targetSeconds)
 
       Group {
-        if context.state.isPaused {
+        if context.focusDisplay.isPaused {
           ProgressView(
-            value: min(Double(context.state.pausedElapsedSeconds) / targetSeconds, 1)
+            value: min(Double(context.focusDisplay.pausedElapsedSeconds) / targetSeconds, 1)
           )
         } else {
           ProgressView(
-            timerInterval: context.state.timerStartedAt...targetReachedAt,
+            timerInterval: context.focusDisplay.timerStartedAt...targetReachedAt,
             countsDown: false
           )
         }
@@ -178,7 +183,7 @@ private struct FocusContent: View {
         VStack(alignment: .leading, spacing: 0) {
           FocusLiveActivityTimerValue(context: context, size: island ? 36 : (standBy ? 48 : 44))
             .frame(maxWidth: .infinity, alignment: .leading)
-          Text(context.state.isPaused ? "일시정지" : "집중 중")
+          Text(context.focusDisplay.isPaused ? "일시정지" : "집중 중")
             .font(.footnote)
             .foregroundStyle(muted)
             .lineLimit(1)
@@ -246,7 +251,7 @@ struct FocusLiveActivityWidget: Widget {
     if #available(iOS 17.0, *) {
       FocusLiveActivityControlButton(context: context, island: true, compact: true)
     } else {
-      Image(systemName: context.state.isPaused ? "play.fill" : "pause.fill")
+      Image(systemName: context.focusDisplay.isPaused ? "play.fill" : "pause.fill")
         .foregroundStyle(FocusLiveActivityPalette.islandAccent)
     }
   }

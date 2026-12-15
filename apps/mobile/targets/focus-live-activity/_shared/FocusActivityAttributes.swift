@@ -1,6 +1,16 @@
 import ActivityKit
 import Foundation
 
+// API 요청과 응답 유실 후 재조회가 각각 최대 7초다. 프로세스 종료 시에도 임시 표시는 만료된다.
+struct FocusControlOperation: Codable, Hashable {
+  enum Phase: String, Codable { case pending, confirmed, failed }
+  let id: String
+  let occurredAt: Date
+  var phase: Phase = .pending
+  var expiresAt: Date { occurredAt.addingTimeInterval(16) }
+  static let changed = Notification.Name("DayloFocusControlChanged")
+}
+
 @available(iOS 16.1, *)
 struct FocusActivityAttributes: ActivityAttributes {
   public struct ContentState: Codable, Hashable {
@@ -13,6 +23,30 @@ struct FocusActivityAttributes: ActivityAttributes {
     var deepLink: String
     var showTitles: Bool? = nil
     var revision: Int? = nil
+    var control: FocusControlOperation? = nil
+
+    // 서버 시각은 원본에 유지하고 잠금화면과 WebView에서 같은 탭 시각으로 표시한다.
+    func presentation(at now: Date = Date()) -> Self {
+      guard let control, control.phase == .pending else { return self }
+      var view = self
+      guard now < control.expiresAt else {
+        view.control?.phase = .failed
+        return view
+      }
+      view.isPaused = !isPaused
+      if isPaused {
+        view.timerStartedAt = control.occurredAt.addingTimeInterval(-TimeInterval(pausedElapsedSeconds))
+      } else {
+        view.pausedElapsedSeconds = max(0, Int(control.occurredAt.timeIntervalSince(timerStartedAt)))
+      }
+      return view
+    }
+
+    func preservesPreview(against incoming: Int?, at now: Date = Date()) -> Bool {
+      guard let control, control.phase == .pending, now < control.expiresAt else { return false }
+      guard let incoming else { return true }
+      return incoming <= (revision ?? -1)
+    }
 
     // 구 앱·웹의 버전 없는 상태도 읽는다. 버전 비교는 같은 계정과 날짜 안에서만 한다.
     func accepts(revision incoming: Int?) -> Bool {

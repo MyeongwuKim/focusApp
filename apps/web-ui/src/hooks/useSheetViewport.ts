@@ -10,11 +10,13 @@ export function useSheetViewport(panel: RefObject<HTMLElement | null>) {
     let timer: number | undefined;
     const initialHeight = innerHeight;
     const update = () => {
-      const bounds = sheet.parentElement!.getBoundingClientRect();
       const resized = document.documentElement.hasAttribute("data-keyboard-resized");
-      const top = resized ? 0 : viewport?.offsetTop ?? 0;
+      // 기존 iOS 호스트가 닫힘 직전의 픽셀 높이를 남겨도 이후 홈은 컨테이너를 따른다.
+      if (resized) document.documentElement.setAttribute("data-native-resize-host", "");
+      const bounds = sheet.parentElement!.getBoundingClientRect();
+      const top = resized ? bounds.top : viewport?.offsetTop ?? 0;
       // iOS에서 두 경로로 같은 키보드가 감지돼도 가시 영역을 한 번만 줄인다.
-      const visibleHeight = resized ? innerHeight : Math.min(viewport?.height ?? innerHeight, innerHeight - nativeInset);
+      const visibleHeight = resized ? bounds.height : Math.min(viewport?.height ?? innerHeight, innerHeight - nativeInset);
       // 일부 휴대폰 WebView는 한글 키보드가 떠도 높이가 그대로거나 일부만 줄어든다.
       // 입력 전 높이 기준으로 가시 영역에 상한을 두고, 실제로 더 줄어든 영역은 그대로 사용한다.
       const reserve = !resized && fallback && innerWidth <= 560 && innerWidth < initialHeight

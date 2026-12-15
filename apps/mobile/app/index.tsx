@@ -24,6 +24,7 @@ import {
   consumePendingFocusLiveActivityControlEvent,
   createNativeFocusLiveActivityBridgeDeps,
   getCurrentFocusLiveActivitySnapshot,
+  observeFocusControl,
 } from "../src/features/focus-live-activity/nativeFocusLiveActivityBridge";
 import { useRestNotificationBridge } from "../src/features/notifications/hooks/useRestNotificationBridge";
 import { PermissionIntroModal } from "../src/features/permissions/components/PermissionIntroModal";
@@ -80,7 +81,6 @@ import { readUnknownRecord, readUnknownString } from "../src/shared/nativeValues
 const BASE_WIDTH = 390;
 const MIN_SCALE = 0.9;
 const MAX_SCALE = 1.08;
-const LAUNCH_OVERLAY_MIN_VISIBLE_MS = 800;
 const FORCE_LAUNCH_OVERLAY_FOR_TEST = process.env.EXPO_PUBLIC_FORCE_LAUNCH_OVERLAY === "true";
 
 function clamp(value: number, min: number, max: number) {
@@ -115,6 +115,7 @@ export default function WebViewScreen() {
   const focusAuthReadyRef = useRef(false);
   const pendingDocumentAuth = useRef<AuthStateSyncPayload | null>(null);
   const focusAuthGenerationRef = useRef(0);
+  const pendingFocusRollbackRef = useRef<Record<string, unknown> | null>(null);
   const lastFocusLiveActivitySnapshotKeyRef = useRef<string | null>(null);
   const focusLiveActivitySnapshotRefreshUntilRef = useRef(0);
   const hasShownFatalStartupAlertRef = useRef(false);
@@ -248,6 +249,11 @@ export default function WebViewScreen() {
         const snapshot = readUnknownRecord(await getCurrentFocusLiveActivitySnapshot());
         if (!focusAuthReadyRef.current || generation !== focusAuthGenerationRef.current) return;
         if (!snapshot) {
+          // 인증 만료 등으로 Activity가 사라지면 기존 임시 표시만 해제한다. 제목과 시간은 보관하지 않는다.
+          const rollback = pendingFocusRollbackRef.current;
+          if (rollback && dispatchNativeBridgeEvent({type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload: rollback})) {
+            pendingFocusRollbackRef.current = null;
+          }
           lastFocusLiveActivitySnapshotKeyRef.current = null;
           return;
         }
@@ -260,7 +266,8 @@ export default function WebViewScreen() {
 
         const isPaused = snapshot.isPaused === true ? "paused" : "running";
         // 잠금 중 일시정지 후 재개하면 표시 상태는 같아도 누적 제외 시간과 버전이 달라진다.
-        const snapshotKey = JSON.stringify([dateKey, todoId, isPaused, snapshot.revision, snapshot.timerStartedAtMs]);
+        const snapshotKey = JSON.stringify([dateKey, todoId, isPaused, snapshot.revision, snapshot.timerStartedAtMs,
+          snapshot.operationId, snapshot.phase]);
         const now = Date.now();
         const didSnapshotChange = lastFocusLiveActivitySnapshotKeyRef.current !== snapshotKey;
         if (didSnapshotChange) {
@@ -280,6 +287,10 @@ export default function WebViewScreen() {
           payload: snapshot,
         });
         if (isDispatched) {
+          pendingFocusRollbackRef.current = snapshot.phase === "pending" ? {
+            dateKey, todoId, ownerId: snapshot.ownerId, operationId: snapshot.operationId,
+            occurredAtMs: snapshot.occurredAtMs, phase: "failed", isPaused: !snapshot.isPaused,
+          } : null;
           lastFocusLiveActivitySnapshotKeyRef.current = snapshotKey;
         }
       } catch {
@@ -353,18 +364,17 @@ export default function WebViewScreen() {
   const [hasInitialWebViewLoaded, setHasInitialWebViewLoaded] = useState(false);
   const [launchAttempt, setLaunchAttempt] = useState(0);
   const [launchFailure, setLaunchFailure] = useState<string>();
-  const [markReady, setMarkReady] = useState(false);
-  const handleMarkReady = useCallback(() => {
+  const [overlayReady, setOverlayReady] = useState(false);
+  const handleOverlayReady = useCallback(() => {
     SplashScreen.hide();
-    setMarkReady(true);
+    setOverlayReady(true);
   }, []);
-  // 일부 호스트에서 이미지 완료 이벤트가 누락돼도 오류 안내와 재시도는 노출해야 한다.
+  // 일부 호스트에서 레이아웃 이벤트가 누락돼도 오류 안내와 재시도는 노출해야 한다.
   useEffect(() => {
-    if (markReady) return;
-    const fallback = setTimeout(handleMarkReady, 1500);
+    if (overlayReady) return;
+    const fallback = setTimeout(handleOverlayReady, 1500);
     return () => clearTimeout(fallback);
-  }, [markReady, handleMarkReady]);
-  const [hasLaunchOverlayMinElapsed, setHasLaunchOverlayMinElapsed] = useState(false);
+  }, [overlayReady, handleOverlayReady]);
   const [hasLaunchOverlayExited, setHasLaunchOverlayExited] = useState(false);
   const { width, fontScale } = useWindowDimensions();
   const safeAreaInsets = useSafeAreaInsets();
@@ -459,6 +469,11 @@ export default function WebViewScreen() {
         root.style.setProperty('--calendar-date-number-size', '${calendarLayoutVars.numberFontRem.toFixed(
           3
         )}rem');
+        // iOS에서는 WebView 자체가 줄어든다. 닫힘 직전 innerHeight를 고정하지 않는다.
+        if (${nativePlatform === "ios"}) {
+          root.style.setProperty('--app-viewport-height', '100%');
+          return true;
+        }
         const syncViewportHeight = () => {
           const nextHeight = window.innerHeight || root.clientHeight;
           if (nextHeight > 0) {
@@ -472,7 +487,7 @@ export default function WebViewScreen() {
           window.addEventListener('orientationchange', syncViewportHeight, { passive: true });
         }
       })(); true;`,
-    [calendarLayoutVars, nativeSafeAreaBottomPx, nativeSafeAreaTopPx, uiScale]
+    [calendarLayoutVars, nativePlatform, nativeSafeAreaBottomPx, nativeSafeAreaTopPx, uiScale]
   );
   const webDebugBridgeScript = useMemo(
     () => `(() => {
@@ -697,6 +712,11 @@ export default function WebViewScreen() {
     dispatchNativeBridgeEvent,
   ]);
 
+  useEffect(() => observeFocusControl(() => {
+    void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
+    void consumeAndDispatchPendingFocusLiveActivityControlEvent();
+  }), [consumeAndDispatchPendingFocusLiveActivityControlEvent, dispatchCurrentFocusLiveActivitySnapshot]);
+
   useEffect(() => {
     void consumeAndDispatchPendingFocusLiveActivityControlEvent();
     void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
@@ -769,6 +789,7 @@ export default function WebViewScreen() {
       focusAuthGenerationRef.current++;
       focusAuthReadyRef.current = false;
       pendingFocusLiveActivityControlEventRef.current = null;
+      pendingFocusRollbackRef.current = null;
       lastFocusLiveActivitySnapshotKeyRef.current = null;
       focusLiveActivitySnapshotRefreshUntilRef.current = 0;
     }
@@ -894,16 +915,6 @@ export default function WebViewScreen() {
     isPermissionIntroVisible;
   const isLaunchDestinationReady = isNativeUpdateRequired || showPermissionIntro || hasInitialWebViewLoaded;
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setHasLaunchOverlayMinElapsed(true);
-    }, LAUNCH_OVERLAY_MIN_VISIBLE_MS);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, []);
-
   const retryLaunch = useCallback(() => {
     if (!hasShownFatalStartupAlertRef.current) return;
     hasShownFatalStartupAlertRef.current = false;
@@ -913,11 +924,10 @@ export default function WebViewScreen() {
   }, []);
   const shouldShowLaunchOverlay =
     isCheckingNativeVersion ||
-    !markReady ||
+    !overlayReady ||
     Boolean(launchFailure) ||
     FORCE_LAUNCH_OVERLAY_FOR_TEST ||
     isPreparingLocalFile ||
-    !hasLaunchOverlayMinElapsed ||
     !isLaunchDestinationReady;
   const handleLaunchOverlayExitComplete = useCallback(() => {
     setHasLaunchOverlayExited(true);
@@ -925,11 +935,11 @@ export default function WebViewScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style={hasLaunchOverlayExited ? statusBar : "dark"} />
+      <StatusBar style={hasLaunchOverlayExited ? statusBar : "light"} />
       {!hasLaunchOverlayExited ? (
         <FocusLaunchOverlay
           statusMessage={isCheckingNativeVersion ? "버전 체크중..." : launchStatusMessage}
-          onMarkReady={handleMarkReady}
+          onOverlayReady={handleOverlayReady}
           errorMessage={launchFailure}
           onRetry={retryLaunch}
           isReady={!shouldShowLaunchOverlay}
@@ -977,6 +987,7 @@ export default function WebViewScreen() {
               onLoadStart={() => {
                 authDocument.invalidate();
                 pendingDocumentAuth.current = null;
+                pendingFocusRollbackRef.current = null;
                 focusAuthGenerationRef.current++;
                 focusAuthReadyRef.current = false;
                 if (__DEV__) console.log("WebView load start");

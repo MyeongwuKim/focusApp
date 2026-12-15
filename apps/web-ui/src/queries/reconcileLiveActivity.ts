@@ -1,6 +1,7 @@
 import { captureAuthSession, isCurrentAuthSession } from "../api/authSession";
 import { fetchDailyLogByDate, type DailyLogPayload } from "../api/dailyLogApi";
 import { syncNativeFocusLiveActivityFromLog } from "../features/todo/date-todos/hooks/useDateTodosTaskActions";
+import { clearFocusPreview } from "../features/daylo/nativeFocusPreview";
 import { dayloExecutionOptions, expectExecutionVersion } from "../features/daylo/dayloExecutionQuery";
 import type { DayloExecutionQuery } from "../graphql/generated";
 import { queryClient } from "../queryClient";
@@ -11,8 +12,58 @@ import { dailyLogByDateQueryKey, dayloExecutionQueryKey, syncExternalDailyLogPay
 
 const pending = new Set<string>();
 
+// 실패·만료 스냅샷은 ACK 큐에 없다. 확인되지 않은 조작만 연결 복구와 앱 복귀 때 다시 대조한다.
+type Recovery = { dateKey: string; todoId: string; reading: boolean; timer?: number; attempts: number };
+const uncertain = new Map<string, Recovery>();
+const resolved = new Set<string>();
+
+useAuthStore.subscribe((next, previous) => {
+  if (next.token === previous.token && next.apiOrigin === previous.apiOrigin && next.user?.id === previous.user?.id) return;
+  for (const item of uncertain.values()) window.clearTimeout(item.timer);
+  uncertain.clear();
+  resolved.clear();
+});
+
+/** 서버가 이미 처리했을 수 있으므로 mutation과 ACK 없이 일지·실행만 확인한다. */
+export async function recoverFocusOperation(dateKey: string, todoId: string, operationId: string) {
+  if (uncertain.has(operationId) || resolved.has(operationId)) return;
+  const item = { dateKey, todoId, reading: false, attempts: 0 };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !useAuthStore.getState().user?.id) return;
+  uncertain.set(operationId, item);
+  await readFocusRecovery(operationId, item);
+}
+
+async function readFocusRecovery(operationId: string, item: Recovery) {
+  const ownerId = useAuthStore.getState().user?.id;
+  if (!ownerId || item.reading || uncertain.get(operationId) !== item) return;
+  item.reading = true;
+  const confirmed = await reconcileLiveActivity(item.dateKey, { todoId: item.todoId, ownerId });
+  if (uncertain.get(operationId) !== item) return;
+  item.reading = false;
+  if (confirmed) {
+    uncertain.delete(operationId);
+    resolved.add(operationId);
+    return;
+  }
+  // 온라인 이벤트가 없는 일시 통신 오류도 복구한다. 장기 장애에서는 복귀 신호를 기다린다.
+  const delay = [1000, 4000, 15000][item.attempts++];
+  if (delay !== undefined) item.timer = window.setTimeout(() => {
+    item.timer = undefined;
+    void readFocusRecovery(operationId, item);
+  }, delay);
+}
+
+export function retryFocusRecovery() {
+  for (const [id, item] of uncertain) {
+    window.clearTimeout(item.timer);
+    item.timer = undefined;
+    void readFocusRecovery(id, item);
+  }
+}
+
 /** 복귀 직전 끝난 세션의 날짜도 복구한다. 보고 있는 페이지로 이동시키지 않는다. */
 export async function refreshExecutionOnReturn() {
+  retryFocusRecovery();
   if (!supportsFlowLiveActivity() || !useAuthStore.getState().token) return;
   const session = captureAuthSession();
   const previous = queryClient.getQueryData<DayloExecutionQuery>(dayloExecutionQueryKey);
@@ -113,7 +164,11 @@ export async function reconcileLiveActivity(dateKey: string, event: Record<strin
         latest.todos.some(todo => todo.id === event.todoId && todo.done)) {
       cancelNativeTodoNotifications({dateKey, todoId: event.todoId});
     }
-    if (id) ackNativeFocusLiveActivityControlEvent(id);
+    if (id) {
+      clearFocusPreview(id);
+      ackNativeFocusLiveActivityControlEvent(id);
+    }
+    return true;
   } catch {
     // ACK를 보류하면 네이티브 큐가 같은 ID로 다시 전달한다.
   } finally {

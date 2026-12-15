@@ -182,6 +182,10 @@
     padding-bottom: 0;
   }
 
+  html[data-native-resize-host] .app-root {
+    height: 100%;
+  }
+
   .app-shell {
     flex: 1;
     min-height: 0;

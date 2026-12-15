@@ -76,10 +76,12 @@ function PrivacyInfo() {
     <h2 className="pref-label">OpenAI에 보내는 정보</h2>
     <section className="pref-group">
       <div className="pref-block">Thinking Space<p>정리를 요청한 입력 원문</p></div>
+      <div className="pref-block">AI로 나누기<p>선택한 할 일의 제목만 보내요.</p></div>
       <div className="pref-block">하루 회고<p>선택한 날짜의 생각 원문, 할 일과 완료 상태, 집중 시간, 완료한 페이지 수와 이월 건수, 이전 30일 동안 하고 싶다고 쓴 문구 일부</p></div>
     </section>
     <h2 className="pref-label">기록 관리</h2>
     <section className="pref-group">
+      <div className="pref-block">AI로 나누기 제안<p>같은 요청을 다시 시도할 때 기존 제안을 24시간 동안 재사용해요. 적용한 하위 할 일은 그대로 남아요.</p></div>
       <div className="pref-block">저장된 기록<p>활동 기록에서 날짜를 선택하면 생각 원문과 회고를 볼 수 있어요. 계정을 삭제하면 회고와 이월 내역도 함께 삭제돼요.</p></div>
       <button className="pref-row pref-action" onClick={() => goPage("/settings/account")}>계정 관리<FiChevronRight /></button>
     </section>

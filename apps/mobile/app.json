@@ -52,16 +52,22 @@
       ],
       "expo-router",
       "expo-notifications",
+      "./plugins/with-iris-launch",
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/daylo-launch.png",
-          "imageWidth": 180,
-          "resizeMode": "contain",
-          "backgroundColor": "#F8F7F4",
-          "dark": {
+          "ios": {
+            "backgroundColor": "#6352E8"
+          },
+          "android": {
             "image": "./assets/images/daylo-launch.png",
-            "backgroundColor": "#F8F7F4"
+            "imageWidth": 180,
+            "resizeMode": "contain",
+            "backgroundColor": "#F8F7F4",
+            "dark": {
+              "image": "./assets/images/daylo-launch.png",
+              "backgroundColor": "#F8F7F4"
+            }
           }
         }
       ]

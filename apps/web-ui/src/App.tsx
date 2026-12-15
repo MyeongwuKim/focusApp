@@ -8,7 +8,8 @@ import { DayloActivityPage } from "./features/daylo/DayloActivityPage";
 import { getAuthSessionGeneration } from "./api/authSession";
 import { useHomeWidget } from "./features/daylo/useHomeWidget";
 import { useFlowLiveActivity } from "./features/daylo/useFlowLiveActivity";
-import { reconcileFocusSnapshot, reconcileLiveActivity, refreshExecutionOnReturn } from "./queries/reconcileLiveActivity";
+import { shouldReconcileFocusSnapshot } from "./features/daylo/nativeFocusPreview";
+import { reconcileFocusSnapshot, reconcileLiveActivity, recoverFocusOperation, refreshExecutionOnReturn, retryFocusRecovery } from "./queries/reconcileLiveActivity";
 import { ROUTE_LABEL } from "./routes/route-config";
 import "./features/daylo/daylo.css";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -336,7 +337,9 @@ function App() {
           return;
         }
 
-        if (nativeSessionSynced.current) {
+        if (nativeSessionSynced.current && shouldReconcileFocusSnapshot(payload, operationId => {
+          void recoverFocusOperation(dateKey, todoId, operationId);
+        })) {
           void reconcileFocusSnapshot(dateKey, todoId, payload.isPaused, payload.revision, payload.timerStartedAtMs);
         }
         return;
@@ -349,12 +352,14 @@ function App() {
 
     };
 
+    window.addEventListener("online", retryFocusRecovery);
     window.addEventListener(
       "focus-hybrid-native-bridge",
       handleNativeFocusLiveActivityEvent as EventListener
     );
 
     return () => {
+      window.removeEventListener("online", retryFocusRecovery);
       window.removeEventListener(
         "focus-hybrid-native-bridge",
         handleNativeFocusLiveActivityEvent as EventListener

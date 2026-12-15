@@ -74,6 +74,8 @@ test("세분화 요청 중 닫고 다른 제목으로 다시 열면 이전 응�
   await expect(button("여행 준비하기 작게 나누기")).not.toBeVisible();
   await button("여행 준비하기 메뉴").click();
   await page.getByText("작게 나누기", { exact: true }).click();
+  await expect(sheet.getByText("AI가 실행하기 쉬운 작은 일로 나눠 드려요.")).toBeVisible();
+  await expect(sheet).not.toContainText(/OpenAI|24시간/);
   await button("AI로 나누기").click();
   await expect.poll(() => requests).toEqual(["1"]);
   await page.keyboard.press("Escape");

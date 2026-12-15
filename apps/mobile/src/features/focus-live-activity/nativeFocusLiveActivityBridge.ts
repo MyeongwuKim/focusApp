@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from "react-native";
+import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 import type { AuthStateSyncPayload } from "../bridge/handlers/syncBridgeHandlers";
 import type {
   FocusLiveActivityBridgeHandlerDeps,
@@ -64,6 +64,15 @@ export async function consumePendingFocusLiveActivityControlEvent() {
   if (Platform.OS !== "ios") return null;
   const nativeMethod = getFocusLiveActivityNativeModule()?.consumePendingControlEvent;
   return typeof nativeMethod === "function" ? await nativeMethod() : null;
+}
+
+/** 잠금화면 조작 직후 현재 인증 범위의 스냅샷을 다시 읽는다. 구 모듈은 복귀·주기 조회를 유지한다. */
+export function observeFocusControl(onChange: () => void) {
+  const module = NativeModules.FocusLiveActivityModule;
+  if (Platform.OS !== "ios" || typeof module?.addListener !== "function" ||
+      typeof module.removeListeners !== "function") return;
+  const subscription = new NativeEventEmitter(module).addListener("DayloFocusControlChanged", onChange);
+  return () => subscription.remove();
 }
 
 export async function getCurrentFocusLiveActivitySnapshot() {

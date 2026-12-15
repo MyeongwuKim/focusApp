@@ -151,9 +151,24 @@ private struct FocusLiveActivityInput {
 }
 
 @objc(FocusLiveActivityModule)
-class FocusLiveActivityModule: NSObject {
+class FocusLiveActivityModule: RCTEventEmitter {
+  override func supportedEvents() -> [String]! { [FocusControlOperation.changed.rawValue] }
+
+  override func startObserving() {
+    NotificationCenter.default.addObserver(self, selector: #selector(controlChanged),
+                                           name: FocusControlOperation.changed, object: nil)
+  }
+
+  override func stopObserving() {
+    NotificationCenter.default.removeObserver(self, name: FocusControlOperation.changed, object: nil)
+  }
+
+  @objc private func controlChanged(_ notification: Notification) {
+    sendEvent(withName: FocusControlOperation.changed.rawValue, body: nil)
+  }
+
   @objc
-  static func requiresMainQueueSetup() -> Bool {
+  override class func requiresMainQueueSetup() -> Bool {
     false
   }
 
@@ -459,13 +474,14 @@ class FocusLiveActivityModule: NSObject {
       return
     }
 
-    guard let scope = FocusLiveActivityCredentials.read()?.scopeIdentifier,
-          let activity = Activity<FocusActivityAttributes>.activities.first(where: { $0.attributes.ownerScope == scope }) else {
+    guard let credentials = FocusLiveActivityCredentials.read(),
+          let activity = Activity<FocusActivityAttributes>.activities.first(where: { $0.attributes.ownerScope == credentials.scopeIdentifier }) else {
       resolve(NSNull())
       return
     }
 
-    let state = activity.contentState
+    let scope = credentials.scopeIdentifier
+    let state = activity.contentState.presentation()
     var snapshot: [String: Any] = [
       "activityId": activity.id,
       "todoId": activity.attributes.todoId,
@@ -478,6 +494,12 @@ class FocusLiveActivityModule: NSObject {
       "deepLink": state.deepLink,
     ]
 
+    if let control = state.control, let ownerId = credentials.ownerId {
+      snapshot["ownerId"] = ownerId
+      snapshot["operationId"] = control.id
+      snapshot["phase"] = control.phase.rawValue
+      snapshot["occurredAtMs"] = Int(control.occurredAt.timeIntervalSince1970 * 1000)
+    }
     if let revision = state.revision { snapshot["revision"] = revision }
     if let targetFocusMinutes = state.targetFocusMinutes {
       snapshot["targetFocusMinutes"] = targetFocusMinutes
@@ -561,13 +583,23 @@ class FocusLiveActivityModule: NSObject {
     _ activity: Activity<FocusActivityAttributes>,
     state: FocusActivityAttributes.ContentState
   ) async {
-    guard activity.contentState.accepts(revision: state.revision) else { return }
+    let previous = activity.contentState
+    guard previous.accepts(revision: state.revision) else { return }
+    var next = state
+    // 복귀 직후 이전 버전으로 타이머를 덮지 않되, 제목 숨김은 대기 중에도 반영한다.
+    if previous.preservesPreview(against: state.revision) {
+      next = previous
+      next.title = state.title
+      next.showTitles = state.showTitles
+      if next == previous { return }
+    }
     if #available(iOS 16.2, *) {
-      await activity.update(ActivityContent(state: state, staleDate: nil))
+      let expiry = next.control?.phase == .pending ? next.control?.expiresAt : nil
+      await activity.update(ActivityContent(state: next, staleDate: expiry))
       return
     }
 
-    await activity.update(using: state)
+    await activity.update(using: next)
   }
 
   @available(iOS 16.1, *)

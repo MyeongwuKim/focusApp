@@ -2,10 +2,11 @@
 const { Buffer } = require("node:buffer");
 const fs = require("node:fs");
 const path = require("node:path");
+const { removeSplashLogo } = require("../plugins/with-iris-launch");
 const { expo } = require("../app.json");
 
 const root = path.resolve(__dirname, "..");
-const [, splash] = expo.plugins.find(plugin => plugin[0] === "expo-splash-screen");
+const [, { ios: iosSplash, android: splash }] = expo.plugins.find(plugin => plugin[0] === "expo-splash-screen");
 
 // 전체 prebuild로 네이티브 변경을 덮어쓰지 않고 설치된 Expo의 리소스 생성기만 호출한다.
 const plugins = path.join(path.dirname(require.resolve("@expo/prebuild-config", {
@@ -24,44 +25,32 @@ function writeCatalog(directory, entries) {
   writeAsset(path.join(directory, "Contents.json"), JSON.stringify(content, null, 2) + "\n");
 }
 
-/** DEV와 PROD 모두 프로젝트 이름 변경 후의 앱 타깃만 갱신한다. 각 배율의 고유 크기가 동일한 pt가 되도록 한다. */
+/** DEV와 PROD 모두 프로젝트 이름 변경 후의 앱 타깃만 갱신한다. 시스템 시작 화면에는 배경색만 사용한다. */
 async function syncIosBrandAssets(source) {
   const { getTemplateAsync } = require(path.join(splashPlugins, "withIosSplashScreenStoryboard"));
   const { applySplashScreenStoryboard } = require(path.join(splashPlugins, "withIosSplashScreenStoryboardImage"));
   const ib = require(path.join(splashPlugins, "InterfaceBuilder"));
-  const storyboard = applySplashScreenStoryboard(await getTemplateAsync(), splash);
+  const storyboard = applySplashScreenStoryboard(await getTemplateAsync(), iosSplash);
   const catalog = path.join(source, "Images.xcassets");
   const icon = path.join(catalog, "AppIcon.appiconset");
   const filename = "App-Icon-1024x1024@1x.png";
   writeAsset(path.join(icon, filename), fs.readFileSync(path.resolve(root, expo.icon)));
   writeCatalog(icon, { images: [{ idiom: "universal", platform: "ios", size: "1024x1024", filename }] });
 
-  const logo = path.join(catalog, "SplashScreenLogo.imageset");
-  const images = [1, 2, 3].map(scale => {
-    const filename = scale === 1 ? "image.png" : `image@${scale}x.png`;
-    const file = scale === 3 ? splash.image : `assets/images/ios/daylo-launch@${scale}x.png`;
-    const bytes = fs.readFileSync(path.resolve(root, file));
-    const pixels = scale * splash.imageWidth;
-    if (bytes.readUInt32BE(16) !== pixels || bytes.readUInt32BE(20) !== pixels) {
-      throw new Error(`Expected ${file} to be ${pixels} × ${pixels} px`);
-    }
-    writeAsset(path.join(logo, filename), bytes);
-    return { idiom: "universal", filename, scale: `${scale}x` };
-  });
-  writeCatalog(logo, { images });
-  const components = { alpha: "1.000", ...ib.parseColor(splash.backgroundColor).rgb };
+  const components = { alpha: "1.000", ...ib.parseColor(iosSplash.backgroundColor).rgb };
   writeCatalog(path.join(catalog, "SplashScreenBackground.colorset"), {
     colors: [{ idiom: "universal", color: { "color-space": "srgb", components } }],
   });
-  writeAsset(path.join(source, "SplashScreen.storyboard"), ib.toString(storyboard));
+  writeAsset(path.join(source, "SplashScreen.storyboard"), ib.toString(removeSplashLogo(storyboard)));
 
-  // 사용하지 않는 전체 화면 이미지가 앱 번들에 포함되지 않도록 생성 캐시로 옮겨 둔다.
-  const legacy = path.join(catalog, "SplashScreenLegacy.imageset");
-  if (fs.existsSync(legacy)) {
+  // 이전 스플래시 이미지는 번들에 포함되지 않도록 생성 캐시로 옮긴다.
+  const unused = ["SplashScreenLegacy.imageset", "SplashScreenLogo.imageset"]
+    .map(name => path.join(catalog, name)).filter(file => fs.existsSync(file));
+  if (unused.length) {
     const cache = path.join(path.dirname(source), ".expo");
     fs.mkdirSync(cache, { recursive: true });
     const backup = fs.mkdtempSync(path.join(cache, "legacy-launch-"));
-    fs.renameSync(legacy, path.join(backup, path.basename(legacy)));
+    for (const file of unused) fs.renameSync(file, path.join(backup, path.basename(file)));
   }
 }
 
