@@ -60,7 +60,7 @@ jobs:
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --bucket "$R2_BUCKET_NAME" --prefix releases/ --delimiter / \
             --output json > "$RELEASES"
-          NEXT_VERSION="$(node scripts/next-webui-version.mjs prod "$RELEASES")"
+          NEXT_VERSION="$(node scripts/next-webui-version.mjs "$RELEASES")"
 
           echo "next_version=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
           echo "Next version: $NEXT_VERSION"

@@ -7,6 +7,7 @@ apps/*/node_modules/
 apps/web-ui/dist/
 apps/api/dist/
 apps/mobile/web-dist/
+/apps/mobile/src/features/webui/embeddedWebUiBundle.ts
 output/daylo-renewal-qa/
 output/style-ios/
 output/style-web/
@@ -22,6 +23,9 @@ apps/mobile/expo-env.d.ts
 # env files
 .env*
 apps/*/.env*
+
+# Local troubleshooting notes
+/docs/TROUBLESHOOTING.md
 
 # OS files
 .DS_Store

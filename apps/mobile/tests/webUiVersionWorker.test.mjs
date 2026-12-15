@@ -35,7 +35,6 @@ hooks.deregister();
 
 const input = {
   releaseChannel: "dev", manifestUrl: "https://fixture.invalid/version",
-  fallbackCurrentVersion: "1.0.0",
   embeddedFiles: [{ path: "index.html", contentBase64: Buffer.from("base").toString("base64") }],
 };
 
@@ -72,17 +71,21 @@ test("업데이트가 있을 때 전송 바이트와 실제 ZIP 처리 순서를
   assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "2.0.0");
 });
 
-test("내장 번들과 같은 버전 또는 하위 버전이면 ZIP 다운로드와 후속 단계를 건너뛴다", async t => {
+test("최초 웹 설치 후 같은 버전과 하위 버전은 건너뛴다", async t => {
   const {run, send, events} = await fixture(t, "1.0.0");
   await run();
-  assert.equal(send.mock.callCount(), 0);
+  assert.equal(send.mock.callCount(), 1);
+  events.length = 0;
+  await run();
+  assert.equal(send.mock.callCount(), 1);
   assert.deepEqual(events, ["초기 번들 준비중...", "버전 체크중...", "앱 시작중..."]);
   globalThis.fetch.mock.mockImplementationOnce(async () => Response.json({version:"0.9.0"}));
   await run();
-  assert.equal(send.mock.callCount(), 0);
+  assert.equal(send.mock.callCount(), 1);
   assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "1.0.0");
   events.length = 0;
   await worker.prepareWebUiBundleVersion({ ...input, forceEmbeddedRefresh:true, onProgress: event => events.push(event) });
+  assert.equal(await worker.readStoredWebUiReleaseSnapshot(), null);
   assert.deepEqual(events, ["초기 번들 준비중...", "앱 시작중..."]);
 });
 
@@ -104,6 +107,10 @@ test("전체 크기가 없거나 전송량보다 작으면 비율을 표시하�
 
 test("시간 초과·HTTP 오류·잘못된 ZIP은 설치 버전을 유지하고 다음 시도에서 복구한다", async t => {
   const {run, send, events} = await fixture(t);
+  globalThis.fetch.mock.mockImplementationOnce(async () =>
+    Response.json({version:"1.0.0", bundleUrl:"https://fixture.invalid/web.zip"}));
+  await run();
+  events.length = 0;
   for (const [fail, error] of [
     [function () { this.ontimeout(); }, /WEB_UI_BUNDLE_FETCH_TIMEOUT/],
     [function () { this.status=503; this.onload(); }, /WEB_UI_BUNDLE_HTTP_503/],
@@ -144,4 +151,16 @@ test("15초가 지나면 수신을 중단하고 다음 시도의 진행량과 �
   t.mock.timers.reset();
   await run();
   assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "2.0.0");
+});
+
+test("채널이 바뀌면 이전 채널의 높은 웹 버전을 비교에 쓰지 않는다", async t => {
+  const {run, send} = await fixture(t);
+  await run();
+  globalThis.fetch.mock.mockImplementationOnce(async () =>
+    Response.json({version:"0.9.0", bundleUrl:"https://fixture.invalid/prod.zip"}));
+  await worker.prepareWebUiBundleVersion({ ...input, releaseChannel: "prod" });
+  assert.equal(send.mock.callCount(), 2);
+  const installed = await worker.readStoredWebUiReleaseSnapshot();
+  assert.equal(installed.channel, "prod");
+  assert.equal(installed.version, "0.9.0");
 });

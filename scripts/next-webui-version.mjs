@@ -7,25 +7,19 @@ function parseVersion(version) {
   return version.split(".").map(BigInt);
 }
 
-const [channel, releasesPath] = process.argv.slice(2);
-const config = JSON.parse(readFileSync("apps/mobile/app-version.json", "utf8"));
-const { ios, android } = config[channel];
-if (ios !== android) {
-  throw new Error("A shared Web UI release requires matching iOS and Android versions.");
-}
-
-// 앱 버전을 하한으로 두고, 이미 배포된 웹 번들보다 항상 높은 버전을 발급한다.
-const app = parseVersion(ios);
-let next = app;
+// 채널별 R2 웹 릴리스 중 가장 높은 버전의 패치를 올린다.
+const [releasesPath] = process.argv.slice(2);
+let latest = null;
 const releases = JSON.parse(readFileSync(releasesPath, "utf8"));
 for (const { Prefix } of releases.CommonPrefixes ?? []) {
   const match = /^releases\/(\d+\.\d+\.\d+)\/$/.exec(Prefix);
   if (!match) continue;
 
   const version = parseVersion(match[1]);
-  const index = version.findIndex((part, i) => part !== next[i]);
-  if (index === -1 || version[index] > next[index]) {
-    next = [version[0], version[1], version[2] + 1n];
+  if (latest) {
+    const index = version.findIndex((part, i) => part !== latest[i]);
+    if (index === -1 || version[index] < latest[index]) continue;
   }
+  latest = version;
 }
-console.log(next.join("."));
+console.log(latest ? [latest[0], latest[1], latest[2] + 1n].join(".") : "1.0.0");

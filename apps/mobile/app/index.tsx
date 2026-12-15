@@ -594,7 +594,6 @@ export default function WebViewScreen() {
           embeddedFiles: embeddedWebUiFiles,
           releaseChannel: webUiReleaseChannel,
           manifestUrl: webUiManifestUrl,
-          fallbackCurrentVersion: nativeAppVersion,
           forceEmbeddedRefresh: __DEV__,
           onProgress: status => {
             if (!cancelled) setLaunchStatusMessage(status);

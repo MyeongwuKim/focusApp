@@ -5,9 +5,8 @@ import type { EmbeddedWebUiFile } from "./embeddedWebUiBundle";
 const WEB_UI_ROOT_DIR = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ""}web-ui/`;
 const WEB_UI_ACTIVE_DIR = `${WEB_UI_ROOT_DIR}active/`;
 const WEB_UI_STAGING_DIR = `${WEB_UI_ROOT_DIR}staging/`;
-const WEB_UI_RELEASE_STATE_FILE_URI = `${
-  FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ""
-}web-ui-release-state-v1.json`;
+// 설치 기록을 활성 웹 파일과 함께 교체해 내장 번들이나 삭제된 캐시에 이전 버전이 남지 않게 한다.
+const WEB_UI_RELEASE_STATE_FILE_URI = `${WEB_UI_ACTIVE_DIR}.web-ui-release.json`;
 const WEB_UI_MANIFEST_FETCH_TIMEOUT_MS = 5000;
 const WEB_UI_BUNDLE_FETCH_TIMEOUT_MS = 15000;
 
@@ -65,7 +64,6 @@ export async function prepareWebUiBundleVersion(input: {
   embeddedFiles: EmbeddedWebUiFile[];
   releaseChannel: WebUiReleaseChannel;
   manifestUrl: string | null;
-  fallbackCurrentVersion: string;
   forceEmbeddedRefresh?: boolean;
   onProgress?: (message: WebUiVersionProgress) => void;
 }) {
@@ -79,12 +77,6 @@ export async function prepareWebUiBundleVersion(input: {
   const activeIndexInfo = await FileSystem.getInfoAsync(activeIndexUri);
   if (!activeIndexInfo.exists || shouldRefreshFromEmbedded) {
     await writeEmbeddedWebUiToDirectory(input.embeddedFiles, WEB_UI_ACTIVE_DIR);
-    if (shouldRefreshFromEmbedded) {
-      await writeStoredWebUiReleaseState({
-        version: input.fallbackCurrentVersion,
-        channel: input.releaseChannel,
-      });
-    }
   }
 
   const verifiedActiveIndexInfo = await FileSystem.getInfoAsync(activeIndexUri);
@@ -122,11 +114,11 @@ export async function prepareWebUiBundleVersion(input: {
 
       const remoteBundleUrl = resolveWebUiBundleUrl(manifest);
       const previousRelease = await readStoredWebUiReleaseState();
+      // 같은 채널에서 실제 설치한 웹 버전이 없으면 첫 릴리스를 받는다.
       const currentVersion =
-        previousRelease?.version ?? input.fallbackCurrentVersion;
-
-      const compared = compareSemver(remoteVersion, currentVersion);
-      if (compared > 0) {
+        previousRelease?.channel === input.releaseChannel ? previousRelease.version : null;
+      const compared = currentVersion ? compareSemver(remoteVersion, currentVersion) : null;
+      if (compared === null || compared > 0) {
         if (!remoteBundleUrl) {
           throw new Error("WEB_UI_BUNDLE_URL_MISSING");
         }
@@ -269,7 +261,7 @@ async function readStoredWebUiReleaseState() {
       encoding: FileSystem.EncodingType.UTF8,
     });
     const parsed = JSON.parse(raw) as StoredWebUiReleaseState;
-    if (typeof parsed?.version !== "string" || !parsed.version.trim()) {
+    if (typeof parsed?.version !== "string" || !parseSemver(parsed.version)) {
       return null;
     }
     const channel =
