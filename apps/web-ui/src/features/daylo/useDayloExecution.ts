@@ -88,7 +88,7 @@ export function useDayloExecution(active: boolean) {
           });
           cancelNativeTargetFocusNotification(target);
         } else cancelNativeTodoNotifications(target);
-        endNativeFocusLiveActivity(target);
+        endNativeFocusLiveActivity({ ...target, revision: log.revision });
       }
       if ("flow" in result && !result.flow && result.skippedCount && !focus && command.action !== "STOP") {
         toast.positive(`건너뛴 할 일 ${result.skippedCount}개가 남았어요.`, "페이지 실행 종료");

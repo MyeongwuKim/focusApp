@@ -1,6 +1,6 @@
 import { useLayoutEffect, type RefObject } from "react";
 
-/** 홈 높이는 유지하고 WebView·브라우저가 보고한 키보드 영역을 제외한 시트 위치와 높이만 갱신한다. */
+/** iOS 앱이 WebView를 줄이면 시트는 그 안에 맞춘다. 구 앱과 브라우저에서는 겹친 영역을 직접 제외한다. */
 export function useSheetViewport(panel: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const sheet = panel.current!;
@@ -11,19 +11,20 @@ export function useSheetViewport(panel: RefObject<HTMLElement | null>) {
     const initialHeight = innerHeight;
     const update = () => {
       const bounds = sheet.parentElement!.getBoundingClientRect();
-      const top = viewport?.offsetTop ?? 0;
+      const resized = document.documentElement.hasAttribute("data-keyboard-resized");
+      const top = resized ? 0 : viewport?.offsetTop ?? 0;
       // iOS에서 두 경로로 같은 키보드가 감지돼도 가시 영역을 한 번만 줄인다.
-      const visibleHeight = Math.min(viewport?.height ?? innerHeight, innerHeight - nativeInset);
+      const visibleHeight = resized ? innerHeight : Math.min(viewport?.height ?? innerHeight, innerHeight - nativeInset);
       // 일부 휴대폰 WebView는 한글 키보드가 떠도 높이가 그대로거나 일부만 줄어든다.
       // 입력 전 높이 기준으로 가시 영역에 상한을 두고, 실제로 더 줄어든 영역은 그대로 사용한다.
-      const reserve = fallback && innerWidth <= 560 && innerWidth < initialHeight
+      const reserve = !resized && fallback && innerWidth <= 560 && innerWidth < initialHeight
         ? Math.min(420, Math.max(320, initialHeight * 0.45)) : 0;
       const bottom = top + (reserve ? Math.min(visibleHeight, Math.max(240, initialHeight - reserve)) : visibleHeight);
       const inset = Math.max(0, bounds.bottom - bottom);
       const available = bounds.height - inset - Math.max(0, top - bounds.top);
       sheet.style.setProperty("--keyboard-inset", inset + "px");
       sheet.style.setProperty("--sheet-limit", Math.max(0, available - (available > 320 ? 48 : 12)) + "px");
-      sheet.toggleAttribute("data-keyboard", inset > 80);
+      sheet.toggleAttribute("data-keyboard", resized || inset > 80);
       sheet.toggleAttribute("data-compact-input", available <= 320);
     };
     const onKeyboardInset = (event: Event) => {
@@ -45,6 +46,8 @@ export function useSheetViewport(panel: RefObject<HTMLElement | null>) {
     };
     sheet.addEventListener("focusin", onFocus);
     sheet.addEventListener("focusout", onFocus);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(sheet.parentElement!);
     window.addEventListener("daylo:keyboard-inset", onKeyboardInset);
     update();
     viewport?.addEventListener("resize", update);
@@ -52,6 +55,7 @@ export function useSheetViewport(panel: RefObject<HTMLElement | null>) {
     window.addEventListener("resize", update);
     return () => {
       window.clearTimeout(timer);
+      observer?.disconnect();
       sheet.removeEventListener("focusin", onFocus);
       sheet.removeEventListener("focusout", onFocus);
       viewport?.removeEventListener("resize", update);

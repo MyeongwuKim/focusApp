@@ -14,7 +14,7 @@ type FocusLiveActivityNativeModule = {
   configure?: (payload: AuthStateSyncPayload) => Promise<unknown>;
   start?: (payload: FocusLiveActivityPayload) => Promise<unknown>;
   update?: (payload: FocusLiveActivityPayload) => Promise<unknown>;
-  end?: (payload: Pick<FocusLiveActivityPayload, "todoId" | "dateKey">) => Promise<unknown>;
+  end?: (payload: Pick<FocusLiveActivityPayload, "todoId" | "dateKey" | "revision">) => Promise<unknown>;
   consumePendingControlEvent?: () => Promise<unknown>;
   currentActivitySnapshot?: () => Promise<unknown>;
 };

@@ -12,6 +12,13 @@ struct FocusActivityAttributes: ActivityAttributes {
     var targetFocusMinutes: Int?
     var deepLink: String
     var showTitles: Bool? = nil
+    var revision: Int? = nil
+
+    // 구 앱·웹의 버전 없는 상태도 읽는다. 버전 비교는 같은 계정과 날짜 안에서만 한다.
+    func accepts(revision incoming: Int?) -> Bool {
+      guard let revision, let incoming else { return true }
+      return incoming >= revision
+    }
   }
 
   var todoId: String

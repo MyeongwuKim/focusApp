@@ -71,7 +71,7 @@ async function openAfterMidnight(page: Page, state: "running" | "paused" | "flow
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.goto("/#/date-tasks?date=" + today);
   await expect(button("오늘 약속 확인하기 메뉴")).toBeVisible();
-  return { actions, errors, button };
+  return { actions, errors, button, previous, target };
 }
 
 for (const state of ["running", "paused"] as const) {
@@ -113,6 +113,40 @@ test("오늘을 다시 탐색한 뒤에도 전날 실행하던 두 번째 페이
       await page.screenshot({ path: info.outputPath("other-day.png"), animations: "disabled" });
     }
   }
+  expect(actions).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("잠금 중 일시정지와 재개가 모두 끝난 경우 진행 상태가 같아도 누적 제외 시간을 반영한다", async ({ page }) => {
+  const { actions, errors, button, previous, target } = await openAfterMidnight(page, "running");
+  await button("집중 중 · " + title).click();
+  await expect(button(title + " 메뉴")).toContainText("15:00");
+  previous.revision = 9;
+  target.deviationSeconds = 180;
+  target.resumeCount = 1;
+  await page.evaluate(payload => {
+    window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+      detail: { type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload },
+    }));
+  }, { dateKey: yesterday, todoId: target.id, isPaused: false, revision: 9 });
+  await expect(button(title + " 메뉴")).toContainText("12:00");
+  expect(actions).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("다른 날짜에서 잠금화면 일시정지를 받으면 집중 링크와 원래 페이지의 버튼이 함께 바뀐다", async ({ page }) => {
+  const { actions, errors, button, previous, target } = await openAfterMidnight(page, "running");
+  await expect(button("집중 중 · " + title)).toBeVisible();
+  previous.revision = 8;
+  target.pausedAt = "2026-12-31T23:55:00+09:00";
+  await page.evaluate(payload => {
+    window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+      detail: { type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload },
+    }));
+  }, { dateKey: yesterday, todoId: target.id, isPaused: true, revision: 8 });
+  await button("일시정지 · " + title).click({timeout: 5000});
+  await expect(button(title + " 집중 재개")).toBeVisible();
+  await expect(button(title + " 메뉴")).toContainText("05:00");
   expect(actions).toEqual([]);
   expect(errors).toEqual([]);
 });

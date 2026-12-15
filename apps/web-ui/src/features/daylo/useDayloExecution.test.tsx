@@ -108,5 +108,5 @@ it("집중 종료 직후 재조회가 실패해도 미완료 항목과 누적 �
   expect(client.getQueryData(dailyLogByDateQueryKey(dateKey))).toEqual({...log, revision:6, stoppedFocusSeconds:45});
   await waitFor(() => expect(result.current.timer).toBeNull());
   expect(result.current.flow).toMatchObject({ paused:true, revision:6 });
-  expect(sent).toHaveBeenCalledWith(JSON.stringify({type:"REST_FOCUS_LIVE_ACTIVITY_END",payload:{dateKey,todoId:"a"}}));
+  expect(sent).toHaveBeenCalledWith(JSON.stringify({type:"REST_FOCUS_LIVE_ACTIVITY_END",payload:{dateKey,todoId:"a",revision:6}}));
 });

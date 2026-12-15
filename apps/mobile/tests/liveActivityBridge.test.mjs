@@ -5,6 +5,20 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { routeWebViewBridgeMessage } = require("../src/features/bridge/routeWebViewBridgeMessage.ts");
 
+test("잠금화면 반영 이후 늦게 도착한 시작·갱신·종료를 구분할 일지 버전을 유지한다", async () => {
+  const calls = [];
+  const deps = {focusLiveActivity: {
+    startFocusLiveActivity: value => calls.push(value),
+    updateFocusLiveActivity: value => calls.push(value),
+    endFocusLiveActivity: value => calls.push(value),
+  }};
+  const item = {dateKey:"2026-12-15",todoId:"one"};
+  for (const [action, revision] of [["START", 0], ["UPDATE", 11], ["END", 10]]) {
+    await routeWebViewBridgeMessage({type:"REST_FOCUS_LIVE_ACTIVITY_" + action, payload:{...item, revision}}, deps);
+  }
+  assert.deepEqual(calls, [0, 11, 10].map(revision => ({...item, revision})));
+});
+
 test("Flow 설정과 종료는 구 집중 제어·ACK 채널을 바꾸지 않는다", async () => {
   const calls = [];
   const bridge = {focusLiveActivity: {

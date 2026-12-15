@@ -8,7 +8,7 @@ import { DayloActivityPage } from "./features/daylo/DayloActivityPage";
 import { getAuthSessionGeneration } from "./api/authSession";
 import { useHomeWidget } from "./features/daylo/useHomeWidget";
 import { useFlowLiveActivity } from "./features/daylo/useFlowLiveActivity";
-import { reconcileLiveActivity, refreshExecutionOnReturn } from "./queries/reconcileLiveActivity";
+import { reconcileFocusSnapshot, reconcileLiveActivity, refreshExecutionOnReturn } from "./queries/reconcileLiveActivity";
 import { ROUTE_LABEL } from "./routes/route-config";
 import "./features/daylo/daylo.css";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -336,12 +336,8 @@ function App() {
           return;
         }
 
-        const queryKey = dailyLogByDateQueryKey(dateKey);
-        const log = queryClient.getQueryData<DailyLogDetailPayload | null>(queryKey);
-        const todo = log?.todos.find((item) => item.id === todoId);
-        if (todo?.startedAt && !todo.done && Boolean(todo.pausedAt) !== payload.isPaused) {
-          // 위젯은 서버 응답 전에 상태를 바꿀 수 있어 조회 결과로 화면을 갱신한다.
-          void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
+        if (nativeSessionSynced.current) {
+          void reconcileFocusSnapshot(dateKey, todoId, payload.isPaused, payload.revision, payload.timerStartedAtMs);
         }
         return;
       }

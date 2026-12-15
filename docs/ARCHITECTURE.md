@@ -245,6 +245,7 @@ apps/web-ui/src/
 ### 6.2 선택적 햅틱과 모션 환경
 
 - 기존 mobile `expo-haptics` 의존성을 사용해 새로운 WebView message type(`REST_HAPTIC_REQUEST` 제안)과 allowlist 기반 event 종류를 정의한다. 브릿지 capability가 확인된 경우에만 전송하며 요청 ID/동작 단위 중복을 방지한다. 오래된 Native, 브라우저 또는 실패한 요청에서도 햅틱 없이 모든 조작이 가능하다.
+- iOS에서 화면 하단에 붙은 키보드가 WebView를 덮으면 고정된 상위 뷰를 기준으로 겹치는 높이만큼 WebView를 줄인다. 로컬 웹에 `data-keyboard-resized`를 표시해 시트에서 중복 차감하지 않는다. 구 앱과 브라우저는 가시 영역 및 기존 키보드 이벤트를 사용한다. [시뮬레이터 입력 화면](thinking-keyboard-resize-ios.png)은 별도 테스트 호스트에서 확인했다.
 - 실제 모바일의 안전 영역, 키보드 리사이즈, system back, 접근성 motion 설정, background/foreground 복귀에서 Web UI와 Native 표면을 검증한다. 필요 시 기능별 capability로 보완하지만 Native 업데이트를 받지 못한 사용자가 AI/페이지 등 웹 핵심 기능을 잃지 않게 한다.
 - 기존 iOS Live Activity UI와 Native startup/weather 관련 외형은 새 디자인 토큰과 제품 범위를 반영하되 집중 정보·시스템 제어 기능은 유지한다. 지원되지 않는 플랫폼에서는 기능을 숨기거나 대체 경로를 제공한다.
 
@@ -365,3 +366,8 @@ R2 Web UI 버전과 앱 버전은 별개이며 기존 버전 worker는 높은 We
 
 - 기존 TodoActionInput은 날짜와 UUID를 받는다. 위젯에는 completeWidgetTodo(input: CompleteWidgetTodoInput!)을 추가했다. 입력은 dateKey, pageId, todoId, expectedRevision과 선택 필드 timeZone이다. 서버 시각을 기기 시간대로 변환해 오늘을 확인하며 생략 시 서버 설정을 따른다. 항목 링크는 todoId로 최신 소속을 찾고 요약 링크만 page를 지정한다. 서버가 로그인 사용자, 오늘 날짜, 페이지 소속과 버전을 쓰기 시점에 확인하고 기존 완료·Flow 조정 로직을 재사용한다. 충돌이나 응답 유실은 재조회로 확인한다. 기존 스키마 필드 삭제나 저장 데이터 이전은 계획하지 않는다.
 - Phase 3의 공유 Keychain, 계정별 대기열과 ACK를 재사용한다. 완료가 확정된 뒤에만 요약과 실행 상태, 관련 알림을 갱신한다. 숨김 모드에서는 제목을 요청하거나 저장하지 않는다. 앱에서 환경별 복귀 링크를 구성한다. iOS 16.1은 조회·링크, 17 이상은 직접 완료를 지원한다.
+
+
+### Focus 잠금화면 조작과 웹 복귀
+
+Focus에는 날짜별 일지 버전과 타이머 기준 시각을 함께 전달한다. 구 클라이언트의 버전 없는 메시지도 허용한다. 같은 날짜의 이전 버전이 최신 카드를 덮지 않도록 하고, 앱 복귀 시 일시정지 여부가 같아도 기준 시각이 달라지면 서버에서 다시 읽는다. 완료 이벤트는 기존 큐를 통해 전달하고 웹이 인증 범위와 일지·실행 상태를 확인한 뒤 ACK한다.

@@ -337,7 +337,8 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
         todoId: todoId, dateKey: dateKey, revision: result.dailyLog.revision, credentials: credentials
       )
       WidgetCenter.shared.reloadTimelines(ofKind: DayloWidgetStore.kind)
-      try await updateActivity(todo: result.todo, ownerScope: scope, activityId: activityId, startedAt: startedAt)
+      try await updateActivity(todo: result.todo, revision: result.dailyLog.revision,
+                               ownerScope: scope, activityId: activityId, startedAt: startedAt)
       if (result.todo.pausedAt == nil) != shouldResume { throw FocusLiveActivityControlError.requestFailed }
     } catch {
       if (error as? FocusLiveActivityControlError) == .authenticationRequired {
@@ -389,7 +390,7 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
   }
 
   // 같은 할 일을 다시 시작했거나 앱에서 먼저 상태를 바꾼 경우에는 지연 응답을 폐기한다.
-  private func updateActivity(todo: FocusLiveActivityTodoResponse, ownerScope: String,
+  private func updateActivity(todo: FocusLiveActivityTodoResponse, revision: Int?, ownerScope: String,
                               activityId: String, startedAt: Date) async throws {
     guard
       FocusLiveActivityCredentials.read()?.scopeIdentifier == ownerScope,
@@ -398,6 +399,7 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
           $0.attributes.todoId == todoId && $0.attributes.dateKey == dateKey
       }),
       activity.content.state.startedAt == startedAt,
+      activity.content.state.accepts(revision: revision),
       activity.content.state.isPaused == shouldResume,
       let confirmed = parseDate(todo.startedAt), abs(confirmed.timeIntervalSince(startedAt)) < 0.001
     else { return }
@@ -416,7 +418,8 @@ struct ToggleFocusLiveActivityIntent: LiveActivityIntent {
       pausedElapsedSeconds: elapsedSeconds,
       targetFocusMinutes: todo.targetFocusMinutes,
       deepLink: previousState.deepLink,
-      showTitles: showTitles
+      showTitles: showTitles,
+      revision: revision
     )
 
     await updateActivity(activity, state: state)

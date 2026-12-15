@@ -1325,3 +1325,34 @@ test.describe("생각 초안 지우기", () => {
     expect(calls.filter(call => call.name === "CreateThought")).toHaveLength(0);
   });
 });
+
+test.describe("iOS WebView 크기 조절", () => {
+  test.use({ hasTouch: true, viewport: { width: 402, height: 812 } });
+  test("키보드가 앱 높이를 줄이면 정리 버튼을 WebView 하단에 한 번만 맞춘다", async ({ page }) => {
+    await setup(page, { failCreate: true });
+    await openThinking(page);
+    const editor = page.getByRole("textbox", { name: "생각 입력" });
+    const submit = page.getByRole("button", { name: "정리하기" });
+    await editor.tap();
+    await editor.fill("여행가기");
+    await page.evaluate(() => {
+      document.documentElement.dataset.keyboardResized = "true";
+      window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail: 0 }));
+    });
+    for (const height of [459, 416, 508]) {
+      await page.setViewportSize({ width: 402, height });
+      await expect.poll(() => submit.evaluate(el => el.getBoundingClientRect().bottom)).toBe(height - 10);
+      await expect(editor).toBeFocused();
+      await expect(editor).toBeInViewport({ ratio: 1 });
+    }
+    await submit.tap();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.keyboardResized;
+      window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail: 0 }));
+    });
+    await page.setViewportSize({ width: 402, height: 812 });
+    await expect(editor).toHaveValue("여행가기");
+    await expect.poll(() => page.getByRole("button", { name: "다시 시도" }).evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(760);
+  });
+});

@@ -96,7 +96,7 @@ export default function WebViewScreen() {
   const [authDocument] = useState(() => createAuthDocument(() => webViewRef.current));
   const [canGoBack, setCanGoBack] = useState(false);
   const [isExternalNavigation, setIsExternalNavigation] = useState(false);
-  const webViewContainerRef = useWebViewKeyboardInset(webViewRef, !isExternalNavigation);
+  const { container: webViewContainerRef, inset: keyboardInset } = useWebViewKeyboardInset(webViewRef, !isExternalNavigation);
   const [isPermissionIntroReady, setIsPermissionIntroReady] = useState(false);
   const [isPermissionIntroVisible, setIsPermissionIntroVisible] = useState(false);
   const [isRequestingNotificationPermission, setIsRequestingNotificationPermission] = useState(false);
@@ -259,7 +259,8 @@ export default function WebViewScreen() {
         }
 
         const isPaused = snapshot.isPaused === true ? "paused" : "running";
-        const snapshotKey = `${dateKey}:${todoId}:${isPaused}`;
+        // 잠금 중 일시정지 후 재개하면 표시 상태는 같아도 누적 제외 시간과 버전이 달라진다.
+        const snapshotKey = JSON.stringify([dateKey, todoId, isPaused, snapshot.revision, snapshot.timerStartedAtMs]);
         const now = Date.now();
         const didSnapshotChange = lastFocusLiveActivitySnapshotKeyRef.current !== snapshotKey;
         if (didSnapshotChange) {
@@ -459,10 +460,7 @@ export default function WebViewScreen() {
           3
         )}rem');
         const syncViewportHeight = () => {
-          const nextHeight = Math.max(
-            window.innerHeight || 0,
-            document.documentElement?.clientHeight || 0
-          );
+          const nextHeight = window.innerHeight || root.clientHeight;
           if (nextHeight > 0) {
             root.style.setProperty('--app-viewport-height', nextHeight + 'px');
           }
@@ -940,7 +938,7 @@ export default function WebViewScreen() {
       ) : null}
       <SafeAreaView style={[styles.container, canvas]} edges={["top"]}>
         {styleReady && source && !isCheckingNativeVersion && !showPermissionIntro && !isNativeUpdateRequired ? (
-          <View ref={webViewContainerRef} collapsable={false} style={[styles.webViewContainer, canvas]}>
+          <View ref={webViewContainerRef} collapsable={false} style={[styles.webViewContainer, canvas, { paddingBottom: keyboardInset }]}>
             <WebView
               ref={webViewRef}
               style={[styles.webView, canvas]}

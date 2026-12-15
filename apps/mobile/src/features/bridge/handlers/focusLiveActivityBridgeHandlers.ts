@@ -7,6 +7,7 @@ import {
 export type FocusLiveActivityPayload = {
   todoId?: unknown;
   dateKey?: unknown;
+  revision?: number;
   title?: unknown;
   startedAtMs?: unknown;
   deviationSeconds?: unknown;
@@ -26,7 +27,7 @@ export type FocusLiveActivityBridgeHandlerDeps = {
   syncFlow: (payload: Record<string, unknown>) => Promise<unknown>;
   startFocusLiveActivity: (payload: FocusLiveActivityPayload) => Promise<unknown>;
   updateFocusLiveActivity: (payload: FocusLiveActivityPayload) => Promise<unknown>;
-  endFocusLiveActivity: (payload: Pick<FocusLiveActivityPayload, "todoId" | "dateKey">) => Promise<unknown>;
+  endFocusLiveActivity: (payload: Pick<FocusLiveActivityPayload, "todoId" | "dateKey" | "revision">) => Promise<unknown>;
   ackFocusLiveActivityControlEvent: (payload: FocusLiveActivityControlEventAckPayload) => void;
 };
 
@@ -66,6 +67,7 @@ export async function handleFocusLiveActivityBridgeMessage(
     await deps.endFocusLiveActivity({
       todoId: payload.todoId,
       dateKey: payload.dateKey,
+      ...(payload.revision !== undefined ? { revision: payload.revision } : {}),
     });
     return true;
   }

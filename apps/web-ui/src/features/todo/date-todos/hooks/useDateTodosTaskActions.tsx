@@ -15,6 +15,7 @@ import {
 import type { TaskItem } from "../../types";
 
 type DailyLogWithTodos = {
+  revision?: number;
   todos: Array<{
     id: string;
     content: string;
@@ -82,16 +83,17 @@ export function syncNativeFocusLiveActivityFromLog(
 ) {
   const todo = nextLog?.todos.find((item) => item.id === taskId);
   if (!todo) {
-    endNativeFocusLiveActivity({ dateKey, todoId: taskId });
+    endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
     return;
   }
 
   const payload = buildFocusLiveActivityPayload(dateKey, todo);
   if (!payload) {
-    endNativeFocusLiveActivity({ dateKey, todoId: taskId });
+    endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
     return;
   }
 
+  payload.revision = nextLog?.revision;
   if (updateOnly || payload.isPaused) {
     updateNativeFocusLiveActivity(payload);
     return;
@@ -295,7 +297,7 @@ export function useDateTodosTaskActions({
           if (!isCurrentAuthSession(actionSession)) return;
           cancelNativeTodoNotifications({ dateKey, todoId: taskId });
           applyDailyLog(nextLog);
-          endNativeFocusLiveActivity({ dateKey, todoId: taskId });
+          endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
           const completedTodo = nextLog?.todos.find((todo) => todo.id === taskId);
           const actualFocusSeconds = Math.max(completedTodo?.actualFocusSeconds ?? 0, 0);
           if (actualFocusSeconds === 0) {
@@ -327,13 +329,13 @@ export function useDateTodosTaskActions({
         const nextLog=await resetTodo({dateKey, todoId: taskId});
         if (!isCurrentAuthSession(actionSession)) return false;
         applyDailyLog(nextLog);
-        endNativeFocusLiveActivity({dateKey, todoId: taskId});
+        endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
       } else {
         const nextLog=await completeTodo({dateKey, todoId: taskId});
         if (!isCurrentAuthSession(actionSession)) return false;
         applyDailyLog(nextLog);
         cancelNativeTodoNotifications({dateKey, todoId: taskId});
-        endNativeFocusLiveActivity({dateKey, todoId: taskId});
+        endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
       }
       return true;
     } catch (error) {
@@ -730,7 +732,7 @@ export function useDateTodosTaskActions({
       try {
         const nextLog = await resetTodo({ dateKey, todoId: taskId });
         applyDailyLog(nextLog);
-        endNativeFocusLiveActivity({ dateKey, todoId: taskId });
+        endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
         toast.show({
           type: "positive",
           title: "초기화됨",
@@ -863,7 +865,7 @@ export function useDateTodosTaskActions({
         const nextLog = await deleteTodo({ dateKey, todoId: taskId });
         cancelNativeTodoNotifications({ dateKey, todoId: taskId });
         applyDailyLog(nextLog);
-        endNativeFocusLiveActivity({ dateKey, todoId: taskId });
+        endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
         toast.show({
           type: "positive",
           title: "삭제됨",
@@ -936,7 +938,7 @@ export function useDateTodosTaskActions({
       const nextLog = await deleteTodo({ dateKey, todoId: taskId });
       cancelNativeTodoNotifications({ dateKey, todoId: taskId });
       applyDailyLog(nextLog);
-      endNativeFocusLiveActivity({ dateKey, todoId: taskId });
+      endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
       return true;
     } catch (error) {
       const message = getUserFacingErrorMessage(error, "할일 삭제 중 오류가 발생했어요.");

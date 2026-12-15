@@ -51,6 +51,7 @@ export type NativeTodoViewSyncPayload = {
 };
 
 export type NativeFocusLiveActivityPayload = {
+  revision?: number;
   todoId: string;
   dateKey: string;
   title: string;
@@ -63,6 +64,7 @@ export type NativeFocusLiveActivityPayload = {
 };
 
 export type NativeFocusLiveActivityEndPayload = {
+  revision?: number;
   todoId: string;
   dateKey: string;
 };

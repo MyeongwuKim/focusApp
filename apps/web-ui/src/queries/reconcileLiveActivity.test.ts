@@ -147,9 +147,53 @@ it("복귀 시 이전 revision의 진행 응답이 도착해도 현재 일시정
     expect(queryClient.getQueryData(dailyLogByDateQueryKey(dateKey))).toMatchObject({ revision: 8, todos: [paused] });
     expect(messages).toMatchObject([{
       type: "REST_FOCUS_LIVE_ACTIVITY_UPDATE",
-      payload: { dateKey, todoId: "one", isPaused: true, pausedAtMs: Date.parse(paused.pausedAt) },
+      payload: { dateKey, todoId: "one", revision: 8, isPaused: true, pausedAtMs: Date.parse(paused.pausedAt) },
     }]);
   } finally {
     syncNativeAuthState({ loggedIn: false, token: null, apiOrigin: "http://localhost:4000" });
   }
+});
+
+it("잠금화면 일시정지 전 시작한 실행 조회가 늦게 도착해도 최신 타이머를 받은 뒤 ACK한다", async () => {
+  const running = { dateKey, todoId: "one", paused: false, rest: false, title: "장보기" };
+  const paused = { ...running, paused: true };
+  const changed = { ...log, revision: 8, todos: [{
+    ...log.todos[0], startedAt: "2026-12-13T01:00:00Z", pausedAt: "2026-12-13T01:02:00Z",
+  }] };
+  const delayed = queryClient.fetchQuery({
+    queryKey: dayloExecutionQueryKey, queryFn: async () => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      return { activeFlow: null, activeTimer: running };
+    },
+  }).catch(() => null);
+  server.use(
+    graphql.query("DailyLogByDate", () => HttpResponse.json({ data: { dailyLog: changed } })),
+    graphql.query("DayloExecution", () => HttpResponse.json({ data: { activeFlow: null, activeTimer: paused } })),
+  );
+  await reconcileLiveActivity(dateKey, {
+    dateKey, todoId: "one", ownerId: "owner", action: "pause", revision: 8, id: "pause-8",
+  });
+  await delayed;
+  expect(queryClient.getQueryData(dayloExecutionQueryKey)).toMatchObject({ activeTimer: paused });
+  expect(acks).toEqual(["pause-8"]);
+});
+
+it.each(["missing", "running", "rest"])("일시정지 후 서버 실행 상태가 %s이면 휴식 우선 규칙에 따라 ACK를 판정한다", async state => {
+  const timer = { dateKey, todoId: "one", title: "장보기", paused: true, rest: false };
+  const first = state === "missing" ? null : state === "rest" ? { ...timer, paused: false, todoId: null, rest: true } : { ...timer, paused: false };
+  const changed = { ...log, revision: 8, todos: [{
+    ...log.todos[0], startedAt: "2026-12-13T01:00:00Z", pausedAt: "2026-12-13T01:02:00Z",
+  }] };
+  let reads = 0;
+  server.use(
+    graphql.query("DailyLogByDate", () => HttpResponse.json({ data: { dailyLog: changed } })),
+    graphql.query("DayloExecution", () => HttpResponse.json({ data: { activeFlow: null, activeTimer: reads++ ? timer : first } })),
+  );
+  const pause = { dateKey, todoId: "one", ownerId: "owner", action: "pause", revision: 8, id: "pause-8" };
+  await reconcileLiveActivity(dateKey, pause);
+  if (state !== "rest") {
+    expect(acks).toEqual([]);
+    await reconcileLiveActivity(dateKey, pause);
+  }
+  expect(acks).toEqual(["pause-8"]);
 });
