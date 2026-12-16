@@ -133,7 +133,7 @@ sequenceDiagram
 | 상태 | 동작 |
 | --- | --- |
 | `saved` | 원문 저장 완료. 아직 AI 결과 없음 |
-| `review` | `convertThought(manualPlanning: true)`는 행동 후보를 모두 `action`으로 반환하고 빈 결과도 확인을 기다린다. `confirmThought`는 원문 순으로 날짜(YYYY-MM-DD), later, exclude만 받아 저장된 후보를 확정한다. 새 후보에 구버전 task 값은 허용하지 않는다. 후보가 없으면 빈 배열로 확정한다. AI를 다시 호출하지 않는다. |
+| `review` | `convertThought(manualPlanning: true)`는 직접 쓴 행동을 `action`, 추론한 제안을 `inferred`로 반환하고 빈 결과도 확인을 기다린다. `confirmThought`는 원문 순으로 날짜(YYYY-MM-DD), later, exclude만 받아 저장된 후보를 확정한다. 새 후보에 구버전 task 값은 허용하지 않는다. 후보가 없으면 빈 배열로 확정한다. AI를 다시 호출하지 않는다. |
 | `processing` | 사용자 실행 제한 및 attempt/lease를 확보. 진행 상태 제공 |
 | `committed` | 검증된 생성 결과와 실제 ID·revision이 저장됨. 같은 요청은 기존 receipt 재사용 |
 | `no_tasks` | 확정 후 생성할 항목이 없으면 원문만 또는 원문과 나중에 선택을 보관한다. 빈 페이지는 만들지 않는다. |
@@ -141,6 +141,8 @@ sequenceDiagram
 | `cancelled` | commit 전 취소. 늦은 attempt 응답은 조건부 상태 검사로 폐기 |
 | `undone` | 저장 후 취소된 변환. 원문과 참조/invalidation 기록 유지 |
 
+- 수동 검토용 Structured Outputs에만 필수 불리언 `inferred`를 둔다. 서버는 동일한 인용 범위와 등장 순서 검증을 적용한다. 추론 후보의 관찰 날짜·시각은 일정으로 쓰지 않는다. 저장된 검토 문서는 기존 `classification: action`에 선택 필드 `inferred`를 더하고, GraphQL에서 기존 문자열 필드로 구분해 반환한다. 이전 문서는 추론 여부가 없으면 기존 동작을 유지한다. 구 웹에서는 날짜 없는 일반 구절로 보이므로 자동 등록되지 않는다.
+- 웹은 검토 중 추천의 미선택 상태를 명시적 제외와 구분한다. 확정할 때만 미선택 추천을 원래 순서의 `exclude`로 채우며 별도 생성 요청은 없다.
 - 제출 ID는 클라이언트에서 안정적으로 생성하고 계정별 unique 키와 payload fingerprint를 비교한다. 동일 키에 다른 원문이나 대상이 들어오면 충돌로 처리한다. 단순 UI 버튼 잠금만으로 중복 실행을 방지하지 않는다.
 - 상태 조회와 실행 claim은 분리한다. 프로세스 중단 시 만료된 lease를 검증해 회수하되 이전 attempt가 늦게 도착해도 새 attempt를 덮어쓰지 않는다. 상태·attempt 확인과 결과 commit은 원자적인 조건으로 중재한다. 응답이 유실됐을 때는 먼저 상태/receipt를 조회하고 임의로 새 record를 만들지 않는다.
 - 서버 측 멱등성은 데이터 중복 저장을 막을 수 있지만 네트워크 타임아웃 시 외부 제공사가 실제 요청을 처리했는지 항상 알 수 있는 것은 아니다. 확정 결과나 검증된 계획은 재사용하고, 불명확한 외부 호출을 무한 반복하거나 비용 중복이 절대 없다고 가정하지 않는다. 명시적인 제한 정책과 측정이 필요하다.

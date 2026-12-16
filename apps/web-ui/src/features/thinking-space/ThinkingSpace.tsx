@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { LuSparkles } from "react-icons/lu";
 import { FiArrowLeft, FiX } from "react-icons/fi";
 import type { ThoughtChoice, ThoughtRecord } from "../../api/thoughtApi";
 import { reconcileThoughtQueries } from "../../queries/thought/queries";
@@ -12,6 +13,7 @@ import { isAiFailure, useThinkingDraft } from "./useThinkingDraft";
 import { ThinkingSheet } from "./ThinkingSheet";
 import { ManualTaskEditor } from "./ManualTaskEditor";
 import { AnimatedExample } from "./AnimatedExample";
+import { InferredSuggestions } from "./InferredSuggestions";
 import { PlanningControls } from "./PlanningControls";
 import { exceedsDateLimit, planLabel } from "./thoughtPlanning";
 import { OrganizeButton } from "./OrganizeButton";
@@ -30,7 +32,7 @@ function formatTargetDate(dateKey: string) {
 type ReviewControls = {
   choices: (ThoughtChoice | null)[];
   active: number | null;
-  onOpen: (index: number) => void;
+  onOpen: (index: number, trigger: HTMLButtonElement) => void;
   isBusy: boolean;
 };
 
@@ -53,19 +55,24 @@ function SourceMirror({ record, mirrorRef, controls, editorRef }: {
     const phrase = text.slice(result.start, result.end);
     const choice = controls?.choices[index];
     if (controls && choice !== undefined) {
+      const inferred = result.classification === "inferred";
+      if (inferred && choice === "exclude") {
+        pieces.push(<span key={`plain-excluded-${index}`}>{phrase}</span>);
+        cursor = result.end;
+        continue;
+      }
+      const pending = inferred && choice === null;
       const label = planLabel(choice);
-      const kind = choice === null ? "unassigned" : choice === "later" || choice === "exclude" ? choice : "date";
+      const kind = pending ? "inferred" : choice === null ? "unassigned" : choice === "later" || choice === "exclude" ? choice : "date";
       // 원문 범위와 인덱스를 유지하면서 문장부호만 같은 줄에 배치한다.
       const trailing = text.slice(result.end, segments[position + 1]?.result.start).match(/^[.,!?。！？]/u)?.[0];
       pieces.push(
         <span key={`choice-${index}`} className={trailing ? "daylo-thought-phrase" : undefined}>
-          <button type="button" data-choice={kind} data-label={label}
+          <button type="button" data-choice={kind} data-label={label} data-inferred={inferred || undefined}
             data-source-index={index} disabled={controls.isBusy} aria-expanded={controls.active === index}
-            aria-label={`${phrase}, 현재 ${label || "선택 필요"}. 날짜 또는 보관 방법 선택`}
-            onClick={() => {
-              controls.onOpen(index);
-              requestDayloHaptic("selection");
-            }}>
+            aria-label={`${phrase}, 현재 ${label || (pending ? "AI 추천, 선택 안 함" : "선택 필요")}. 날짜 또는 보관 방법 선택`}
+            onClick={event => controls.onOpen(index, event.currentTarget)}>
+            {inferred && <span className="daylo-inferred-icon" aria-hidden="true"><LuSparkles /></span>}
             <mark>{phrase}</mark>
           </button>{trailing}
         </span>
@@ -169,15 +176,35 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
     }
   }, [state.record?.state]);
   const review = state.record?.state === "review" ? state.record : null;
+  // 보관된 검토 화면을 다시 열 때는 최초 추론 모션을 재생하지 않는다.
+  const [restoredRecordId] = useState(state.draft.recordId);
   const [editingPhrase, setEditingPhrase] = useState<number | null>(null);
   const active = review && !state.isBusy ? editingPhrase : null;
-  const remaining = state.choices.filter(choice => choice === null).length;
-  const tooManyDates = exceedsDateLimit(state.choices);
-  const closePicker = () => {
-    setEditingPhrase(null);
-    mirrorRef.current?.querySelector<HTMLButtonElement>(`[data-source-index="${active}"]`)?.focus();
+  const pickerTrigger = useRef<HTMLButtonElement | null>(null);
+  const remaining = state.choices.filter((choice, index) =>
+    choice === null && review?.results[index]?.classification !== "inferred").length;
+  const openPicker = (index: number, trigger: HTMLButtonElement) => {
+    pickerTrigger.current = trigger;
+    setEditingPhrase(index === active ? null : index);
+    requestDayloHaptic("selection");
   };
-  const allExcluded = state.choices.every(choice => choice === "exclude");
+  // 원문과 추천 목록이 각각 스크롤되어도 같은 제안이 보이도록 한다.
+  useLayoutEffect(() => {
+    if (active === null || review?.results[active]?.classification !== "inferred") return;
+    const space = mirrorRef.current?.closest(".daylo-thinking-space");
+    space?.querySelector(`[data-source-index="${active}"]`)?.scrollIntoView({block:"nearest"});
+    space?.querySelector(`[data-suggestion-index="${active}"]`)?.scrollIntoView({block:"nearest"});
+  }, [active, review]);
+  const tooManyDates = exceedsDateLimit(state.choices);
+  const closePicker = (choice?: ThoughtChoice) => {
+    setEditingPhrase(null);
+    // 제외하면 원문 버튼이 사라지므로 추천 행으로 포커스를 돌린다.
+    const trigger = choice === "exclude" && active !== null && review?.results[active]?.classification === "inferred"
+      ? mirrorRef.current?.closest(".daylo-thinking-space")?.querySelector<HTMLButtonElement>(`[data-suggestion-index="${active}"]`)
+      : pickerTrigger.current;
+    trigger?.focus();
+  };
+  const allExcluded = state.choices.every(choice => choice === "exclude" || choice === null) && remaining === 0;
   const mirrored = flowRecord ?? review;
   // 확인할 첫 구절로 이동한다. 확정 후 Flow는 검토하던 스크롤 위치에서 시작한다.
   useLayoutEffect(() => {
@@ -234,7 +261,7 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
     ) : null;
   return (
     <ThinkingSheet action={draftAction}>
-    <section className="daylo-thinking-space" onKeyDown={event => {
+    <section className="daylo-thinking-space" data-restored={review?.id === restoredRecordId || undefined} onKeyDown={event => {
       if (active !== null && event.key === "Escape") {
         event.stopPropagation();
         event.preventDefault();
@@ -263,9 +290,11 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
         {!editing && !state.draft.sourceText && !state.isBusy && <AnimatedExample />}
         {mirrored && <SourceMirror record={mirrored} mirrorRef={mirrorRef} editorRef={editorRef} controls={review ? {
           choices: state.choices, isBusy: state.isBusy, active,
-          onOpen: index => setEditingPhrase(index === active ? null : index),
+          onOpen: openPicker,
         } : undefined}/>}
       </div>
+      {review && <InferredSuggestions results={review.results} choices={state.choices}
+        active={active} disabled={state.isBusy} onOpen={openPicker} />}
       <div className="daylo-thought-footer">
         {tooLong && <p className="daylo-thought-feedback is-error" role="alert">한 번에 {MAX_LENGTH.toLocaleString("ko-KR")}자까지 정리할 수 있어요. 작성한 내용은 그대로 유지되니 나누어 정리해 주세요.</p>}
         {state.feedback && <div className={"daylo-thought-feedback"+(state.feedback.error?" is-error":"")} role={state.feedback.error?"alert":"status"}>{state.feedback.message}</div>}
@@ -276,11 +305,12 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
             <PlanningControls key={active} choice={state.choices[active]} onSelect={choice => {
               state.selectChoice(active, choice);
               requestDayloHaptic("selection");
-              closePicker();
+              closePicker(choice);
             }}/>
           </> : <p className="daylo-thought-privacy" id="daylo-thought-review" role="status">
             {tooManyDates ? "한 번에 최대 15개 날짜로 나눌 수 있어요."
               : remaining ? <>강조한 구절을 눌러 정해 주세요 · <strong>선택 필요 {remaining}개</strong></>
+              : allExcluded && state.choices.includes(null) ? "선택하지 않은 추천은 추가되지 않아요."
               : review.results.length ? "강조한 구절을 누르면 선택을 바꿀 수 있어요."
               : "할 일을 찾지 못했어요. 원문만 남길 수 있어요."}
           </p>}

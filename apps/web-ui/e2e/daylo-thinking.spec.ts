@@ -10,6 +10,9 @@ const parisTitle = "파리 여행 가기";
 const firstStep = "파리 항공권 가격 알아보기";
 const planSource = "집에가서 밥먹고 내일 포트폴리오 만들어야지. 파리 여행가야지.";
 const mixedSource = "집에 가서 밥 먹고 빨래해야지. 그리고 파리 여행도 가야겠다. 요즘 좀 피곤하네.";
+const inferredSource = "도서 검색 결과 레이아웃 스크롤되어서 어색함";
+const inferredTitle = "도서 검색 결과 레이아웃의 스크롤 동작 개선하기";
+const mixedInference = `장보기. ${inferredSource}. 내일 운동해야지.`;
 const legacyText = "이전에 남긴 메모";
 const todayDate = new Date();
 function dateKey(date: Date) {
@@ -92,6 +95,14 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
       const start = record.sourceText.indexOf(phrase);
       return { title, start, end: start + phrase.length, dateKey: explicitDate ?? today, explicitDate, pageId: "page-a", todoId, status: "created" };
     };
+    if (record.sourceText === mixedInference || record.sourceText === inferredSource) {
+      const suggestion = { ...candidate(inferredSource, inferredTitle, "thought-scroll"), classification: "inferred" as const };
+      return record.sourceText === inferredSource ? [suggestion] : [
+        candidate("장보기", "장보기", "thought-shop"),
+        suggestion,
+        candidate("내일 운동해야지", "운동하기", "thought-exercise", tomorrow),
+      ];
+    }
     if (record.sourceText === planSource) return [
       candidate("밥먹고", "밥 먹기", "thought-meal"),
       candidate("내일 포트폴리오 만들어야지", "포트폴리오 만들기", "thought-portfolio", tomorrow),
@@ -213,7 +224,7 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
       const reviewEmpty = variables?.reviewEmpty === true || /reviewEmpty:\s*true/.test(query);
       if (!candidates.length && !reviewEmpty) return send({ convertThought: commit(record, []) });
       const review: ThoughtRecord = { ...record, state: "review", errorCode: null, results: candidates.map(r =>
-        ({ ...r, classification: "action", explicitDate: r.explicitDate ?? null, pageId: null, todoId: null, status: "proposed" })) };
+        ({ ...r, classification: r.classification ?? "action", explicitDate: r.explicitDate ?? null, pageId: null, todoId: null, status: "proposed" })) };
       records.set(id, review);
       return send({ convertThought: review });
     }
@@ -1380,5 +1391,102 @@ test.describe("iOS WebView 크기 조절", () => {
     });
     await page.setViewportSize({ width: 402, height: 812 });
     await expect(page.locator(".app-root")).toHaveCSS("height", "812px");
+  });
+});
+
+test.describe("추론한 할 일", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  async function openReview(page: Page, text: string) {
+    const fixture = await setup(page);
+    await openThinking(page);
+    await page.getByRole("textbox", { name: "생각 입력" }).fill(text);
+    await page.getByRole("button", { name: "정리하기" }).tap();
+    const source = page.getByRole("group", { name: "강조한 구절" });
+    const suggestions = page.getByRole("region", { name: "이런 할 일도 있을까요?" });
+    await expect(source).toHaveText(text);
+    const row = suggestions.getByRole("button", { name: new RegExp(inferredTitle) });
+    await expect(row).toHaveAccessibleName(/현재 선택 안 함/);
+    const phrase = source.locator('[data-choice="inferred"]');
+    await expect(phrase).toHaveText(inferredSource);
+    await expect(phrase).toHaveAccessibleName(/AI 추천, 선택 안 함/);
+    return { fixture, source, row, phrase };
+  }
+
+  test("명시한 행동만 필수로 배치하고 건너뛴 추천은 원래 순서대로 제외한다", async ({ page }, info) => {
+    const { fixture, row } = await openReview(page, mixedInference);
+    const confirm = page.getByRole("button", { name: "이대로 정리하기" });
+    await expect(confirm).toBeDisabled();
+    await expect(page.getByRole("dialog").getByRole("status")).toContainText("선택 필요 1개");
+    await expect(row).toHaveAttribute("data-suggestion-index", "1");
+    await assign(page, 0, "오늘");
+    await expect(phrases(page).last()).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeEnabled();
+    expect(fixture.calls.some(c => c.name === "ConfirmThought")).toBe(false);
+    await screenshot(page, info, "plan-inferred-mixed");
+    await confirm.tap();
+    await expect(page.locator('[data-daylo-todo-id="thought-shop"]')).toBeVisible();
+    expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: [today, "exclude", tomorrow] }]);
+    expect(fixture.records.get("record-1")?.results.map(item => item.title)).toEqual(["장보기", "운동하기"]);
+    await evidence(info, fixture);
+  });
+
+  test("추천만 있을 때 선택하지 않으면 원문만 저장한다", async ({ page }, info) => {
+    const { fixture, phrase } = await openReview(page, inferredSource);
+    const motion = await phrase.evaluate(el => [...el.querySelectorAll("svg,mark")].map(node => {
+      const style = getComputedStyle(node);
+      return { animated: style.animationName !== "none", iterations: style.animationIterationCount };
+    }));
+    expect(motion).toEqual([{ animated: true, iterations: "1" }, { animated: true, iterations: "1" }]);
+    const save = page.getByRole("button", { name: "원문만 저장" });
+    await expect(save).toBeEnabled();
+    await expect(page.getByRole("dialog").getByRole("status")).toContainText("선택하지 않은 추천은 추가되지 않아요.");
+    await screenshot(page, info, "plan-inferred-only");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "메뉴 열기" }).tap();
+    await page.getByRole("button", { name: "Thinking Space", exact: true }).tap();
+    await expect(phrase).toBeVisible();
+    await expect(phrase.locator("mark")).toHaveCSS("animation-name", "none");
+    await expect(phrase.locator("svg")).toHaveCSS("animation-name", "none");
+    await save.tap();
+    await expect(page.getByText("활동 기록에 원문만 저장했어요.")).toBeVisible();
+    expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: ["exclude"] }]);
+    expect(fixture.records.get("record-1")).toMatchObject({ sourceText: inferredSource, results: [] });
+    await evidence(info, fixture);
+  });
+
+  test("좁은 화면에서 원문과 추천이 같은 배치를 열고 제외 후에도 다시 선택할 수 있다", async ({ page }, info) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { fixture, source, row, phrase } = await openReview(page, inferredSource);
+    const picker = page.getByRole("group", { name: "할 일 배치" });
+    expect(await source.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await phrase.evaluate(el => [...el.querySelectorAll("svg,mark")].map(node =>
+      getComputedStyle(node).animationName))).toEqual(["none", "none"]);
+    expect(await phrase.evaluate(el => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight))).toBe(true);
+    await phrase.tap();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    await expect(picker.getByRole("button", { name: "오늘" })).toBeFocused();
+    await screenshot(page, info, "plan-inferred-narrow");
+    await picker.getByRole("button", { name: "제외" }).tap();
+    await expect(source).toHaveText(inferredSource);
+    await expect(source.getByRole("button")).toHaveCount(0);
+    await expect(row).toHaveAccessibleName(/현재 제외/);
+    await expect(row).toBeFocused();
+    await row.tap();
+    await picker.getByRole("button", { name: "나중에" }).tap();
+    const restored = source.locator("[data-source-index='0']");
+    await expect(restored).toHaveAttribute("data-label", "나중에");
+    await row.tap();
+    await expect(restored).toHaveAttribute("aria-expanded", "true");
+    await picker.getByRole("button", { name: "오늘" }).tap();
+    await expect(restored).toHaveAttribute("data-label", "오늘");
+    await expect(row).toHaveAccessibleName(/현재 오늘/);
+    await screenshot(page, info, "plan-inferred-selected");
+    await page.getByRole("button", { name: "이대로 정리하기" }).tap();
+    await expect(page.locator('[data-daylo-todo-id="thought-scroll"]')).toContainText(inferredTitle);
+    expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: [today] }]);
+    expect(fixture.calls.filter(c => c.name === "ConvertThought")).toHaveLength(1);
+    await evidence(info, fixture);
   });
 });

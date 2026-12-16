@@ -1,15 +1,18 @@
 // 명시적 --live 실행에서만 합성 일기를 전송한다. 원문, 모델 응답 및 인증 정보는 출력하지 않는다.
 import { readFileSync } from "node:fs";
 import { extractThought } from "../../src/modules/thought/thought-extraction.ts";
-import { cases } from "./cases.mjs";
+import { cases, planningCases } from "./cases.mjs";
 import { score } from "./score.mjs";
 
 const original = JSON.parse(readFileSync(new URL("./baseline.json", import.meta.url))).join(" ");
-const models = ["gpt-6-luna", "gpt-4.1-mini"];
+
 const versions = ["baseline", "current"];
 const [flag, version, ...ids] = process.argv.slice(2);
-if (flag !== "--live" || !process.env.OPENAI_API_KEY || (version && !versions.includes(version)) ||
-    ids.some(id => !cases.some(c => c.id === id))) throw Error("Use --live [baseline|current] [case IDs] with OPENAI_API_KEY");
+const manualPlanning = version === "planning";
+const samples = manualPlanning ? planningCases : cases;
+const models = manualPlanning ? [process.env.OPENAI_THOUGHT_MODEL || "gpt-6-luna"] : ["gpt-6-luna", "gpt-4.1-mini"];
+if (models.some(model => !model) || flag !== "--live" || !process.env.OPENAI_API_KEY || (version && !manualPlanning && !versions.includes(version)) ||
+    ids.some(id => !samples.some(c => c.id === id))) throw Error("Use --live [baseline|current|planning] [case IDs] with OPENAI_API_KEY");
 
 async function run(model, variant, sample) {
   const record = { model, variant, id: sample.id };
@@ -33,7 +36,7 @@ async function run(model, variant, sample) {
     return response;
   };
   try {
-    const items = await extractThought(sample.context, { model, apiKey: process.env.OPENAI_API_KEY, fetcher });
+    const items = await extractThought(sample.context, { manualPlanning, model, apiKey: process.env.OPENAI_API_KEY, fetcher });
     record.accepted = items.length;
     const local = new Intl.DateTimeFormat("en-GB", {
       hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: sample.context.timezone,
@@ -43,7 +46,8 @@ async function run(model, variant, sample) {
       let sourceOccurrence = 1;
       for (let pos = sample.context.sourceText.indexOf(sourceText); pos >= 0 && pos < item.start;
            pos = sample.context.sourceText.indexOf(sourceText, pos + 1)) sourceOccurrence++;
-      return { title: item.title, sourceText, sourceOccurrence, explicitDate: item.dateKey,
+      return { title: item.title, sourceText, sourceOccurrence, inferred: item.inferred,
+        explicitDate: manualPlanning ? item.explicitDate : item.dateKey,
         explicitTime: item.scheduledStartAt ? local.format(item.scheduledStartAt) : null };
     });
     record.validated = score(sample, mapped);
@@ -57,7 +61,7 @@ async function run(model, variant, sample) {
 }
 
 const stopped = new Set();
-for (const sample of cases.filter(c => !ids.length || ids.includes(c.id))) {
+for (const sample of samples.filter(c => !ids.length || ids.includes(c.id))) {
   for (const variant of version ? [version] : versions) {
     await Promise.all(models.filter(m => !stopped.has(m)).map(async model => {
       const row = await run(model, variant, sample);

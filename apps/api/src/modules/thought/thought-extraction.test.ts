@@ -22,7 +22,7 @@ describe("Thought extraction", () => {
       "포트폴리오 만들기", "이직 준비하기", "여행 준비하기", "집 전체 대청소하기", "앱 리뉴얼하기"];
     const sourceText = titles.join(". ");
     const fetcher = provider(titles.map((title, index) => item(title, title, {
-      ...("classify" in options ? { classification: "task" } : {}), suggestBreakdown: index >= 6,
+      ...("classify" in options ? { classification: "task" } : "manualPlanning" in options ? { inferred: false } : {}), suggestBreakdown: index >= 6,
     })));
     const result = await extractThought({ ...context, sourceText }, { ...options, model: "test-model", apiKey: "fixture", fetcher });
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -400,13 +400,93 @@ describe("Thinking Space 분류 요청", () => {
 describe("Thinking Space 사용자 일정 선택", () => {
   const options = { apiKey: "fixture", model: "test-model", manualPlanning: true };
 
+  const action = (text: string, title: string, extra = {}) => ({ ...item(text, title, extra), inferred: false });
+
+  it("명시된 행동과 문제에서 추론한 후보를 한 번에 구별하고 근거 구절만 인용한다", async () => {
+    const issue = "도서 검색 결과 레이아웃 스크롤 되어서 어색함";
+    const sourceText = "내일 운동해야지. " + issue + ". 냉장고에 먹을 게 없네. 오늘은 피곤하다.";
+    const fetcher = provider([
+      action("내일 운동해야지", "운동하기", { dateEvidence: "내일", explicitDate: "2026-12-12" }),
+      item(issue, "도서 검색 결과 레이아웃 스크롤 동작 개선하기", { inferred: true }),
+      item("냉장고에 먹을 게 없네", "장보기", { inferred: true }),
+    ]);
+    const rows = await extractThought({ ...context, sourceText }, { ...options, fetcher });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(rows.map(row => [sourceText.slice(row.start, row.end), row.inferred, row.explicitDate])).toEqual([
+      ["내일 운동해야지", false, "2026-12-12"], [issue, true, null], ["냉장고에 먹을 게 없네", true, null],
+    ]);
+  });
+
+  it("불편을 재현하는 조건은 실행 약속으로 보지 않고 추천을 유지한다", async () => {
+    const sourceText = "목록을 스크롤하면 표지가 겹침";
+    const fetcher = provider([item(sourceText, "목록 스크롤 시 표지 겹침 개선하기", { inferred: true })]);
+    const rows = await extractThought({ ...context, sourceText }, { ...options, fetcher });
+    expect(rows).toMatchObject([{ inferred: true, start: 0, end: sourceText.length, scheduledStartAt: null }]);
+  });
+
+  it.each([undefined, null, "false", 1])("추론 여부가 불명확하면 자동으로 일반 후보가 되지 않는다 (%s)", async inferred => {
+    const fetcher = provider([item("밥 먹고", "밥 먹기", { inferred })]);
+    await expect(extractThought(context, { ...options, fetcher })).rejects.toThrow("INVALID_EXTRACTION");
+  });
+
+  it.each([false, true])("기존 추출 경로는 inferred 응답을 받지 않는다 (classify=%s)", async classify => {
+    const fetcher = provider([item("밥 먹고", "밥 먹기", { inferred: true, ...(classify ? { classification: "task" } : {}) })]);
+    await expect(extractThought(context, { ...options, manualPlanning: false, classify, fetcher }))
+      .rejects.toThrow("INVALID_EXTRACTION");
+    const request = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    expect(request.text.format.schema.properties.items.items.properties).not.toHaveProperty("inferred");
+  });
+
+  it("문제 발생 날짜와 시각을 실행 일정으로 쓰지 않으며 거짓 근거도 거절한다", async () => {
+    const sourceText = "내일 오후 3시 회의 자료 없음";
+    const row = item(sourceText, "회의 자료 준비하기", {
+      inferred: true, dateEvidence: "내일", explicitDate: "2026-12-12", timeEvidence: "오후 3시", explicitTime: "15:00",
+    });
+    const rows = await extractThought({ ...context, sourceText }, { ...options, fetcher: provider([row]) });
+    expect(rows).toMatchObject([{ inferred: true, classification: "action", explicitDate: null,
+      explicitTime: null, scheduledStartAt: null, dateKey: context.targetDateKey }]);
+    await expect(extractThought({ ...context, sourceText }, {
+      ...options, fetcher: provider([{ ...row, dateEvidence: "모레" }]),
+    })).rejects.toThrow("INVALID_EXTRACTION");
+  });
+
+  it("같은 행동을 직접 적었다면 추론보다 우선하며 다른 행동과 원문 순서를 유지한다", async () => {
+    const sourceText = "냉장고가 비었다. 책 읽기. 내일 장보기. 식재료 부족.";
+    const fetcher = provider([
+      item("냉장고가 비었다", "장보기", { inferred: true }),
+      action("책 읽기", "책 읽기"),
+      action("내일 장보기", "장보기", { dateEvidence: "내일", explicitDate: "2026-12-12" }),
+      item("식재료 부족", "장보기", { inferred: true }),
+    ]);
+    const rows = await extractThought({ ...context, sourceText }, { ...options, fetcher });
+    expect(rows.map(row => sourceText.slice(row.start, row.end))).toEqual(["책 읽기", "내일 장보기"]);
+  });
+
+  it.each([
+    ["표지 겹침 수정하기", 1],
+    ["다른 목록 표지 겹침 수정하기", 2],
+    ["표지 겹침 원인 조사하기", 2],
+    ["목록 속도 개선하기", 2],
+  ] as const)("바로 이어지는 명시 행동만 같은 개선 제안보다 우선한다 (%s)", async (title, count) => {
+    const issue = "독서 목록을 스크롤하면 표지가 겹침";
+    const stated = title.replace(/하기$/, "해야지");
+    const sourceText = issue + ". " + stated;
+    const fetcher = provider([
+      item(issue, "독서 목록 스크롤 시 표지 겹침 개선하기", { inferred: true }),
+      action(stated, title),
+    ]);
+    const rows = await extractThought({ ...context, sourceText }, { ...options, fetcher });
+    expect(rows).toHaveLength(count);
+    expect(rows.at(-1)).toMatchObject({ title, inferred: false, start: sourceText.indexOf(stated) });
+  });
+
   it("원문에 날짜가 16개라도 사용자가 제외하거나 보관할 후보를 먼저 확인한다", async () => {
     const dates = Array.from({ length: 16 }, (_, i) => String(i + 1) + "일 뒤");
     const sourceText = dates.map(date => date + " 산책").join(". ");
     const rows = dates.map((dateEvidence, i) => item(dateEvidence + " 산책", "산책하기", {
       dateEvidence, explicitDate: "2026-12-" + String(12 + i),
     }));
-    await expect(extractThought({ ...context, sourceText }, { ...options, fetcher: provider(rows) }))
+    await expect(extractThought({ ...context, sourceText }, { ...options, fetcher: provider(rows.map(row => ({ ...row, inferred: false }))) }))
       .resolves.toHaveLength(16);
     await expect(extractThought({ ...context, sourceText }, { ...options, manualPlanning: false, fetcher: provider(rows) }))
       .rejects.toThrow("INVALID_EXTRACTION");
@@ -415,8 +495,8 @@ describe("Thinking Space 사용자 일정 선택", () => {
   it("날짜 변경에 필요한 현지 시각만 보존하며 조건에 붙은 시각은 제외한다", async () => {
     const sourceText = "오후 3시 회의하기. 시간이 나면 내일 오전 9시 산책하기.";
     const fetcher = provider([
-      item("오후 3시 회의하기", "회의하기", { timeEvidence: "오후 3시", explicitTime: "15:00" }),
-      item("시간이 나면 내일 오전 9시 산책하기", "시간이 나면 산책하기", {
+      action("오후 3시 회의하기", "회의하기", { timeEvidence: "오후 3시", explicitTime: "15:00" }),
+      action("시간이 나면 내일 오전 9시 산책하기", "시간이 나면 산책하기", {
         dateEvidence: "내일", explicitDate: "2026-12-12", timeEvidence: "오전 9시", explicitTime: "09:00",
       }),
     ]);
@@ -425,16 +505,16 @@ describe("Thinking Space 사용자 일정 선택", () => {
   });
 
   it("모델이 직접 분류한 응답은 수동 일정 선택에 허용하지 않는다", async () => {
-    const fetcher = provider([item("밥 먹고", "밥 먹기", { classification: "task" })]);
+    const fetcher = provider([action("밥 먹고", "밥 먹기", { classification: "task" })]);
     await expect(extractThought(context, { ...options, fetcher })).rejects.toThrow("INVALID_EXTRACTION");
   });
 
   it("명시한 날짜가 화면 날짜와 같아도 날짜 없는 동일 행동과 섞지 않는다", async () => {
     const sourceText = "책 읽고 오늘 책 읽기. 책 읽기.";
     const fetcher = provider([
-      item("책 읽고", "책 읽기"),
-      item("오늘 책 읽기", "책 읽기", { dateEvidence: "오늘", explicitDate: context.recordedDateKey }),
-      item("책 읽기", "책 읽기", { sourceOccurrence: 2 }),
+      action("책 읽고", "책 읽기"),
+      action("오늘 책 읽기", "책 읽기", { dateEvidence: "오늘", explicitDate: context.recordedDateKey }),
+      action("책 읽기", "책 읽기", { sourceOccurrence: 2 }),
     ]);
     const result = await extractThought({ ...context, sourceText }, { ...options, fetcher });
     expect(result.map(row => row.explicitDate)).toEqual([null, "2026-12-11"]);
@@ -443,9 +523,9 @@ describe("Thinking Space 사용자 일정 선택", () => {
   it("명시된 날짜만 제공하고 일상 행동과 장기 목표 모두 같은 후보로 다룬다", async () => {
     const sourceText = "집에가서 밥먹고 내일 포트폴리오 만들어야지. 파리 여행가야지. 오늘은 피곤해.";
     const fetcher = provider([
-      item("밥먹고", "밥 먹기"),
-      item("내일 포트폴리오 만들어야지", "포트폴리오 만들기", { dateEvidence: "내일", explicitDate: "2026-12-12" }),
-      item("파리 여행가야지", "파리 여행 가기"),
+      action("밥먹고", "밥 먹기"),
+      action("내일 포트폴리오 만들어야지", "포트폴리오 만들기", { dateEvidence: "내일", explicitDate: "2026-12-12" }),
+      action("파리 여행가야지", "파리 여행 가기"),
     ]);
     const result = await extractThought({ ...context, sourceText, targetDateKey: "2026-12-20" }, {
       ...options, classify: true, fetcher,
@@ -457,7 +537,9 @@ describe("Thinking Space 사용자 일정 선택", () => {
     ]);
     const request = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
     const row = request.text.format.schema.properties.items.items;
-    expect(row.required).toHaveLength(8);
+    expect(row.required).toHaveLength(9);
+    expect(row.required).toContain("inferred");
+    expect(row.properties.inferred).toEqual({ type: "boolean" });
     expect(row.required).toContain("suggestBreakdown");
     expect(row.properties).not.toHaveProperty("classification");
     expect(request.input[0].content).not.toMatch(/set classification|skip .*hopes/i);

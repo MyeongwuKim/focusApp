@@ -12,7 +12,7 @@ export type ThoughtResult = {
   pageId: string | null;
   todoId: string | null;
   explicitDate?: string | null;
-  classification?: "action" | "task" | "later" | "uncertain" | null;
+  classification?: "action" | "inferred" | "task" | "later" | "uncertain" | null;
   status: "created" | "later" | "proposed" | "duplicate" | "undone";
 };
 export type ThoughtRecord = {

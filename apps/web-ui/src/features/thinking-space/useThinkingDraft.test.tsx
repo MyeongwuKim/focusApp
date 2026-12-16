@@ -476,3 +476,39 @@ it("15개를 초과한 서로 다른 날짜는 확정하지 않고 사용자가 
   await act(() => hook.result.current.confirm());
   expect(fixture.requests).toEqual(["confirm:" + recordId]);
 });
+
+it("추론은 명시일이 와도 자동 배정하지 않고 미선택한 후보만 원래 순서대로 제외한다", async () => {
+  correctionFixture();
+  const hook = mount();
+  const source = "냉장고가 비었네. 책 읽기. 로그인 버튼이 안 눌림";
+  act(() => hook.result.current.edit(source));
+  const review: ThoughtRecord = {
+    ...buildRecord({ ...hook.result.current.draft, mode: "current" }, "review"),
+    results: ["냉장고가 비었네", "책 읽기", "로그인 버튼이 안 눌림"].map((phrase, index) => ({
+      start: source.indexOf(phrase), end: source.indexOf(phrase) + phrase.length,
+      title: ["장보기", "책 읽기", "로그인 버튼 동작 점검하기"][index],
+      classification: index === 1 ? "action" : "inferred", explicitDate: index === 0 ? dateKey : null,
+      status: "proposed", pageId: null, todoId: null, dateKey,
+    })),
+  };
+  const received: unknown[] = [];
+  server.use(
+    graphql.mutation("ConvertThought", () => HttpResponse.json({ data: { convertThought: review } })),
+    graphql.query("ThoughtConversionStatus", () => HttpResponse.json({ data: { thoughtConversionStatus: review } })),
+    graphql.mutation("ConfirmThought", ({ variables }) => {
+      received.push(variables.choices);
+      return HttpResponse.json({ data: { confirmThought: { ...review, state: "committed", results: [] } } });
+    }),
+  );
+  await act(() => hook.result.current.submit("current"));
+  expect(hook.result.current.choices).toEqual([null, null, null]);
+  act(() => hook.result.current.selectChoice(2, "later"));
+  await act(() => hook.result.current.confirm());
+  expect(received).toEqual([]);
+  act(() => hook.result.current.selectChoice(1, dateKey));
+  hook.unmount();
+  const restored = mount();
+  await waitFor(() => expect(restored.result.current.choices).toEqual([null, dateKey, "later"]));
+  await act(() => restored.result.current.confirm());
+  expect(received).toEqual([["exclude", dateKey, "later"]]);
+});

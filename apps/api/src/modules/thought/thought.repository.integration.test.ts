@@ -55,6 +55,32 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     return { id, text, first: text.indexOf(phrases[1]), second: text.indexOf(phrases[2]) };
   }
 
+  it.each(["exclude", "later", "2026-12-12"])("추론한 행동은 검토만으로 추가되지 않고 선택 %s에만 반영된다", async choice => {
+    const auth = await owner();
+    const sourceText = "도서 검색 스크롤이 어색함";
+    const title = "도서 검색 스크롤 동작 개선하기";
+    const { id } = await repo.create(auth, input(sourceText));
+    const service = new ThoughtService(repo, async () => [{
+      title, start: 0, end: sourceText.length, classification: "action", inferred: true,
+      dateKey: day, explicitDate: null, explicitTime: null, scheduledStartAt: null,
+    }]);
+    const review = await service.convert(auth, id, true, true, true);
+    expect(review.result).toMatchObject({ proposals: [{ classification: "action", inferred: true }] });
+    expect(recordView(review)).toMatchObject({ state: "review", sourceText,
+      results: [{ title, classification: "inferred", status: "proposed", explicitDate: null }] });
+    expect((await repo.confirm(auth, id)).state).toBe("review");
+    await expect(repo.confirm(auth, id, ["task"])).rejects.toThrow("INVALID_THOUGHT");
+    expect(await prisma.dailyLog.count({ where: { userId: auth.userId } })).toBe(0);
+
+    const saved = recordView(await repo.confirm(auth, id, [choice]));
+    expect(saved.sourceText).toBe(sourceText);
+    if (choice === "exclude") expect(saved.results).toEqual([]);
+    else expect(saved.results).toMatchObject([{ title, status: choice === "later" ? "later" : "created" }]);
+    expect(saved.affectedDates).toEqual(choice === nextDay ? [nextDay] : []);
+    expect(recordView(await repo.confirm(auth, id, [day]))).toEqual(saved);
+    expect(await prisma.dailyLog.count({ where: { userId: auth.userId } })).toBe(choice === nextDay ? 1 : 0);
+  });
+
   it("나중에만 조회하고 동시에 두 번 옮겨도 한 번만 생성하며 기존 Flow 취소와 분리한다", async () => {
     const auth = await owner();
     const other = await owner();

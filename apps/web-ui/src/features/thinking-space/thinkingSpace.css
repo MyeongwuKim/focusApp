@@ -143,3 +143,86 @@ body:has(.daylo-pop.is-open,.daylo-thinking-sheet) .daylo-thought-notice{visibil
 .daylo-thought-destinations input::-webkit-calendar-picker-indicator {
   position:absolute; inset:0; width:100%; height:100%; cursor:pointer;
 }
+
+/* 하나의 인라인 배경을 줄마다 잘라 그려 문장이 줄바꿈되어도 점선과 빛이 읽는 순서로 이어진다. */
+.daylo-thought-review-source [data-choice=inferred] {
+  --phrase-surface:var(--thought-surface);
+  background:transparent;
+  color:var(--thought-ink);
+}
+.daylo-thought-review-source [data-choice=inferred][aria-expanded=true] {
+  --phrase-surface:var(--thought-accent);
+  background:var(--phrase-surface);
+  color:var(--daylo-primary-ink);
+  box-shadow:none;
+}
+.daylo-thought-review-source [data-choice=inferred] mark {
+  --dot:var(--daylo-primary);
+  text-decoration:none;
+  padding-bottom:2px;
+  -webkit-box-decoration-break:slice;
+  box-decoration-break:slice;
+  background:
+    linear-gradient(var(--phrase-surface),var(--phrase-surface)) right bottom / 0% 2px no-repeat,
+    linear-gradient(90deg,transparent,var(--phrase-surface),transparent) 140% bottom / 24% 2px no-repeat,
+    radial-gradient(circle,var(--dot) 1px,transparent 1.1px) left bottom / 5px 2px repeat-x;
+}
+.daylo-inferred-icon {
+  display:inline-block;
+  width:0;
+  vertical-align:-.12em;
+  opacity:0;
+  color:var(--daylo-primary);
+}
+.daylo-inferred-icon svg { width:.95em; height:.95em; }
+[data-choice=inferred] .daylo-inferred-icon { width:1.16em; opacity:1; }
+@media(prefers-reduced-motion:no-preference) {
+  .daylo-inferred-icon { transition:opacity 130ms ease,width 160ms var(--daylo-ease); }
+  .daylo-thought-review-source [data-inferred] { transition:background-color 180ms ease,color 160ms ease; }
+  .daylo-thinking-space:not([data-restored]) [data-choice=inferred] .daylo-inferred-icon svg { animation:daylo-inferred-spark 200ms var(--daylo-ease) both; }
+  .daylo-thinking-space:not([data-restored]) [data-choice=inferred] mark { animation:daylo-inferred-trace 500ms 100ms linear both; }
+}
+@keyframes daylo-inferred-spark {
+  from { opacity:0; transform:scale(.55); }
+  72% { transform:scale(1.1); }
+}
+@keyframes daylo-inferred-trace {
+  from { background-size:100% 2px,24% 2px,5px 2px; }
+  70% { background-size:0% 2px,24% 2px,5px 2px; }
+  0%,70% { background-position:right bottom,-40% bottom,left bottom; }
+  to { background-position:right bottom,140% bottom,left bottom; }
+}
+
+/* 추천이 많아도 배치 메뉴와 확정 버튼은 목록 바깥에서 유지한다. */
+.daylo-inferred { flex:none; border-top:1px solid var(--daylo-stroke); padding-top:12px; }
+.daylo-inferred h2 { margin:0 0 4px; color:var(--thought-muted); font:var(--daylo-type-label); font-weight:var(--daylo-weight-action); }
+.daylo-inferred-list { max-height:clamp(52px,20dvh,180px); overflow:auto; overscroll-behavior:contain; }
+.daylo-inferred-list button {
+  width:100%; min-height:48px; display:flex; align-items:center; gap:10px; padding:6px 2px;
+  text-align:left; color:var(--thought-ink); font:var(--daylo-type-body);
+  overflow-wrap:anywhere; background:none; border:0;
+}
+.daylo-inferred-list button:focus-visible { outline-offset:-2px; }
+.daylo-inferred-circle {
+  flex:none; display:grid; place-items:center; width:22px; height:22px; border-radius:50%;
+  border:1.5px solid var(--daylo-control);
+}
+.daylo-inferred-list button[aria-expanded=true] { color:var(--daylo-primary-ink); }
+.daylo-inferred-list button[aria-expanded=true] .daylo-inferred-circle { border-color:var(--thought-primary); }
+.daylo-inferred-list [data-selected=true] .daylo-inferred-circle {
+  background:var(--thought-primary); border-color:var(--thought-primary); color:var(--daylo-on-primary);
+}
+.daylo-inferred-plan { margin-left:auto; flex:none; font:var(--daylo-type-note); color:var(--thought-muted); }
+.daylo-inferred-list [data-selected=true] .daylo-inferred-plan { color:var(--daylo-primary-ink); }
+
+/* 검토 시 날짜 표식과 아이콘으로 늘어난 줄 수를 실제 원문 레이어에서 측정한다. */
+.daylo-thinking-space:has(.daylo-inferred) .daylo-thought-editor {
+  display:flex; flex-direction:column;
+}
+.daylo-thinking-space:has(.daylo-inferred) .daylo-thought-editor::after { display:none; }
+.daylo-thinking-space:has(.daylo-inferred) .daylo-thought-review-source {
+  position:relative; flex:1 1 auto; height:auto; max-height:58dvh;
+}
+.daylo-thought-phrase:has([data-inferred]) { align-items:last baseline; }
+.daylo-thought-review-source button[data-inferred],
+.daylo-inferred-list button { word-break:keep-all; overflow-wrap:anywhere; }

@@ -32,11 +32,12 @@ export function score({ id, context, expected }, raw) {
       continue;
     }
     remaining.delete(task);
+    if (task.inferred !== undefined && item.inferred !== task.inferred) errors.intent = (errors.intent ?? 0) + 1;
     if (!task.titles.includes(item.title)) errors.title++;
     if (id === "condition" && !/비.*그치면/.test(item.title)) errors.condition++;
     // 원시 JSON의 명시 시각은 현지 HH:mm이다. UTC 변환은 별도 timezone 회귀 테스트에서 확인한다.
     const date = item.explicitDate ?? targetDateKey;
-    if (date !== task.date || item.explicitTime !== task.time) errors.schedule++;
+    if (date !== task.date || item.explicitTime !== task.time || (task.inferred && item.explicitDate != null)) errors.schedule++;
     if (id === "condition") errors.conditionQuote = Number(!item.sourceText.includes("비가 그치면"));
   }
   return { expected: expected.length, actual: raw.length, missing: remaining.size, ...errors };

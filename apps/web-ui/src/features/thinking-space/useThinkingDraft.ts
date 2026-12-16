@@ -28,10 +28,11 @@ function reviewChoices(record: ThoughtRecord | null, draft: ThoughtDraft): (Thou
   const saved = draft.choices;
   const restored = Array.isArray(saved) && saved.length === record.results.length;
   return record.results.map((item, index) => {
-    if (!restored) return isPlanDate(item.explicitDate) ? item.explicitDate : null;
+    const inferred = item.classification === "inferred";
+    if (!restored) return !inferred && isPlanDate(item.explicitDate) ? item.explicitDate : null;
     const choice = saved[index];
     // 구버전에서 사용자가 보관한 선택만 해당 제안의 원래 날짜로 복원한다.
-    if (choice === "task" && item.classification !== "action" && isPlanDate(item.dateKey)) return item.dateKey;
+    if (choice === "task" && !inferred && item.classification !== "action" && isPlanDate(item.dateKey)) return item.dateKey;
     return isPlanChoice(choice) ? choice : null;
   });
 }
@@ -223,7 +224,10 @@ export function useThinkingDraft({
     if (!session || session.scope !== scope || operationRef.current || record?.state !== "review" ||
         record.id !== draftRef.current.recordId || (!revise && record.results.some(result => result.status !== "proposed"))) return;
     const choices = reviewChoices(record, draftRef.current);
-    const selected = choices.filter(isPlanChoice);
+    // 검토 중에는 미선택과 직접 제외를 구분하고, 확정할 때만 추천의 빈 자리를 채운다.
+    const selected = choices.map((choice, index) =>
+      choice === null && record.results[index].classification === "inferred" ? "exclude" : choice
+    ).filter(isPlanChoice);
     if (!revise && (selected.length !== record.results.length || exceedsDateLimit(selected))) return;
     const op: Operation = { session, cancelRequested: false, cancelStarted: false, recordId: record.id };
     operationRef.current = op;

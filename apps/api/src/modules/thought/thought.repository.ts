@@ -19,6 +19,7 @@ const reviewSchema = z.object({
   proposals: z.array(candidateSchema.extend({
     scheduledStartAt: z.iso.datetime().nullable(),
     classification: z.enum(["task", "later", "uncertain", "action"]).optional(),
+    inferred: z.boolean().optional(),
     explicitDate: z.string().refine(isDateKey).nullish(),
     explicitTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullish(),
   })).max(40),
@@ -28,7 +29,7 @@ type Proposal = z.infer<typeof reviewSchema>["proposals"][number];
 
 /** 날짜만 바꿀 때 작성 시간대의 시각은 유지한다. 이전 후보는 저장된 UTC 시각에서 복원한다. */
 function selectedTask(item: Proposal, choice: string, timezone: string): ExtractedThoughtItem {
-  const legacyTask = choice === "task" && item.classification !== "action";
+  const legacyTask = choice === "task" && !item.inferred && item.classification !== "action";
   const dateKey = legacyTask ? item.dateKey : choice;
   if (!isDateKey(dateKey) || dateKey.startsWith("0000-")) throw new Error("INVALID_THOUGHT");
   let scheduledStartAt = item.scheduledStartAt ? new Date(item.scheduledStartAt) : null;
@@ -398,8 +399,10 @@ export function recordView(record: ThoughtRecord, view: "conversion" | "archive"
     id: record.id, clientRecordId: record.clientRecordId, sourceText: record.sourceText,
     recordedDateKey: record.recordedDateKey, targetDateKey: record.targetDateKey, targetPageId: record.targetPageId,
     mode: record.mode, state: expired ? "failed" : record.state, errorCode: expired ? "THOUGHT_EXPIRED" : record.errorCode, createdAt: record.createdAt.toISOString(),
-    results: record.state === "review" ? reviewSchema.parse(record.result).proposals.map(({ title, start, end, dateKey, classification, explicitDate }) => ({
-      title, start, end, dateKey, classification, explicitDate, status: "proposed", todoId: null, pageId: null,
+    results: record.state === "review" ? reviewSchema.parse(record.result).proposals.map(({ title, start, end, dateKey, classification, inferred, explicitDate }) => ({
+      // 기존 API가 저장된 검토 건을 다시 열 수 있게 분류 문자열은 응답에서만 확장한다.
+      title, start, end, dateKey, classification: inferred ? "inferred" : classification,
+      explicitDate: inferred ? null : explicitDate, status: "proposed", todoId: null, pageId: null,
     })) : [...readThoughtResults(record), ...moved, ...later].sort((a, b) => a.start - b.start),
     affectedDates: affectedDates(record),
   };
