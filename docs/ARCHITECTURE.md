@@ -247,7 +247,8 @@ apps/web-ui/src/
 ### 6.2 선택적 햅틱과 모션 환경
 
 - 기존 mobile `expo-haptics` 의존성을 사용해 새로운 WebView message type(`REST_HAPTIC_REQUEST` 제안)과 allowlist 기반 event 종류를 정의한다. 브릿지 capability가 확인된 경우에만 전송하며 요청 ID/동작 단위 중복을 방지한다. 오래된 Native, 브라우저 또는 실패한 요청에서도 햅틱 없이 모든 조작이 가능하다.
-- iOS에서 화면 하단에 붙은 키보드가 WebView를 덮으면 고정된 상위 뷰를 기준으로 겹치는 높이만큼 WebView를 줄인다. iOS 로컬 웹의 앱 높이는 컨테이너의 100%를 따르며, `data-keyboard-resized`가 있는 동안 시트도 같은 컨테이너를 기준으로 배치한다. 닫힘 이후 지연된 프레임은 다음 열림까지 무시한다. 구 앱과 브라우저는 가시 영역 및 기존 키보드 이벤트를 사용한다. [시뮬레이터 입력 화면](thinking-keyboard-resize-ios.png)은 별도 테스트 호스트에서 확인했다.
+- iOS에서 화면 하단에 붙은 키보드가 WebView를 덮으면 고정된 상위 뷰와 겹치는 높이만큼 WebView를 줄인다. 같은 높이에 대한 애니메이션은 한 번만 예약하고 완료 알림은 최종 위치만 확인한다.
+- iOS 로컬 문서에 `data-native-resize-host="ios"`를 미리 설정한다. 시트는 열림과 닫힘 모두 컨테이너 높이를 따르고, Thinking Space는 원래 높이(`data-keyboard-container-height`)와 겹치는 높이(`data-keyboard-resized`)를 기준으로 실제 이동량에 맞춰 여백을 조정한다. 구 앱과 브라우저는 기존 가시 영역과 키보드 이벤트를 사용한다. [시뮬레이터 입력 화면](thinking-keyboard-resize-ios.png)은 별도 테스트 호스트에서 확인했다.
 - 실제 모바일의 안전 영역, 키보드 리사이즈, system back, 접근성 motion 설정, background/foreground 복귀에서 Web UI와 Native 표면을 검증한다. 필요 시 기능별 capability로 보완하지만 Native 업데이트를 받지 못한 사용자가 AI/페이지 등 웹 핵심 기능을 잃지 않게 한다.
 - 기존 iOS Live Activity UI와 Native startup/weather 관련 외형은 새 디자인 토큰과 제품 범위를 반영하되 집중 정보·시스템 제어 기능은 유지한다. 지원되지 않는 플랫폼에서는 기능을 숨기거나 대체 경로를 제공한다.
 

@@ -2,7 +2,6 @@ import * as SplashScreen from "expo-splash-screen";
 import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   AppState,
   type AppStateStatus,
   BackHandler,
@@ -46,6 +45,8 @@ import { routeWebViewBridgeMessage } from "../src/features/bridge/routeWebViewBr
 import { createNativeHapticBridgeHandler } from "../src/features/bridge/nativeHapticBridge";
 import { StatusBar } from "expo-status-bar";
 import { useWebViewKeyboardInset } from "../src/features/bridge/useWebViewKeyboardInset";
+import { createWebViewRecovery } from "../src/features/webview/webViewRecovery";
+import { createPendingWebViewRoute, restoreWebViewUri, webViewProbeScript } from "../src/features/webview/webViewProbe";
 import { useNativeStyle } from "../src/features/bridge/useNativeStyle";
 import type { RouteWebViewBridgeDeps } from "../src/features/bridge/routeWebViewBridgeMessage";
 import type { AuthStateSyncPayload, TodoViewSyncPayload } from "../src/features/bridge/handlers/syncBridgeHandlers";
@@ -90,13 +91,16 @@ function clamp(value: number, min: number, max: number) {
 export default function WebViewScreen() {
   const { ready: styleReady, syncStyle, script: styleScript, statusBar, palette } = useNativeStyle();
   const canvas = { backgroundColor: palette.canvas };
-  const pendingNotificationPathRef = useRef<string | null>(null);
+  const [pendingRoute] = useState(createPendingWebViewRoute);
   const isWebViewReadyRef = useRef(false);
   const webViewRef = useRef<WebView>(null);
   const [authDocument] = useState(() => createAuthDocument(() => webViewRef.current));
   const [canGoBack, setCanGoBack] = useState(false);
   const [isExternalNavigation, setIsExternalNavigation] = useState(false);
-  const { container: webViewContainerRef, inset: keyboardInset } = useWebViewKeyboardInset(webViewRef, !isExternalNavigation);
+  const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const { container: webViewContainerRef, inset: keyboardInset } = useWebViewKeyboardInset(
+    webViewRef, !isExternalNavigation, webViewGeneration
+  );
   const [isPermissionIntroReady, setIsPermissionIntroReady] = useState(false);
   const [isPermissionIntroVisible, setIsPermissionIntroVisible] = useState(false);
   const [isRequestingNotificationPermission, setIsRequestingNotificationPermission] = useState(false);
@@ -126,6 +130,12 @@ export default function WebViewScreen() {
   const nativeAppScheme = useMemo(() => resolveNativeAppScheme(), []);
   const nativePlatform = useMemo(() => resolveNativePlatform(), []);
 
+  const dispatchPendingRoute = useCallback(() => {
+    if (!webUiEntryUri || !authDocument.capture(webUiEntryUri)) return;
+    const script = pendingRoute.script(webUiEntryUri);
+    if (script) webViewRef.current?.injectJavaScript(script);
+  }, [authDocument, pendingRoute, webUiEntryUri]);
+
   const navigateWebViewByTargetPath = useCallback((targetPath: string) => {
     if (!targetPath.startsWith("/")) {
       return;
@@ -136,7 +146,7 @@ export default function WebViewScreen() {
         ? convertCalendarSheetPathToDateTasksPath(targetPath)
         : targetPath;
     const hashPath = `#${resolvedTargetPath}`;
-    pendingNotificationPathRef.current = resolvedTargetPath;
+    pendingRoute.request(resolvedTargetPath);
 
     if (!webViewRef.current || !isWebViewReadyRef.current) {
       if (webUiEntryUri) {
@@ -146,11 +156,8 @@ export default function WebViewScreen() {
       return;
     }
 
-    webViewRef.current.injectJavaScript(
-      `(() => { window.location.hash = ${JSON.stringify(hashPath)}; })(); true;`
-    );
-    pendingNotificationPathRef.current = null;
-  }, [webUiEntryUri]);
+    dispatchPendingRoute();
+  }, [dispatchPendingRoute, pendingRoute, webUiEntryUri]);
 
   const dispatchNativeBridgeEvent = useCallback(
     (message: { type: string; payload?: Record<string, unknown> }) => {
@@ -300,15 +307,6 @@ export default function WebViewScreen() {
     [dispatchNativeBridgeEvent]
   );
 
-  const sendBridgeResult = useCallback(
-    (message: { type: string; requestId?: string | null; payload?: unknown }) => {
-      webViewRef.current?.injectJavaScript(
-        `window.dispatchEvent(new CustomEvent('focus-hybrid-native-bridge', { detail: ${JSON.stringify(message)} })); true;`
-      );
-    },
-    []
-  );
-
   const shouldInlineTodoPromptInForeground = useCallback(
     (targetPath: string, promptType: "start_todo" | "focus_target_elapsed") => {
     const view = nativeTodoViewRef.current;
@@ -376,6 +374,43 @@ export default function WebViewScreen() {
     return () => clearTimeout(fallback);
   }, [overlayReady, handleOverlayReady]);
   const [hasLaunchOverlayExited, setHasLaunchOverlayExited] = useState(false);
+  const lastLocalUri = useRef("");
+  const [recovery] = useState(() => createWebViewRecovery({
+    initialState: AppState.currentState,
+    invalidate() {
+      // 문서에 연결된 응답만 폐기한다. 로그인과 ACK 대기 이벤트는 새 문서에서 다시 동기화한다.
+      authDocument.invalidate();
+      pendingDocumentAuth.current = null;
+      pendingFocusRollbackRef.current = null;
+      focusAuthGenerationRef.current++;
+      focusAuthReadyRef.current = false;
+      isWebViewReadyRef.current = false;
+    },
+    probe(id) {
+      const entry = lastLocalUri.current.split("#", 1)[0];
+      if (!isWebViewReadyRef.current || !webViewRef.current || !authDocument.capture(entry)) return false;
+      webViewRef.current.injectJavaScript(webViewProbeScript(entry, id));
+      return true;
+    },
+    remount(generation) {
+      const previous = lastLocalUri.current;
+      const target = pendingRoute.target();
+      setWebViewUri(uri => {
+        if (!uri) return null;
+        const entry = uri.split("#", 1)[0];
+        return target ? buildWebUiUriWithHash(entry, target) : restoreWebViewUri(entry, previous);
+      });
+      setCanGoBack(false);
+      setIsExternalNavigation(false);
+      setWebViewGeneration(generation);
+    },
+    failed() {
+      setHasInitialWebViewLoaded(false);
+      setLaunchFailure("화면을 다시 열 수 없어요");
+      setHasLaunchOverlayExited(false);
+    },
+  }));
+  useEffect(() => () => recovery.dispose(), [recovery]);
   const { width, fontScale } = useWindowDimensions();
   const safeAreaInsets = useSafeAreaInsets();
   const hybridApiOrigin = useMemo(() => resolveHybridApiOrigin(), []);
@@ -471,6 +506,7 @@ export default function WebViewScreen() {
         )}rem');
         // iOS에서는 WebView 자체가 줄어든다. 닫힘 직전 innerHeight를 고정하지 않는다.
         if (${nativePlatform === "ios"}) {
+          root.dataset.nativeResizeHost = 'ios';
           root.style.setProperty('--app-viewport-height', '100%');
           return true;
         }
@@ -676,6 +712,7 @@ export default function WebViewScreen() {
         return;
       }
 
+      recovery.stateChanged(nextState);
       dispatchNativeBridgeEvent({
         type: "RN_APP_STATE_CHANGED",
         payload: {
@@ -706,7 +743,7 @@ export default function WebViewScreen() {
       subscription.remove();
     };
   }, [
-    authDocument, webUiEntryUri,
+    authDocument, webUiEntryUri, recovery,
     consumeAndDispatchPendingFocusLiveActivityControlEvent,
     dispatchCurrentFocusLiveActivitySnapshot,
     dispatchNativeBridgeEvent,
@@ -808,6 +845,16 @@ export default function WebViewScreen() {
     return result;
   }, [consumeAndDispatchPendingFocusLiveActivityControlEvent, dispatchCurrentFocusLiveActivitySnapshot, dispatchNativeBridgeEvent, hybridApiOrigin]);
 
+  const sendBridgeResult = useCallback(
+    (message: { type: string; requestId?: string | null; payload?: unknown }) => {
+      if (!recovery.isCurrent(webViewGeneration)) return;
+      webViewRef.current?.injectJavaScript(
+        `window.dispatchEvent(new CustomEvent('focus-hybrid-native-bridge', { detail: ${JSON.stringify(message)} })); true;`
+      );
+    },
+    [recovery, webViewGeneration]
+  );
+
   const bridgeDeps = useMemo<RouteWebViewBridgeDeps>(
     () => ({
       sync: {
@@ -861,10 +908,19 @@ export default function WebViewScreen() {
   );
 
   const handleMessage = async (event: WebViewMessageEvent) => {
+    if (!recovery.isCurrent(webViewGeneration)) return;
     const { data } = event.nativeEvent;
 
     try {
       const parsedData = JSON.parse(data);
+      if (parsedData?.type === "DAYLO_WEBVIEW_AWAKE") {
+        if (authDocument.capture(event.nativeEvent.url)) recovery.acknowledged(parsedData.id);
+        return;
+      }
+      if (parsedData?.type === "DAYLO_ROUTE_APPLIED") {
+        if (authDocument.capture(event.nativeEvent.url)) pendingRoute.acknowledge(parsedData.id);
+        return;
+      }
       if (parsedData?.__wvDebug) {
         if (__DEV__ && ["window-error", "unhandledrejection", "bridge-ready"].includes(parsedData.type)) {
           console.log("[WebView debug]", parsedData.type);
@@ -877,7 +933,7 @@ export default function WebViewScreen() {
           type.startsWith("REST_FOCUS_LIVE_ACTIVITY_")) {
         const sender = event.nativeEvent.url;
         if (!authDocument.capture(sender)) {
-          // 첫 로드가 확정되기 전에 도착한 인증은 동일 엔트리의 onLoadEnd까지 보류한다.
+          // 첫 로드가 확정되기 전에 도착한 인증은 동일 엔트리의 onLoad까지 보류한다.
           if (type === "REST_AUTH_STATE_SYNC" && !isWebViewReadyRef.current && webUiEntryUri &&
               sender.split("#", 1)[0] === webUiEntryUri.split("#", 1)[0]) {
             pendingDocumentAuth.current = readUnknownRecord(parsedData.payload);
@@ -916,12 +972,13 @@ export default function WebViewScreen() {
   const isLaunchDestinationReady = isNativeUpdateRequired || showPermissionIntro || hasInitialWebViewLoaded;
 
   const retryLaunch = useCallback(() => {
+    recovery.retry();
+    setLaunchFailure(undefined);
     if (!hasShownFatalStartupAlertRef.current) return;
     hasShownFatalStartupAlertRef.current = false;
-    setLaunchFailure(undefined);
     setIsCheckingNativeVersion(true);
     setLaunchAttempt(value => value + 1);
-  }, []);
+  }, [recovery]);
   const shouldShowLaunchOverlay =
     isCheckingNativeVersion ||
     !overlayReady ||
@@ -950,6 +1007,7 @@ export default function WebViewScreen() {
         {styleReady && source && !isCheckingNativeVersion && !showPermissionIntro && !isNativeUpdateRequired ? (
           <View ref={webViewContainerRef} collapsable={false} style={[styles.webViewContainer, canvas, { paddingBottom: keyboardInset }]}>
             <WebView
+              key={webViewGeneration}
               ref={webViewRef}
               style={[styles.webView, canvas]}
               source={source}
@@ -966,6 +1024,7 @@ export default function WebViewScreen() {
               allowFileAccessFromFileURLs
               allowUniversalAccessFromFileURLs
               onShouldStartLoadWithRequest={(request) => {
+                if (!recovery.isCurrent(webViewGeneration)) return false;
                 if (hasNativeAppProtocol(request.url, nativeAppScheme)) {
                   const nativeRoutePath = resolveNativeRoutePathFromUrl(request.url, nativeAppScheme);
                   if (nativeRoutePath) {
@@ -985,17 +1044,13 @@ export default function WebViewScreen() {
                 return true;
               }}
               onLoadStart={() => {
-                authDocument.invalidate();
-                pendingDocumentAuth.current = null;
-                pendingFocusRollbackRef.current = null;
-                focusAuthGenerationRef.current++;
-                focusAuthReadyRef.current = false;
-                if (__DEV__) console.log("WebView load start");
-                isWebViewReadyRef.current = false;
+                if (recovery.isCurrent(webViewGeneration)) recovery.loadStarted();
               }}
-              onLoad={event => authDocument.loaded(event.nativeEvent.url, webUiEntryUri)}
-              onLoadEnd={() => {
-                if (__DEV__) console.log("WebView load end");
+              onLoad={event => {
+                // onLoadEnd는 로드 실패 때도 호출되므로 성공한 문서만 준비 상태로 바꾼다.
+                if (!recovery.isCurrent(webViewGeneration)) return;
+                recovery.loadSucceeded();
+                authDocument.loaded(event.nativeEvent.url, webUiEntryUri);
                 isWebViewReadyRef.current = true;
                 const pendingAuth = pendingDocumentAuth.current;
                 pendingDocumentAuth.current = null;
@@ -1010,41 +1065,39 @@ export default function WebViewScreen() {
                 dispatchCurrentWeatherVisualState();
                 void consumeAndDispatchPendingFocusLiveActivityControlEvent();
                 void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
-                const pendingTargetPath = pendingNotificationPathRef.current;
-                if (pendingTargetPath) {
-                  const hashPath = `#${pendingTargetPath}`;
-                  webViewRef.current?.injectJavaScript(
-                    `(() => { window.location.hash = ${JSON.stringify(hashPath)}; })(); true;`
-                  );
-                  pendingNotificationPathRef.current = null;
-                }
+                dispatchPendingRoute();
               }}
               onLoadProgress={(event) => {
                 console.log("WebView load progress:", event.nativeEvent.progress);
               }}
               onNavigationStateChange={(navState) => {
+                if (!recovery.isCurrent(webViewGeneration)) return;
                 setCanGoBack(navState.canGoBack);
                 const nextUrl = navState.url ?? "";
+                if (webUiEntryUri && nextUrl.split("#", 1)[0] === webUiEntryUri) {
+                  lastLocalUri.current = nextUrl;
+                }
                 setIsExternalNavigation(!nextUrl.startsWith("file://"));
                 nativeTodoViewRef.current = parseTodoViewSnapshotFromWebViewUrl(nextUrl);
               }}
               onMessage={handleMessage}
               onHttpError={(event) => {
+                if (!recovery.isCurrent(webViewGeneration)) return;
                 console.log("WebView HTTP error:", event.nativeEvent.statusCode);
-                setHasInitialWebViewLoaded(true);
               }}
-              onRenderProcessGone={() => authDocument.invalidate()}
+              onRenderProcessGone={() => {
+                if (recovery.isCurrent(webViewGeneration)) recovery.terminated();
+              }}
               onContentProcessDidTerminate={() => {
-                authDocument.invalidate();
-                console.log("WebView content process terminated");
-                setHasInitialWebViewLoaded(true);
+                if (recovery.isCurrent(webViewGeneration)) recovery.terminated();
               }}
-              onError={(event) => {
-                authDocument.invalidate();
-                const msg = event.nativeEvent.description || "Unknown WebView error";
-                console.log("WebView load failed");
-                setHasInitialWebViewLoaded(true);
-                Alert.alert("WebView Error", msg);
+              onError={() => {
+                if (!recovery.isCurrent(webViewGeneration)) return;
+                // 캐시가 사라진 경우에는 수동 재시도 시 번들 준비부터 다시 수행한다.
+                hasPreparedEmbeddedWebUiRef.current = false;
+                hasShownFatalStartupAlertRef.current = true;
+                setWebViewUri(null);
+                recovery.loadFailed();
               }}
             />
           </View>

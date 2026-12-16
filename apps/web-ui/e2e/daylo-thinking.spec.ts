@@ -1339,6 +1339,52 @@ test.describe("생각 초안 지우기", () => {
 
 test.describe("iOS WebView 크기 조절", () => {
   test.use({ hasTouch: true, viewport: { width: 402, height: 812 } });
+  test("키보드 신호가 앞서도 컨테이너를 따라 한 번만 움직이고 닫힐 때 되튀지 않는다", async ({ page }, info) => {
+    await setup(page);
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.dataset.nativeResizeHost = "ios";
+      document.documentElement.style.setProperty("--native-safe-area-inset-bottom", "34px");
+    }));
+    await openThinking(page);
+    const editor = page.getByRole("textbox", { name: "생각 입력" });
+    const submit = page.getByRole("button", { name: "정리하기" });
+    const bottom = () => submit.evaluate(el => el.getBoundingClientRect().bottom);
+    await editor.tap();
+    await editor.fill("여행가기");
+    await page.evaluate(() => {
+      Object.defineProperty(window.visualViewport, "height", { configurable: true, value: 459 });
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    await page.waitForTimeout(400);
+    await expect.poll(bottom).toBe(760);
+    const signal = (open: boolean) => page.evaluate(visible => {
+      const root = document.documentElement;
+      if (visible) {
+        root.dataset.keyboardContainerHeight = "812";
+        root.dataset.keyboardResized = "353";
+      } else {
+        delete root.dataset.keyboardContainerHeight;
+        delete root.dataset.keyboardResized;
+      }
+      window.dispatchEvent(new CustomEvent("daylo:keyboard-inset", { detail: 0 }));
+    }, open);
+    await signal(true);
+    expect(await bottom()).toBe(760);
+    const resize = async (height: number) => {
+      await page.setViewportSize({ width: 402, height });
+      const progress = (812 - height) / 353;
+      const expected = height - (52 * (1 - progress) + 10 * progress);
+      await expect.poll(async () => Math.abs(await bottom() - expected)).toBeLessThan(1);
+    };
+    for (const height of [780, 700, 612, 521, 459]) await resize(height);
+    await screenshot(page, info, "native-keyboard-open");
+    await signal(false);
+    expect(await bottom()).toBe(449);
+    for (const height of [521, 612, 700, 780, 812]) await resize(height);
+    await expect(editor).toHaveValue("여행가기");
+    await expect(editor).toBeFocused();
+  });
+
   test("키보드가 앱 높이를 줄이면 정리 버튼을 WebView 하단에 한 번만 맞춘다", async ({ page }) => {
     await setup(page, { failCreate: true });
     await openThinking(page);

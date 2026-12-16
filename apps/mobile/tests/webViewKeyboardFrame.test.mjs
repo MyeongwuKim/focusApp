@@ -15,3 +15,47 @@ test("상단 안전 영역을 유지하고 한글 키보드의 실제 교차 높
   assert.equal(overlap({ width: 280 }), 0);
   assert.equal(webViewKeyboardOverlap(frame, 0, 62, 402, 778), 319);
 });
+
+function keyboard() {
+  const { createKeyboardFrameTracker } = createRequire(import.meta.url)("../src/features/bridge/webViewKeyboardFrame.ts");
+  const changes = [];
+  const measurements = [];
+  const tracker = createKeyboardFrameTracker(
+    callback => measurements.push(() => callback(0, 62, 402, 812)),
+    (inset, height, event) => changes.push([inset, height, Boolean(event?.duration)]),
+  );
+  tracker.start();
+  return { tracker, changes, measure: () => measurements.shift()() };
+}
+
+const show = { endCoordinates: { screenX: 0, screenY: 521, width: 402, height: 353 }, duration: 250 };
+
+test("열림·프레임·완료 알림이 같은 높이를 반복해도 한 번만 움직인다", () => {
+  const { tracker, changes, measure } = keyboard();
+  tracker.willShow(show);
+  measure();
+  tracker.willChangeFrame(show);
+  measure();
+  tracker.didShow(show);
+  measure();
+  tracker.willHide(show);
+  tracker.didHide();
+  assert.deepEqual(changes, [[0, 0, false], [353, 812, true], [0, 0, true]]);
+});
+
+test("빠른 재입력에서 이전 닫힘과 늦은 측정은 무시하고 최종 높이 보정은 재생하지 않는다", () => {
+  const { tracker, changes, measure } = keyboard();
+  tracker.willShow(show);
+  tracker.willHide(show);
+  tracker.didShow(show);
+  measure();
+  tracker.willShow(show);
+  tracker.didHide();
+  measure();
+  tracker.didShow({ ...show, endCoordinates: { ...show.endCoordinates, screenY: 478, height: 396 } });
+  measure();
+  tracker.willChangeFrame(show);
+  tracker.dispose();
+  measure();
+  assert.deepEqual(changes, [[0, 0, false], [353, 812, true], [396, 812, false]]);
+});
