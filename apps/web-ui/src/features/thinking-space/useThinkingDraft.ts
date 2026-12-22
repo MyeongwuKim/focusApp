@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { historyConsent, useHistoryPreference } from "./historyPreference";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cancelThoughtConversion, confirmThought, convertThought, createThought, fetchThoughtStatus, type ThoughtChoice, type ThoughtMode, type ThoughtRecord } from "../../api/thoughtApi";
 import { isPlanDate, isPlanChoice, exceedsDateLimit } from "./thoughtPlanning";
@@ -23,11 +24,15 @@ export function isAiFailure(record: ThoughtRecord | null) {
 }
 
 // AI 제안 순서는 화면의 원문 순서와 다를 수 있다. 선택과 확정에는 영수증 순서를 쓴다.
-function reviewChoices(record: ThoughtRecord | null, draft: ThoughtDraft): (ThoughtChoice | null)[] {
+function reviewChoices(record: ThoughtRecord | null, draft: ThoughtDraft, consent: string | null): (ThoughtChoice | null)[] {
   if (record?.state !== "review" || record.id !== draft.recordId) return [];
   const saved = draft.choices;
-  const restored = Array.isArray(saved) && saved.length === record.results.length;
+  // 설정이 달라져도 앞쪽 원문 선택은 유지한다. 알 수 없는 길이의 초안은 복원하지 않는다.
+  const originalCount = record.results.filter(item => !item.historyDateKey).length;
+  const restored = Array.isArray(saved) && (saved.length === originalCount ||
+    (!!draft.historyConsent && saved.length > originalCount && saved.length <= originalCount + 2));
   return record.results.map((item, index) => {
+    if (item.historyDateKey && (!consent || draft.historyConsent !== consent)) return null;
     const inferred = item.classification === "inferred";
     if (!restored) return !inferred && isPlanDate(item.explicitDate) ? item.explicitDate : null;
     const choice = saved[index];
@@ -56,7 +61,13 @@ export function useThinkingDraft({
   const draftRef = useRef(draft);
   const [phase, setPhase] = useState<Phase>("idle");
   const [feedback, setFeedback] = useState<Feedback>(null);
-  const [record, setRecord] = useState<ThoughtRecord | null>(null);
+  const [receipt, setRecord] = useState<ThoughtRecord | null>(null);
+  const { consent } = useHistoryPreference();
+  // 원문 후보의 순서를 보존하고 선택 가능한 과거 항목만 확정 배열 끝에 붙인다.
+  const record = useMemo(() => {
+    if (!consent || receipt?.state !== "review" || !receipt.historySuggestions?.length) return receipt;
+    return { ...receipt, results: [...receipt.results, ...receipt.historySuggestions] };
+  }, [receipt, consent]);
   const operationRef = useRef<Operation | null>(null);
   const mountedRef = useRef(true);
   const onCommittedRef = useRef(onCommitted);
@@ -100,7 +111,9 @@ export function useThinkingDraft({
       try { await onCommittedRef.current(next, op.session, animate); }
       finally { finish(op); }
     } else if (next.state === "review") {
-      setFeedback(next.errorCode === "THOUGHT_TIME_INVALID"
+      setFeedback(next.errorCode === "THOUGHT_HISTORY_CHANGED"
+        ? { message: "지난 기록이나 대상 날짜가 바뀌었어요. 해당 추천을 제외하거나 다시 정리해 주세요.", error: true }
+        : next.errorCode === "THOUGHT_TIME_INVALID"
         ? { message: "선택한 날짜에 해당 시각이 없어요. 다른 날짜를 선택해 주세요.", error: true }
         : null);
       finish(op);
@@ -131,7 +144,7 @@ export function useThinkingDraft({
       if (!isThoughtSessionCurrent(op.session) || op.cancelRequested) return;
       await sleep(750);
       if (!isThoughtSessionCurrent(op.session) || op.cancelRequested) return;
-      current = await fetchThoughtStatus(current.id);
+      current = await fetchThoughtStatus(current.id, undefined, !!historyConsent(op.session.scope));
     }
     if (op.cancelRequested) return;
     if (!isActive(op)) { await reconcileDetached(op,current); return; }
@@ -179,7 +192,7 @@ export function useThinkingDraft({
     setPhase(next.recordId ? "checking" : "saving");
     try {
       const saved = next.recordId
-        ? await fetchThoughtStatus(next.recordId)
+        ? await fetchThoughtStatus(next.recordId, undefined, !!historyConsent(scope))
         : await createThought({ clientRecordId: next.clientRecordId, sourceText: next.sourceText, recordedDateKey: next.recordedDateKey, timezone: next.timezone, targetDateKey: next.targetDateKey, targetPageId: next.targetPageId, mode: next.mode });
       if (!isThoughtSessionCurrent(session)) return;
       op.recordId = saved.id;
@@ -196,7 +209,7 @@ export function useThinkingDraft({
       setPhase("processing");
       // 명시적 재시도는 서버의 동일 작업 claim을 호출한다. 활성 lease는 기존 영수증을
       // 반환하고 만료된 lease는 새 attempt로 복구하므로 processing에 영구 고립되지 않는다.
-      const result = await convertThought(saved.id);
+      const result = await convertThought(saved.id, undefined, !!historyConsent(scope));
       if (op.cancelRequested) return;
       await observe(op, result);
     } catch {
@@ -211,11 +224,11 @@ export function useThinkingDraft({
   const selectChoice = (index: number, choice: ThoughtChoice) => {
     if (operationRef.current || readThoughtSession()?.scope !== scope || record?.results[index]?.status !== "proposed") return;
     const current = draftRef.current;
-    const choices = [...reviewChoices(record, current)];
+    const choices = [...reviewChoices(record, current, consent)];
     if (!isPlanChoice(choice)) return;
     choices[index] = choice;
     setFeedback(null);
-    updateDraft({ ...current, choices });
+    updateDraft({ ...current, choices, historyConsent: consent ?? undefined });
   };
 
   // 사용자가 확인한 영수증만 확정한다. 응답 유실 시 변환이나 확정을 반복하지 않고 상태를 조회한다.
@@ -223,7 +236,8 @@ export function useThinkingDraft({
     const session = readThoughtSession();
     if (!session || session.scope !== scope || operationRef.current || record?.state !== "review" ||
         record.id !== draftRef.current.recordId || (!revise && record.results.some(result => result.status !== "proposed"))) return;
-    const choices = reviewChoices(record, draftRef.current);
+    if (!revise && consent !== historyConsent(scope)) return;
+    const choices = reviewChoices(record, draftRef.current, consent);
     // 검토 중에는 미선택과 직접 제외를 구분하고, 확정할 때만 추천의 빈 자리를 채운다.
     const selected = choices.map((choice, index) =>
       choice === null && record.results[index].classification === "inferred" ? "exclude" : choice
@@ -234,10 +248,10 @@ export function useThinkingDraft({
     setPhase(revise ? "cancelling" : "confirming");
     setFeedback(null);
     try {
-      const request = revise ? cancelThoughtConversion(record.id) : confirmThought(record.id, selected);
+      const request = revise ? cancelThoughtConversion(record.id) : confirmThought(record.id, selected, undefined, !!consent);
       const result = await request.catch(async error => {
         if (!isThoughtSessionCurrent(session)) throw error;
-        const latest = await fetchThoughtStatus(record.id);
+        const latest = await fetchThoughtStatus(record.id, undefined, !!historyConsent(scope));
         if (latest.state === "review") throw error;
         return latest;
       });
@@ -257,7 +271,7 @@ export function useThinkingDraft({
         : "추가 결과를 확인하지 못했어요. 원문은 그대로 있으니 다시 시도해 주세요.", error: true });
       finish(op);
     }
-  }, [scope, record, observe, isActive, finish, updateDraft, dateKey, pageId, queryClient]);
+  }, [scope, consent, record, observe, isActive, finish, updateDraft, dateKey, pageId, queryClient]);
 
   const cancel = useCallback(() => {
     const op = operationRef.current;
@@ -295,7 +309,7 @@ export function useThinkingDraft({
     const op: Operation = { session, cancelRequested: false, cancelStarted: false, recordId: initial.recordId };
     operationRef.current = op;
     setPhase("checking");
-    void fetchThoughtStatus(initial.recordId).then(async result => {
+    void fetchThoughtStatus(initial.recordId, undefined, !!historyConsent(scope)).then(async result => {
       if (!isActive(op)) { await reconcileDetached(op,result,true); return; }
       if (op.cancelRequested) return;
       if (result.state === "processing") {
@@ -310,7 +324,7 @@ export function useThinkingDraft({
     return () => { if(operationRef.current===op) operationRef.current = null; };
   }, [scope, applyRecord, finish, isActive, observe, reconcileDetached]);
 
-  const choices = reviewChoices(record, draft);
+  const choices = reviewChoices(record, draft, consent);
   // 다른 날짜의 할 일과 나중에 보관할 구절은 사라진 원래 페이지를 사용하지 않는다.
   const missingPage = record?.state === "review" && record.errorCode === "THOUGHT_TARGET_CHANGED" &&
     choices.some(choice => choice === record.targetDateKey);

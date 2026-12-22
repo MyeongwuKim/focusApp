@@ -1,3 +1,4 @@
+import { findHistory, historySchema, validateHistory } from "./thought-history.js";
 import { laterRefs, listLaterItems, resolveLaterItem, withLater, type LaterChoice } from "./later-plan.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -16,6 +17,7 @@ export type CreateThoughtInput = ThoughtTarget & {
 
 // 확인 대기 중에는 생성 영수증(배열)과 구별해 보관한다. 클라이언트가 제목이나 시각을 다시 보내지 않는다.
 const reviewSchema = z.object({
+  historySuggestions: z.array(historySchema).max(2).default([]),
   proposals: z.array(candidateSchema.extend({
     scheduledStartAt: z.iso.datetime().nullable(),
     classification: z.enum(["task", "later", "uncertain", "action"]).optional(),
@@ -147,7 +149,11 @@ export class ThoughtRepository {
   }
 
   /** 이미 시작된 공급자 요청은 트랜잭션 재시도 중 다시 호출하지 않고 확정 결과만 저장한다. */
-  async commit(owner: ThoughtOwner, id: string, attemptId: string, items: ExtractedThoughtItem[], review = false, classified = false) {
+  async commit(owner: ThoughtOwner, id: string, attemptId: string, items: ExtractedThoughtItem[], review = false, classified = false, historyContext?: ThoughtRecord) {
+    // 부가 조회가 실패해도 원래 AI 결과는 검토할 수 있도록 쓰기 트랜잭션 밖에서 준비한다.
+    const historySuggestions = review && classified && historyContext?.userId === owner.userId && historyContext.id === id
+      ? await findHistory(this.prisma, historyContext, items).catch(() => [])
+      : [];
     return this.transaction(async tx => {
       await assertAuthenticatedWrite(tx, owner);
       const record = await this.findInTransaction(tx, owner.userId, id);
@@ -163,7 +169,7 @@ export class ThoughtRepository {
       if (review) {
         const proposals = items.map(item => ({ ...item, scheduledStartAt: item.scheduledStartAt?.toISOString() ?? null }));
         return tx.thoughtRecord.update({ where: { id }, data: {
-          state: "review", result: { proposals }, attemptId: null, leaseUntil: null,
+          state: "review", result: historySuggestions.length ? { proposals, historySuggestions } : { proposals }, attemptId: null, leaseUntil: null,
         } });
       }
       return this.applyItems(tx, record, items, classified ? [] : undefined);
@@ -176,11 +182,17 @@ export class ThoughtRepository {
       await assertAuthenticatedWrite(tx, owner);
       const record = await this.findInTransaction(tx, owner.userId, id);
       if (record.state !== "review") return record;
-      const { proposals } = reviewSchema.parse(record.result);
+      const { proposals, historySuggestions } = reviewSchema.parse(record.result);
       // 구버전의 일괄 확인으로 보류한 구절까지 등록하지 않는다.
       if (choices == null && (!proposals.length || proposals.some(item => item.classification))) return record;
       const selection = choices ?? proposals.map(() => "task");
-      if (selection.length !== proposals.length) throw new Error("INVALID_THOUGHT");
+      // 구버전 또는 설정을 끈 클라이언트는 원문 후보만 보낸다.
+      if (selection.length !== proposals.length && selection.length !== proposals.length + historySuggestions.length) throw new Error("INVALID_THOUGHT");
+      const selectedHistory = historySuggestions.flatMap((item, i) => {
+        const choice = selection[proposals.length + i];
+        return choice !== undefined && choice !== "exclude" ? [{ item, choice }] : [];
+      });
+      await validateHistory(tx, record, proposals, selectedHistory);
       const tasks: ExtractedThoughtItem[] = [];
       const later: LaterItem[] = [];
       proposals.forEach((item, index) => {
@@ -189,10 +201,17 @@ export class ThoughtRepository {
         if (choice === "later") later.push(candidateSchema.parse(item));
         else tasks.push(selectedTask(item, choice, record.timezone));
       });
+      historySuggestions.forEach(({ title, dateKey, start, end }, index) => {
+        const choice = selection[proposals.length + index];
+        if (choice === undefined || choice === "exclude") return;
+        const item = { title, dateKey, start, end };
+        if (choice === "later") later.push(item);
+        else tasks.push(selectedTask({ ...item, inferred: true, scheduledStartAt: null }, choice, record.timezone));
+      });
       if (new Set(tasks.map(task => task.dateKey)).size > MAX_TARGET_DATES) throw new Error("INVALID_THOUGHT");
       return this.applyItems(tx, record, tasks, choices == null ? undefined : later);
     }).catch(async (error: unknown) => {
-      if (!(error instanceof Error) || !["THOUGHT_TARGET_CHANGED", "THOUGHT_TIME_INVALID"].includes(error.message)) throw error;
+      if (!(error instanceof Error) || !["THOUGHT_TARGET_CHANGED", "THOUGHT_TIME_INVALID", "THOUGHT_HISTORY_CHANGED"].includes(error.message)) throw error;
       // 날짜별 저장이 전부 롤백된 뒤에만 수정 경로를 안내한다. 동시 확정·취소 결과가 있으면 우선한다.
       const latest = await this.get(owner.userId, id);
       return latest.state === "review" ? { ...latest, errorCode: error.message } : latest;
@@ -245,7 +264,12 @@ export class ThoughtRepository {
       const record = await this.findInTransaction(tx, owner.userId, id);
       if (terminalStates.has(record.state)) return record;
       // 공급자 호출은 이미 진행 중일 수 있으므로 해당 attempt의 lease는 완료/만료까지 유지한다.
-      return tx.thoughtRecord.update({ where: { id }, data: { state: "cancelled", errorCode: null } });
+      // 취소한 검토에 과거 할 일 제목과 출처 ID를 남기지 않는다.
+      const review = record.state === "review" ? reviewSchema.parse(record.result) : null;
+      return tx.thoughtRecord.update({ where: { id }, data: {
+        state: "cancelled", errorCode: null,
+        ...(review?.historySuggestions.length && { result: { proposals: review.proposals } }),
+      } });
     });
   }
 
@@ -360,7 +384,7 @@ export class ThoughtRepository {
       ...memos.filter(log => log.memo?.trim()).map(log => ({
         id: `legacy:${log.id}`, clientRecordId: null, sourceText: log.memo!, recordedDateKey: log.dateKey,
         targetDateKey: log.dateKey, targetPageId: null, mode: "current", state: "legacy", errorCode: null,
-        createdAt: log.createdAt.toISOString(), results: [], affectedDates: [], keyDate: log.dateKey, keyTime: log.createdAt.toISOString(),
+        createdAt: log.createdAt.toISOString(), results: [], historySuggestions: [], affectedDates: [], keyDate: log.dateKey, keyTime: log.createdAt.toISOString(),
       })),
     ].sort((a, b) => b.keyDate.localeCompare(a.keyDate) || b.keyTime.localeCompare(a.keyTime) || b.id.localeCompare(a.id));
     const filtered = before ? items.filter(item => item.keyDate < before!.date || (item.keyDate === before!.date && (item.keyTime < before!.time || (item.keyTime === before!.time && item.id < before!.id)))) : items;
@@ -390,6 +414,7 @@ export class ThoughtRepository {
 
 /** 기존 변환을 복구할 때는 그 실행 취소 범위만, 원문 조회에는 이후 옮긴 할 일까지 표시한다. */
 export function recordView(record: ThoughtRecord, view: "conversion" | "archive" = "conversion") {
+  const review = record.state === "review" ? reviewSchema.parse(record.result) : null;
   const moved = view === "archive" ? laterRefs(record) : [];
   const later = (readLater(record.result) ?? []).map(item => ({
     ...item, status: "later", todoId: null, pageId: null,
@@ -399,7 +424,10 @@ export function recordView(record: ThoughtRecord, view: "conversion" | "archive"
     id: record.id, clientRecordId: record.clientRecordId, sourceText: record.sourceText,
     recordedDateKey: record.recordedDateKey, targetDateKey: record.targetDateKey, targetPageId: record.targetPageId,
     mode: record.mode, state: expired ? "failed" : record.state, errorCode: expired ? "THOUGHT_EXPIRED" : record.errorCode, createdAt: record.createdAt.toISOString(),
-    results: record.state === "review" ? reviewSchema.parse(record.result).proposals.map(({ title, start, end, dateKey, classification, inferred, explicitDate }) => ({
+    historySuggestions: review && view === "conversion" ? review.historySuggestions.map(({ title, start, end, dateKey, historyDateKey }) => ({
+      title, start, end, dateKey, historyDateKey, classification: "inferred", explicitDate: null, status: "proposed", todoId: null, pageId: null,
+    })) : [],
+    results: review ? review.proposals.map(({ title, start, end, dateKey, classification, inferred, explicitDate }) => ({
       // 기존 API가 저장된 검토 건을 다시 열 수 있게 분류 문자열은 응답에서만 확장한다.
       title, start, end, dateKey, classification: inferred ? "inferred" : classification,
       explicitDate: inferred ? null : explicitDate, status: "proposed", todoId: null, pageId: null,

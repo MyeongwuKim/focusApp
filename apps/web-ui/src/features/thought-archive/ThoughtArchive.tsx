@@ -50,7 +50,7 @@ function ThoughtDetail({record,onClose}:{record:ThoughtRecord;onClose:()=>void})
     {later.length > 0 && <section className="daylo-archive-links">
       <h2>나중에</h2>
       {later.map(item => <div className="daylo-archive-linked" key={item.start}>
-        <span className="daylo-archive-linked-text">{record.sourceText.slice(item.start, item.end)}</span>
+        <span className="daylo-archive-linked-text">{record.sourceText.slice(item.start, item.end) || item.title}</span>
       </div>)}
     </section>}
     {record.state!=="legacy" && (later.length === 0 || record.results.some(item => item.status !== "later")) && <section className="daylo-archive-links">

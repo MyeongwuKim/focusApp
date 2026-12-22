@@ -6,6 +6,7 @@ import { graphql, HttpResponse } from "msw";
 import { server } from "../../test/mocks/server";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { readThoughtSession, thoughtDraftKey } from "./thoughtDraft";
+import { setHistoryEnabled, useHistoryPreference } from "./historyPreference";
 import { useThinkingDraft } from "./useThinkingDraft";
 import type { CreateThoughtInput, ThoughtRecord } from "../../api/thoughtApi";
 
@@ -511,4 +512,56 @@ it("추론은 명시일이 와도 자동 배정하지 않고 미선택한 후보
   await waitFor(() => expect(restored.result.current.choices).toEqual([null, dateKey, "later"]));
   await act(() => restored.result.current.confirm());
   expect(received).toEqual([["exclude", dateKey, "later"]]);
+});
+
+it("기기에서 완료 기록 사용 설정을 사용자와 API 환경마다 분리한다", () => {
+  const pref = renderHook(useHistoryPreference);
+  expect(pref.result.current.enabled).toBe(false);
+  act(() => { setHistoryEnabled(true); });
+  expect(pref.result.current.enabled).toBe(true);
+  act(() => useAuthStore.getState().setAuthUser({id:"other",email:"other@example.test"}));
+  expect(pref.result.current.enabled).toBe(false);
+  act(() => useAuthStore.getState().setAuthUser({id:"test-account",email:"test@example.test"}));
+  expect(pref.result.current.enabled).toBe(true);
+  vi.stubEnv("VITE_API_ORIGIN","http://localhost:4100");
+  pref.rerender();
+  expect(pref.result.current.enabled).toBe(false);
+});
+
+it("기록 추천을 끄고 다시 켜도 과거 선택은 복원하지 않고, 출처 변경 시 원문만 확정할 수 있다", async () => {
+  correctionFixture();
+  setHistoryEnabled(true);
+  const hook = mount();
+  const source = "제주 여행 준비하기";
+  act(() => hook.result.current.edit(source));
+  const item = { title: source, start: 0, end: source.length, status:"proposed", pageId:null, todoId:null, dateKey } as const;
+  const review: ThoughtRecord = {
+    ...buildRecord({ ...hook.result.current.draft, mode: "current" }, "review"),
+    results: [{...item, classification:"action"}],
+    historySuggestions: [{...item, title:"숙소 예약하기", classification:"inferred", historyDateKey:"2026-05-10",
+      start: source.length + 1, end: source.length + 1}],
+  };
+  const received: unknown[] = [];
+  server.use(
+    graphql.mutation("ConvertThought", () => HttpResponse.json({data:{convertThought:review}})),
+    graphql.mutation("ConfirmThought", ({variables}) => {
+      received.push(variables.choices);
+      const result = received.length === 1 ? {...review,errorCode:"THOUGHT_HISTORY_CHANGED"} :
+        {...review,state:"committed",results:[],historySuggestions:[]};
+      return HttpResponse.json({data:{confirmThought:result}});
+    }),
+  );
+  await act(() => hook.result.current.submit("current"));
+  act(() => hook.result.current.selectChoice(0,dateKey));
+  act(() => hook.result.current.selectChoice(1,"later"));
+  act(() => { setHistoryEnabled(false); });
+  expect(hook.result.current.choices).toEqual([dateKey]);
+  act(() => { setHistoryEnabled(true); });
+  expect(hook.result.current.choices).toEqual([dateKey,null]);
+  act(() => hook.result.current.selectChoice(1,dateKey));
+  await act(() => hook.result.current.confirm());
+  expect(hook.result.current.feedback?.message).toContain("지난 기록");
+  act(() => hook.result.current.selectChoice(1,"exclude"));
+  await act(() => hook.result.current.confirm());
+  expect(received).toEqual([[dateKey,dateKey],[dateKey,"exclude"]]);
 });

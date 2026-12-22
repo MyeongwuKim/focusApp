@@ -1,3 +1,4 @@
+import { setHistoryEnabled } from "../features/thinking-space/historyPreference";
 import { clearDeletedActivityPreference } from "../features/settings/activityPreference";
 import { clearDeletedAccountTimers } from "../features/settings/timerDefaults";
 import { useAuthStore } from "../stores";
@@ -43,6 +44,7 @@ export async function deleteAccount() {
   const { token, clearAuth } = useAuthStore.getState();
   await postAuthAction("/auth/account/delete", token);
   assertCurrentAuthSession(session);
+  setHistoryEnabled(false);
   clearDeletedAccountTimers();
   clearDeletedActivityPreference();
   clearAuth();

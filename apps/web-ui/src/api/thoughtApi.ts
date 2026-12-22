@@ -11,6 +11,7 @@ export type ThoughtResult = {
   dateKey: string;
   pageId: string | null;
   todoId: string | null;
+  historyDateKey?: string | null;
   explicitDate?: string | null;
   classification?: "action" | "inferred" | "task" | "later" | "uncertain" | null;
   status: "created" | "later" | "proposed" | "duplicate" | "undone";
@@ -27,6 +28,7 @@ export type ThoughtRecord = {
   errorCode: string | null;
   createdAt: string;
   results: ThoughtResult[];
+  historySuggestions?: ThoughtResult[];
   affectedDates: string[];
 };
 export type CreateThoughtInput = {
@@ -45,6 +47,13 @@ export type LinkedThoughtTodo = Pick<ThoughtResult, "title" | "dateKey" | "pageI
 };
 const RECORD_FIELDS = "id clientRecordId sourceText recordedDateKey targetDateKey targetPageId mode state errorCode createdAt results { title start end dateKey pageId todoId status classification explicitDate } affectedDates";
 
+// 비활성 기기와 일반 보관함은 과거 제안 필드 자체를 요청하지 않는다.
+function reviewFields(includeHistory: boolean) {
+  return includeHistory
+    ? RECORD_FIELDS + " historySuggestions { title start end dateKey pageId todoId status classification explicitDate historyDateKey }"
+    : RECORD_FIELDS;
+}
+
 /** 로그인된 사용자의 원문을 먼저 저장한다. 동일 clientRecordId는 서버에서 중복 저장을 방지한다. */
 export async function createThought(input: CreateThoughtInput, signal?: AbortSignal) {
   const document = new TypedDocumentString<{ createThought: ThoughtRecord }, { input: CreateThoughtInput }>(
@@ -54,31 +63,31 @@ export async function createThought(input: CreateThoughtInput, signal?: AbortSig
 }
 
 type RecordOperation = "thoughtConversionStatus" | "cancelThoughtConversion" | "undoThoughtConversion";
-async function executeRecordOperation(name: RecordOperation, id: string, signal?: AbortSignal) {
+async function executeRecordOperation(name: RecordOperation, id: string, signal?: AbortSignal, includeHistory = false) {
   const operation = name === "thoughtConversionStatus" ? "query" : "mutation";
   const operationName = name.charAt(0).toUpperCase() + name.slice(1);
   const document = new TypedDocumentString<Record<RecordOperation, ThoughtRecord>, { id: string }>(
-    `${operation} ${operationName}($id: ID!) { ${name}(id: $id) { ${RECORD_FIELDS} } }`
+    `${operation} ${operationName}($id: ID!) { ${name}(id: $id) { ${reviewFields(includeHistory)} } }`
   );
   return (await requestGraphql(document, { id }, { signal }))[name];
 }
 
 /** 서버의 실제 AI 결과 및 원문 저장 상태를 읽거나 변경한다. 모의 결과를 생성하지 않는다. */
-export async function convertThought(id: string, signal?: AbortSignal) {
+export async function convertThought(id: string, signal?: AbortSignal, includeHistory = false) {
   const document = new TypedDocumentString<{ convertThought: ThoughtRecord }, { id: string }>(
-    `mutation ConvertThought($id: ID!) { convertThought(id: $id, reviewCorrections: true, classify: true, reviewEmpty: true, manualPlanning: true) { ${RECORD_FIELDS} } }`
+    `mutation ConvertThought($id: ID!) { convertThought(id: $id, reviewCorrections: true, classify: true, reviewEmpty: true, manualPlanning: true${includeHistory ? ", includeHistory: true" : ""}) { ${reviewFields(includeHistory)} } }`
   );
   return (await requestGraphql(document, { id }, { signal })).convertThought;
 }
 
 /** 사용자가 강조한 구절을 확인한 뒤 서버에 보관된 제안만 확정한다. */
-export async function confirmThought(id: string, choices: ThoughtChoice[], signal?: AbortSignal) {
+export async function confirmThought(id: string, choices: ThoughtChoice[], signal?: AbortSignal, includeHistory = false) {
   const document = new TypedDocumentString<{ confirmThought: ThoughtRecord }, { id: string; choices: ThoughtChoice[] }>(
-    `mutation ConfirmThought($id: ID!, $choices: [String!]) { confirmThought(id: $id, choices: $choices) { ${RECORD_FIELDS} } }`
+    `mutation ConfirmThought($id: ID!, $choices: [String!]) { confirmThought(id: $id, choices: $choices) { ${reviewFields(includeHistory)} } }`
   );
   return (await requestGraphql(document, { id, choices }, { signal })).confirmThought;
 }
-export const fetchThoughtStatus = (id: string, signal?: AbortSignal) => executeRecordOperation("thoughtConversionStatus", id, signal);
+export const fetchThoughtStatus = (id: string, signal?: AbortSignal, includeHistory = false) => executeRecordOperation("thoughtConversionStatus", id, signal, includeHistory);
 export const cancelThoughtConversion = (id: string, signal?: AbortSignal) => executeRecordOperation("cancelThoughtConversion", id, signal);
 export const undoThoughtConversion = (id: string, signal?: AbortSignal) => executeRecordOperation("undoThoughtConversion", id, signal);
 

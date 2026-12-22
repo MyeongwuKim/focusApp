@@ -14,6 +14,7 @@ import { ThoughtService } from "./thought.service.js";
 
 export const thoughtTypeDefs = gql`
   type ThoughtResult {
+    historyDateKey: String
     classification: String
     explicitDate: String
     title: String!
@@ -46,6 +47,7 @@ export const thoughtTypeDefs = gql`
     errorCode: String
     createdAt: String!
     results: [ThoughtResult!]!
+    historySuggestions: [ThoughtResult!]!
     affectedDates: [String!]!
   }
   type LaterThought {
@@ -95,7 +97,7 @@ export const thoughtTypeDefs = gql`
     suggestLater(recordId: ID!, start: Int!): String!
     resolveLater(recordId: ID!, start: Int!, dateKey: String, useSuggestion: Boolean, remove: Boolean): LaterResolution!
     createThought(input: CreateThoughtInput!): ThoughtRecord!
-    convertThought(id: ID!, reviewCorrections: Boolean, classify: Boolean, reviewEmpty: Boolean, manualPlanning: Boolean): ThoughtRecord!
+    convertThought(id: ID!, reviewCorrections: Boolean, classify: Boolean, reviewEmpty: Boolean, manualPlanning: Boolean, includeHistory: Boolean): ThoughtRecord!
     confirmThought(id: ID!, choices: [String!]): ThoughtRecord!
     cancelThoughtConversion(id: ID!): ThoughtRecord!
     undoThoughtConversion(id: ID!): ThoughtRecord!
@@ -207,14 +209,14 @@ export const thoughtResolvers = {
       if (record.state === "committed") await refreshAfterCommit(ctx, authenticated.userId);
       return recordView(record);
     }, ctx),
-    convertThought: (_: unknown, args: { id: string; reviewCorrections?: boolean; classify?: boolean; reviewEmpty?: boolean; manualPlanning?: boolean }, ctx: GraphQLContext) => safe(async () => {
+    convertThought: (_: unknown, args: { id: string; reviewCorrections?: boolean; classify?: boolean; reviewEmpty?: boolean; manualPlanning?: boolean; includeHistory?: boolean }, ctx: GraphQLContext) => safe(async () => {
       const authenticated = owner(ctx);
       const manualPlanning = args.manualPlanning === true;
       const classify = manualPlanning || args.classify === true;
       const service = new ThoughtService(repo(ctx), input => extractThought(input, {
         manualPlanning, classify, apiKey: env.OPENAI_API_KEY, model: env.OPENAI_THOUGHT_MODEL ?? env.OPENAI_MODEL,
       }));
-      const record = await service.convert(authenticated, args.id, args.reviewCorrections, classify, manualPlanning || args.reviewEmpty === true);
+      const record = await service.convert(authenticated, args.id, args.reviewCorrections, classify, manualPlanning || args.reviewEmpty === true, manualPlanning && args.includeHistory === true);
       if (record.state === "committed") await refreshAfterCommit(ctx, authenticated.userId);
       return recordView(record);
     }, ctx),

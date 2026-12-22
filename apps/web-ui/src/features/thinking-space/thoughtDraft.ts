@@ -8,6 +8,7 @@ export type ThoughtDraft = {
   sourceText: string;
   clientRecordId: string;
   recordId: string | null;
+  historyConsent?: string;
   choices?: (ThoughtChoice | null | "task")[];
   recordedDateKey: string;
   timezone: string;

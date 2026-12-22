@@ -201,9 +201,15 @@ html[data-native-resize-host="ios"] .daylo-thinking-sheet {
 }
 
 /* 추천이 많아도 배치 메뉴와 확정 버튼은 목록 바깥에서 유지한다. */
-.daylo-inferred { flex:none; border-top:1px solid var(--daylo-stroke); padding-top:12px; }
-.daylo-inferred h2 { margin:0 0 4px; color:var(--thought-muted); font:var(--daylo-type-label); font-weight:var(--daylo-weight-action); }
-.daylo-inferred-list { max-height:clamp(52px,20dvh,180px); overflow:auto; overscroll-behavior:contain; }
+.daylo-inferred-list { flex:0 1 auto; min-height:82px; max-height:clamp(108px,36dvh,340px); overflow:auto; overscroll-behavior:contain; }
+.daylo-inferred { border-top:1px solid var(--daylo-stroke); padding-top:12px; }
+.daylo-inferred + .daylo-inferred { margin-top:6px; }
+.daylo-inferred h2 {
+  display:flex; align-items:center; gap:7px; margin:0 0 4px;
+  color:var(--thought-ink); font:var(--daylo-type-body); font-weight:var(--daylo-weight-action);
+}
+.daylo-inferred h2 svg { flex:none; width:18px; height:18px; color:var(--thought-primary); }
+.daylo-inferred p { margin:0 0 6px 25px; color:var(--thought-muted); font:var(--daylo-type-caption); }
 .daylo-inferred-list button {
   width:100%; min-height:48px; display:flex; align-items:center; gap:10px; padding:6px 2px;
   text-align:left; color:var(--thought-ink); font:var(--daylo-type-body);

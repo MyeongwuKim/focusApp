@@ -432,6 +432,7 @@ export type MutationControlFlowArgs = {
 export type MutationConvertThoughtArgs = {
   classify?: InputMaybe<Scalars['Boolean']['input']>;
   id: Scalars['ID']['input'];
+  includeHistory?: InputMaybe<Scalars['Boolean']['input']>;
   manualPlanning?: InputMaybe<Scalars['Boolean']['input']>;
   reviewCorrections?: InputMaybe<Scalars['Boolean']['input']>;
   reviewEmpty?: InputMaybe<Scalars['Boolean']['input']>;
@@ -1041,6 +1042,7 @@ export type ThoughtRecord = {
   clientRecordId?: Maybe<Scalars['ID']['output']>;
   createdAt: Scalars['String']['output'];
   errorCode?: Maybe<Scalars['String']['output']>;
+  historySuggestions: Array<ThoughtResult>;
   id: Scalars['ID']['output'];
   mode: Scalars['String']['output'];
   recordedDateKey: Scalars['String']['output'];
@@ -1057,6 +1059,7 @@ export type ThoughtResult = {
   dateKey: Scalars['String']['output'];
   end: Scalars['Int']['output'];
   explicitDate?: Maybe<Scalars['String']['output']>;
+  historyDateKey?: Maybe<Scalars['String']['output']>;
   pageId?: Maybe<Scalars['ID']['output']>;
   start: Scalars['Int']['output'];
   status: Scalars['String']['output'];

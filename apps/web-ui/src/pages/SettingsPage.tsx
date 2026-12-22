@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { useHistoryPreference } from "../features/thinking-space/historyPreference";
 import { ActivityPrivacy } from "../features/settings/components/ActivityPrivacy";
 import { useQuery } from "@tanstack/react-query";
 import { FiChevronRight } from "react-icons/fi";
@@ -69,10 +71,32 @@ function DeviceInfo({ motion }: { motion: boolean }) {
   </div>;
 }
 
+/** 추천에 사용할 완료 기록의 범위와 외부 전송 여부를 설정 옆에 안내한다. */
+function HistoryPrivacy() {
+  const { enabled, setEnabled } = useHistoryPreference();
+  const [failed, setFailed] = useState(false);
+  return <>
+    <h2 className="pref-label">Thinking Space</h2>
+    <section className="pref-group">
+      <button type="button" role="switch" className="pref-row notification-switch"
+        aria-checked={enabled} aria-describedby="history-privacy-description"
+        onClick={() => setFailed(!setEnabled(!enabled))}>
+        완료 기록으로 할 일 추천
+        <span aria-hidden="true" />
+      </button>
+      <div className="pref-block">
+        <p id="history-privacy-description">이 기기에서 생각을 정리할 때 이전에 완료한 할 일을 제안해요. 추천에 쓰는 과거 기록은 OpenAI에 보내지 않아요.</p>
+        {failed && <div className="pref-danger" role="alert">설정을 저장하지 못했어요. 다시 시도해 주세요.</div>}
+      </div>
+    </section>
+  </>;
+}
+
 function PrivacyInfo() {
   const { goPage } = useAppNavigation();
   return <>
     <ActivityPrivacy />
+    <HistoryPrivacy />
     <h2 className="pref-label">OpenAI에 보내는 정보</h2>
     <section className="pref-group">
       <div className="pref-block">Thinking Space<p>정리를 요청한 입력 원문</p></div>

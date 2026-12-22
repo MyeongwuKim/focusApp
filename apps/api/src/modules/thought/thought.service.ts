@@ -13,7 +13,7 @@ type ConvertRepository = Pick<ThoughtRepository, "claim" | "commit" | "fail">;
 export class ThoughtService {
   constructor(private readonly repository: ConvertRepository, private readonly extractor: (input: ExtractionContext) => Promise<ExtractedThoughtItem[]>) {}
 
-  async convert(owner: ThoughtOwner, id: string, reviewCorrections = false, classify = false, reviewEmpty = false): Promise<ThoughtRecord> {
+  async convert(owner: ThoughtOwner, id: string, reviewCorrections = false, classify = false, reviewEmpty = false, includeHistory = false): Promise<ThoughtRecord> {
     const { record, attemptId } = await this.repository.claim(owner, id);
     if (!attemptId) return record;
     try {
@@ -25,7 +25,7 @@ export class ThoughtService {
         if (result.some(item => !item.classification)) throw new Error("INVALID_EXTRACTION");
         // 분류를 지원하는 앱은 명확한 행동도 사용자가 확인할 때까지 후보로만 보관한다.
         // 이전 번들은 선택할 구절이 없으면 확인 버튼을 사용할 수 없다.
-        return await this.repository.commit(owner, id, attemptId, result, result.length > 0 || reviewEmpty, true);
+        return await this.repository.commit(owner, id, attemptId, result, result.length > 0 || reviewEmpty, true, includeHistory ? record : undefined);
       }
       if (reviewCorrections && result.length && hasSelfCorrection(record.sourceText)) {
         return await this.repository.commit(owner, id, attemptId, result, true);

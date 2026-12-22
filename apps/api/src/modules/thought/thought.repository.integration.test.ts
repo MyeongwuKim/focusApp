@@ -42,6 +42,59 @@ suite("ThoughtRepository isolated Mongo integration", () => {
 
   afterAll(async () => { await prisma?.$disconnect(); });
 
+  it("이전 완료 근거는 사용자와 설정별로 분리하고 선택한 항목만 확정·재전송·취소한다", async () => {
+    const auth = await owner();
+    const source = "제주도 여행 준비하기";
+    const titles = ["렌터카 예약하기", "보험 가입하기"];
+    const priorDate = "2026-05-11";
+    const history = await prisma.dailyLog.create({ data: {
+      userId: auth.userId, dateKey: priorDate, monthKey: "2026-05",
+      todos: [{ id: randomUUID(), content: source, done: true, createdAt: new Date(), order: 0,
+        deviationSeconds: 0, resumeCount: 0, subtasks: titles.map(title => ({ id: randomUUID(), title, done: true })) }],
+    } });
+    const service = new ThoughtService(repo, async context => {
+      expect(context).toEqual({ sourceText: source, recordedDateKey: day, targetDateKey: day, timezone: "Asia/Seoul" });
+      return [{ title: source, start: 0, end: source.length, classification: "action", dateKey: day, scheduledStartAt: null }];
+    });
+    async function review(user: typeof auth, enabled: boolean) {
+      const { id } = await repo.create(user, input(source));
+      return service.convert(user, id, true, true, true, enabled);
+    }
+    expect(recordView(await review(await owner(), true)).historySuggestions).toEqual([]);
+    expect(recordView(await review(auth, false)).historySuggestions).toEqual([]);
+    const cancelled = await review(auth, true);
+    expect((await repo.cancel(auth, cancelled.id)).result).toEqual({ proposals: expect.any(Array) });
+    const crossDate = await review(auth, true);
+    const legacy = await review(auth, true);
+    expect(recordView(await repo.confirm(auth, legacy.id, ["exclude"])).results).toEqual([]);
+    const stale = await review(auth, true);
+    const record = await review(auth, true);
+    const view = recordView(record);
+    expect(view.results).toHaveLength(1);
+    expect(view.historySuggestions).toEqual(titles.map((title, i) => expect.objectContaining({
+      title, historyDateKey: priorDate, start: source.length + i + 1, end: source.length + i + 1,
+      classification: "inferred", explicitDate: null,
+    })));
+    const choices = [day, day, "later"];
+    const first = await repo.confirm(auth, record.id, choices);
+    expect(recordView(first).results.map(r => [r.title, r.status])).toEqual([[source, "created"], [titles[0], "created"], [titles[1], "later"]]);
+    expect((await repo.confirm(auth, record.id, choices)).result).toEqual(first.result);
+    expect((await repo.confirm(auth, stale.id, choices)).errorCode).toBe("THOUGHT_HISTORY_CHANGED");
+    expect((await repo.undo(auth, record.id)).state).toBe("undone");
+    // 다른 제안의 배치일에 동명 항목이 있어도 자신의 날짜와 다르면 추가할 수 있다.
+    await prisma.dailyLog.create({ data: {
+      userId: auth.userId, dateKey: nextDay, monthKey: nextDay.slice(0, 7),
+      todos: [{ id: randomUUID(), content: titles[0], done: false, createdAt: new Date(), order: 0,
+        deviationSeconds: 0, resumeCount: 0 }],
+    } });
+    const crossed = await repo.confirm(auth, crossDate.id, ["exclude", day, nextDay]);
+    expect(recordView(crossed).results.map(r => [r.title, r.dateKey])).toEqual([[titles[0], day], [titles[1], nextDay]]);
+    await repo.undo(auth, crossDate.id);
+    await prisma.dailyLog.delete({ where: { id: history.id } });
+    expect((await repo.confirm(auth, stale.id, choices)).errorCode).toBe("THOUGHT_HISTORY_CHANGED");
+    expect(recordView(await repo.confirm(auth, stale.id, [day, "exclude", "exclude"])).results).toHaveLength(1);
+  });
+
   async function savedLater(auth: Awaited<ReturnType<typeof owner>>) {
     const phrases = ["산책하기", "파리 여행 가기", "빵 굽기"];
     const text = phrases.join(". ");

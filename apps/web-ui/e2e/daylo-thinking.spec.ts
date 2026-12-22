@@ -13,6 +13,9 @@ const mixedSource = "집에 가서 밥 먹고 빨래해야지. 그리고 파리 
 const inferredSource = "도서 검색 결과 레이아웃 스크롤되어서 어색함";
 const inferredTitle = "도서 검색 결과 레이아웃의 스크롤 동작 개선하기";
 const mixedInference = `장보기. ${inferredSource}. 내일 운동해야지.`;
+const travelSource = "오늘 제주 여행 준비해야지. 첫날 동선이 좀 애매하네.";
+const travelTitles = ["렌터카 예약하기", "여행자 보험 가입하기"];
+const historyHeading = "지난번에는 이것도 했어요";
 const legacyText = "이전에 남긴 메모";
 const todayDate = new Date();
 function dateKey(date: Date) {
@@ -52,7 +55,7 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
   };
   const suggestionCache = new Map<string, string>();
   const records = new Map<string, ThoughtRecord>();
-  const calls: { name: string; input?: CreateThoughtInput; id?: string; choices?: unknown }[] = [];
+  const calls: { name: string; input?: CreateThoughtInput; id?: string; choices?: unknown; includeHistory?: boolean }[] = [];
   const errors: string[] = [];
   const unexpectedRequests: string[] = [];
   const unknownQueries: string[] = [];
@@ -95,6 +98,10 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
       const start = record.sourceText.indexOf(phrase);
       return { title, start, end: start + phrase.length, dateKey: explicitDate ?? today, explicitDate, pageId: "page-a", todoId, status: "created" };
     };
+    if (record.sourceText === travelSource) return [
+      candidate("오늘 제주 여행 준비해야지", "제주 여행 준비하기", "thought-trip", today),
+      { ...candidate("첫날 동선이 좀 애매하네", "첫날 이동 경로 다시 짜기", "thought-route"), classification: "inferred" },
+    ];
     if (record.sourceText === mixedInference || record.sourceText === inferredSource) {
       const suggestion = { ...candidate(inferredSource, inferredTitle, "thought-scroll"), classification: "inferred" as const };
       return record.sourceText === inferredSource ? [suggestion] : [
@@ -135,8 +142,11 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
     return [];
   };
   const commit = (record: ThoughtRecord, choices: string[]) => {
-    const results = resultFor(record).flatMap<ThoughtResult>((r, index) => {
-      if (choices[index] === "exclude") return [];
+    const history = (records.get(record.id)?.historySuggestions ?? []).map((item, index): ThoughtResult => ({
+      ...item, pageId: "page-a", todoId: "thought-history-" + index, status: "created",
+    }));
+    const results = [...resultFor(record), ...history].flatMap<ThoughtResult>((r, index) => {
+      if (choices[index] === "exclude" || choices[index] === undefined) return [];
       if (choices[index] === "later") return [{ ...r, status: "later", todoId: null, pageId: null }];
       return [{ ...r, dateKey: choices[index] }];
     });
@@ -148,7 +158,7 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
       if (!log.todos.some(item => item.id === r.todoId)) log.todos.push(todo(r.todoId!, pageId, r.title, log.todos.length));
       updateCounts(log);
     }
-    const committed: ThoughtRecord = { ...record, results, state: created.length ? "committed" : "no_tasks",
+    const committed: ThoughtRecord = { ...record, historySuggestions: [], results, state: created.length ? "committed" : "no_tasks",
       affectedDates: [...new Set(created.map(r => r.dateKey))] };
     records.set(record.id, committed);
     return committed;
@@ -172,7 +182,8 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
     const name = /(query|mutation)\s+(\w+)/.exec(query)?.[2] ?? "Unknown";
     const input = variables?.input as CreateThoughtInput | undefined;
     const id = variables?.id as string | undefined;
-    calls.push({ name, input, id, choices: variables?.choices });
+    const includeHistory = variables?.includeHistory === true || /includeHistory:\s*true/.test(query);
+    calls.push({ name, input, id, choices: variables?.choices, includeHistory });
     const date = String(variables?.dateKey ?? today);
     const send = (data: Record<string, unknown>) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data }) });
     const fail = (message: string) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ errors: [{ message }] }) });
@@ -226,18 +237,30 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
       if (!candidates.length && !reviewEmpty) return send({ convertThought: commit(record, []) });
       const review: ThoughtRecord = { ...record, state: "review", errorCode: null, results: candidates.map(r =>
         ({ ...r, classification: r.classification ?? "action", explicitDate: r.explicitDate ?? null, pageId: null, todoId: null, status: "proposed" })) };
-      records.set(id, review);
-      return send({ convertThought: review });
+      // 과거 추천은 원문 구간과 분리된 별도 배열이고, 선택을 확정하기 전까지는 할 일이 아니다.
+      const historySuggestions = includeHistory && record.sourceText === travelSource
+        ? travelTitles.map((title, index) => {
+          const offset = record.sourceText.length + 1 + index;
+          return { title, start: offset, end: offset, dateKey: today, explicitDate: null, historyDateKey: "2025-05-21",
+            status: "proposed" as const, pageId: null, todoId: null, classification: "inferred" as const };
+        }) : [];
+      records.set(id, { ...review, historySuggestions });
+      return send({ convertThought: query.includes("historySuggestions") && query.includes("historyDateKey")
+        ? records.get(id) : review });
     }
     if (name === "ConfirmThought" && id) {
       const saved = records.get(id)!;
       if (saved.state !== "review") return send({ confirmThought: saved });
       const choices = variables?.choices;
-      if (!Array.isArray(choices) || choices.length !== saved.results.length || !/choices:\s*\$choices/.test(query)) return fail("INVALID_THOUGHT");
+      const expected = [saved.results.length, saved.results.length + (saved.historySuggestions?.length ?? 0)];
+      if (!Array.isArray(choices) || !expected.includes(choices.length) || !/choices:\s*\$choices/.test(query)) return fail("INVALID_THOUGHT");
       if (choices.some(value => !/^(later|exclude|\d{4}-\d{2}-\d{2})$/.test(value))) return fail("INVALID_THOUGHT");
       return send({ confirmThought: commit(saved, choices) });
     }
-    if (name === "ThoughtConversionStatus" && id) return send({ thoughtConversionStatus: records.get(id) });
+    if (name === "ThoughtConversionStatus" && id) {
+      const record = records.get(id);
+      return send({ thoughtConversionStatus: query.includes("historySuggestions") ? record : { ...record, historySuggestions: undefined } });
+    }
     if (name === "CancelThoughtConversion" && id) {
       const record: ThoughtRecord = { ...records.get(id)!, state: "cancelled", results: [] };
       records.set(id, record);
@@ -1551,7 +1574,7 @@ test.describe("추론한 할 일", () => {
     await page.getByRole("textbox", { name: "생각 입력" }).fill(text);
     await page.getByRole("button", { name: "정리하기" }).tap();
     const source = page.getByRole("group", { name: "강조한 구절" });
-    const suggestions = page.getByRole("region", { name: "이런 할 일도 있을까요?" });
+    const suggestions = page.getByRole("region", { name: "이렇게 정리해 봤어요" });
     await expect(source).toHaveText(text);
     const row = suggestions.getByRole("button", { name: new RegExp(inferredTitle) });
     await expect(row).toHaveAccessibleName(/현재 선택 안 함/);
@@ -1635,6 +1658,107 @@ test.describe("추론한 할 일", () => {
     await expect(page.locator('[data-daylo-todo-id="thought-scroll"]')).toContainText(inferredTitle);
     expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: [today] }]);
     expect(fixture.calls.filter(c => c.name === "ConvertThought")).toHaveLength(1);
+    await evidence(info, fixture);
+  });
+});
+
+test.describe("완료 기록 추천", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  async function toggleHistory(page: Page, enabled: boolean) {
+    await page.goto("/#/settings/privacy");
+    const toggle = page.getByRole("switch", { name: "완료 기록으로 할 일 추천" });
+    await expect(toggle).toHaveAttribute("aria-checked", String(!enabled));
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute("aria-checked", String(enabled));
+  }
+
+  async function organize(page: Page) {
+    await openThinking(page);
+    await page.getByRole("textbox", { name: "생각 입력" }).fill(travelSource);
+    await expect(page.getByText(historyHeading)).toHaveCount(0);
+    await page.getByRole("button", { name: "정리하기" }).tap();
+    await expect(page.getByRole("group", { name: "강조한 구절" })).toHaveText(travelSource);
+    await expect(page.getByRole("region", { name: "이렇게 정리해 봤어요" })).toContainText("첫날 이동 경로 다시 짜기");
+    return page.getByRole("region", { name: historyHeading });
+  }
+
+  test("기본 설정에서는 기록을 요청하지 않고 기존 추론만 표시한다", async ({ page }, info) => {
+    const fixture = await setup(page);
+    const history = await organize(page);
+    await expect(history).toHaveCount(0);
+    expect(fixture.calls.filter(c => c.name === "ConvertThought")).toMatchObject([{ includeHistory: false }]);
+    await evidence(info, fixture);
+  });
+
+  test("과거 기록과 원문 추론을 분리하고 선택한 기록만 현재 페이지에 추가한다", async ({ page }, info) => {
+    const fixture = await setup(page);
+    await toggleHistory(page, true);
+    await screenshot(page, info, "plan-history-setting");
+    const history = await organize(page);
+    await expect(history.locator("time")).toHaveAttribute("datetime", "2025-05-21");
+    await expect(phrases(page)).toHaveCount(2);
+    expect(fixture.calls.filter(c => c.name === "ConvertThought")).toMatchObject([{ includeHistory: true }]);
+    const first = history.getByRole("button", { name: /렌터카 예약하기/ });
+    await expect(first).toHaveAccessibleName(/선택 안 함/);
+    await screenshot(page, info, "plan-history");
+    await first.tap();
+    await page.getByRole("group", { name: "할 일 배치" }).getByRole("button", { name: "오늘" }).tap();
+    await expect(first).toHaveAccessibleName(/오늘/);
+    const confirm = page.getByRole("button", { name: "이대로 정리하기" });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await confirm.tap();
+    await expect(page.locator('[data-daylo-todo-id="thought-history-0"]')).toContainText(travelTitles[0]);
+    expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: [today, "exclude", today, "exclude"] }]);
+    expect(fixture.records.get("record-1")?.results.map(r => r.title)).toEqual(["제주 여행 준비하기", travelTitles[0]]);
+    await evidence(info, fixture);
+  });
+
+  test("작은 화면에서 과거 추천을 제외하거나 나중에 보관한다", async ({ page }, info) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const fixture = await setup(page);
+    await toggleHistory(page, true);
+    const history = await organize(page);
+    const picker = page.getByRole("group", { name: "할 일 배치" });
+    await history.getByRole("button", { name: /렌터카/ }).tap();
+    await picker.getByRole("button", { name: "제외" }).tap();
+    await history.getByRole("button", { name: /여행자 보험/ }).tap();
+    await picker.getByRole("button", { name: "나중에" }).tap();
+    await expect(page.getByRole("group", { name: "강조한 구절" })).toHaveText(travelSource);
+    const confirm = page.getByRole("button", { name: "이대로 정리하기" });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await screenshot(page, info, "plan-history-narrow");
+    const inferred = page.getByRole("button", { name: /첫날 이동 경로 다시 짜기/ });
+    await inferred.tap();
+    await picker.getByRole("button", { name: "제외" }).tap();
+    await expect(inferred).toBeInViewport();
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await confirm.tap();
+    await expect(page.locator('[data-daylo-todo-id="thought-trip"]')).toBeVisible();
+    expect(fixture.calls.filter(c => c.name === "ConfirmThought")).toMatchObject([{ choices: [today, "exclude", "exclude", "later"] }]);
+    await evidence(info, fixture);
+  });
+
+  test("검토 중 선택한 과거 추천은 설정을 끈 뒤 다시 열면 확정하지 않는다", async ({ page }, info) => {
+    const fixture = await setup(page);
+    await toggleHistory(page, true);
+    const history = await organize(page);
+    await history.getByRole("button", { name: /렌터카/ }).tap();
+    await page.getByRole("group", { name: "할 일 배치" }).getByRole("button", { name: "오늘" }).tap();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Thinking Space" })).toHaveCount(0);
+    await toggleHistory(page, false);
+    // 검토 중이던 초안을 복원하면 입력란 없이 배치 화면으로 바로 진입한다.
+    await page.goto(`/#/date-tasks?date=${today}&page=page-a`);
+    await page.getByRole("button", { name: "메뉴 열기" }).tap();
+    await page.getByRole("button", { name: "Thinking Space", exact: true }).tap();
+    const confirm = page.getByRole("button", { name: "이대로 정리하기" });
+    await expect(confirm).toBeEnabled();
+    await expect(history).toHaveCount(0);
+    await confirm.tap();
+    await expect(page.locator('[data-daylo-todo-id="thought-trip"]')).toBeVisible();
+    expect(fixture.records.get("record-1")?.results.map(r => r.title)).toEqual(["제주 여행 준비하기"]);
     await evidence(info, fixture);
   });
 });
