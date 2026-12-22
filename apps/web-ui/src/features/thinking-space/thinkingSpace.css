@@ -44,6 +44,9 @@ body:has(.daylo-pop.is-open,.daylo-thinking-sheet) .daylo-thought-notice{visibil
   animation:daylo-sheet-rise .26s var(--daylo-ease);
 }
 .daylo-thinking-sheet[data-keyboard]{min-height:min(46%,calc(var(--sheet-limit) * .82));padding-bottom:10px}
+@media(prefers-reduced-motion:no-preference) {
+  .daylo-thinking-sheet:not([data-dragging]) { transition:translate 160ms var(--daylo-ease); }
+}
 html[data-native-resize-host="ios"] .daylo-thinking-sheet {
   min-height:min(calc(40% + 6% * var(--keyboard-progress,0)),var(--sheet-limit,100%));
   padding-bottom:calc(10px + (8px + var(--app-safe-area-bottom,0px)) * (1 - var(--keyboard-progress,0)));

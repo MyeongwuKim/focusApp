@@ -98,8 +98,11 @@ export default function WebViewScreen() {
   const [canGoBack, setCanGoBack] = useState(false);
   const [isExternalNavigation, setIsExternalNavigation] = useState(false);
   const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const nativePlatform = useMemo(() => resolveNativePlatform(), []);
+  // 로컬 iOS 화면은 WebView 크기만 바꾼다. 바깥 스크롤을 잠가도 입력란과 목록 내부는 스크롤할 수 있다.
+  const managesKeyboard = nativePlatform === "ios" && !isExternalNavigation;
   const { container: webViewContainerRef, inset: keyboardInset } = useWebViewKeyboardInset(
-    webViewRef, !isExternalNavigation, webViewGeneration
+    webViewRef, managesKeyboard, webViewGeneration
   );
   const [isPermissionIntroReady, setIsPermissionIntroReady] = useState(false);
   const [isPermissionIntroVisible, setIsPermissionIntroVisible] = useState(false);
@@ -128,7 +131,6 @@ export default function WebViewScreen() {
   const [webUiEntryUri, setWebUiEntryUri] = useState<string | null>(null);
   const [webViewUri, setWebViewUri] = useState<string | null>(null);
   const nativeAppScheme = useMemo(() => resolveNativeAppScheme(), []);
-  const nativePlatform = useMemo(() => resolveNativePlatform(), []);
 
   const dispatchPendingRoute = useCallback(() => {
     if (!webUiEntryUri || !authDocument.capture(webUiEntryUri)) return;
@@ -1016,6 +1018,7 @@ export default function WebViewScreen() {
               domStorageEnabled
               hideKeyboardAccessoryView
               allowsBackForwardNavigationGestures={isExternalNavigation}
+              scrollEnabled={!managesKeyboard}
               bounces={false}
               overScrollMode="never"
               injectedJavaScriptBeforeContentLoaded={injectedBeforeContentLoaded}

@@ -27,7 +27,9 @@ export function createKeyboardFrameTracker(
     const animation = lastInset !== inset ? event : undefined;
     lastInset = inset;
     lastHeight = height;
-    commit(inset, height, animation);
+    // RN 0.81 Fabric은 iOS의 keyboard 곡선을 선형으로 처리한다.
+    // 전환 시간은 유지하고 키보드가 초반에 빠르게 이동하는 구간을 따라간다.
+    commit(inset, height, animation?.easing === "keyboard" ? { ...animation, easing: "easeOut" } : animation);
   }
 
   function update(frame: Frame, event?: KeyboardEvent) {

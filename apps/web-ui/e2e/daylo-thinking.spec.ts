@@ -43,7 +43,7 @@ async function assertPretendard(page: Page) {
 }
 
 /** GraphQL 경계에만 테스트 데이터를 제공한다. 외부 API나 브라우저 데이터의 실제 계정은 사용하지 않는다. */
-async function setup(page: Page, options: { failCreate?: boolean; failFirstConvert?: boolean; holdConvert?: boolean } = {}) {
+async function setup(page: Page, options: { failCreate?: boolean; failFirstConvert?: boolean; holdConvert?: boolean; holdCreate?: boolean } = {}) {
   const logs = new Map<string, DailyLogPayload>();
   const later = {
     offline: false, aiUnavailable: false, duplicate: false,
@@ -199,6 +199,7 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
       return send({ addTodoToPage: log });
     }
     if (name === "CreateThought" && input) {
+      if (options.holdCreate) await gate;
       if (options.failCreate) return fail("저장 응답 오류");
       const existing = [...records.values()].find(record => record.clientRecordId === input.clientRecordId);
       const record: ThoughtRecord = existing ?? { ...input, id: `record-${records.size + 1}`, state: "saved", createdAt, results: [], affectedDates: [], errorCode: null };
@@ -534,6 +535,21 @@ test("AC-05: 실패한 원문과 영수증을 그대로 재시도한다", async 
   expect(fixture.calls.filter(c => c.name === "CreateThought")).toHaveLength(1);
   expect(fixture.calls.filter(c => c.name === "ConvertThought").map(c => c.id)).toEqual(["record-1", "record-1"]);
   await evidence(info, fixture);
+});
+
+test("시트 모션 중에도 저장 대기 상태에서 닫으면 늦은 응답으로 변환하지 않는다", async ({ page }) => {
+  const fixture = await setup(page, { holdCreate: true });
+  await openThinking(page);
+  await page.getByRole("textbox", { name: "생각 입력" }).fill(source);
+  await page.getByRole("button", { name: "정리하기" }).click();
+  await expect.poll(() => fixture.calls.some(c => c.name === "CreateThought")).toBe(true);
+  await page.getByRole("button", { name: "닫기", exact: true }).click();
+  const response = page.waitForResponse(r => r.request().postData()?.includes("CreateThought") === true);
+  fixture.release();
+  await response;
+  await expect(page.locator(".daylo-thinking-sheet")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "메뉴 열기" })).toBeVisible();
+  expect(fixture.calls.some(c => c.name === "ConvertThought")).toBe(false);
 });
 
 test("AC-05: 처리 중 취소 뒤 늦은 성공 응답이 새 화면·행을 만들지 않는다", async ({ page }, info) => {
@@ -1334,6 +1350,92 @@ test.describe("생각 초안 지우기", () => {
     await openThinking(page);
     await expect(input).toHaveValue("");
     expect(calls.filter(call => call.name === "CreateThought")).toHaveLength(0);
+  });
+});
+
+test.describe("Thinking Space 시트 모션", () => {
+  test.use({ hasTouch: true, viewport: { width: 402, height: 476 } });
+
+  // iOS가 키보드만큼 화면을 줄인 상태에서 실제 헤더와 정리 버튼의 이동을 기록한다.
+  async function openEditor(page: Page) {
+    await setup(page);
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+      Object.assign(document.documentElement.dataset, {
+        nativeResizeHost: "ios", keyboardContainerHeight: "812", keyboardResized: "336",
+      });
+    }));
+    await openThinking(page);
+    const input = page.getByRole("textbox", { name: "생각 입력" });
+    await input.tap();
+    await page.locator(".daylo-thinking-sheet").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    return input;
+  }
+
+  async function sample(page: Page, action: () => Promise<void>) {
+    const trace = await page.evaluateHandle(() => {
+      const points: { top: number; bottom: number }[] = [];
+      const header = document.querySelector(".daylo-capture-head")!;
+      const button = document.querySelector(".daylo-thought-submit")!;
+      function frame() {
+        if (!header.isConnected) return;
+        points.push({ top: header.getBoundingClientRect().top, bottom: button.getBoundingClientRect().bottom });
+        id = requestAnimationFrame(frame);
+      }
+      let id = 0;
+      frame();
+      return () => { cancelAnimationFrame(id); return points; };
+    });
+    await action();
+    await page.waitForTimeout(350);
+    const frames = await trace.evaluate(stop => stop());
+    await trace.dispose();
+    return frames;
+  }
+
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    test(`긴 초안 지우기와 복원 시 버튼과 포커스 유지 (${reducedMotion})`, async ({ page }, info) => {
+      await page.emulateMedia({ reducedMotion });
+      const input = await openEditor(page);
+      const text = "주말 여행 일정 정리하기. 이동 수단과 숙소 알아보기. ".repeat(10);
+      await input.fill(text);
+      await screenshot(page, info, "long-draft");
+      for (const [label, expected] of [["지우기", ""], ["실행 취소", text]]) {
+        const frames = await sample(page, () => page.getByRole("button", { name: label, exact: true }).tap());
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue(expected);
+        const start = frames[0].top;
+        const end = frames[frames.length - 1].top;
+        expect((end - start) * (expected ? -1 : 1)).toBeGreaterThan(50);
+        expect(frames.some(f => f.top > Math.min(start, end) + 1 && f.top < Math.max(start, end) - 1)).toBe(reducedMotion === "no-preference");
+        expect(Math.max(...frames.map(f => Math.abs(f.bottom - 466)))).toBeLessThan(1);
+      }
+    });
+  }
+
+  test("짧게 끌면 복귀하고 길게 끌면 중복 닫기에도 홈으로 한 번만 돌아간다", async ({ page }) => {
+    const input = await openEditor(page);
+    await input.fill("여행가기");
+    const header = page.locator(".daylo-capture-head");
+    const top = await header.evaluate(el => el.getBoundingClientRect().top);
+    const drag = async (offset: number) => {
+      await page.mouse.move(180, top + 10);
+      await page.mouse.down();
+      await page.mouse.move(180, top + 10 + offset, { steps: 4 });
+    };
+    await drag(46);
+    const back = await sample(page, () => page.mouse.up());
+    expect(back.some(f => f.top > top + 1 && f.top < top + 45)).toBe(true);
+    expect(back[back.length - 1].top).toBeCloseTo(top, 0);
+    await expect(input).toHaveValue("여행가기");
+    await drag(90);
+    const exit = await sample(page, async () => {
+      await page.mouse.up();
+      await page.keyboard.press("Escape");
+    });
+    expect(exit.some(f => f.top > top + 92)).toBe(true);
+    await expect(input).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "메뉴 열기" })).toBeVisible();
+    await expect(page).toHaveURL(/#\/date-tasks/);
   });
 });
 

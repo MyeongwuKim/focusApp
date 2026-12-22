@@ -59,3 +59,22 @@ test("빠른 재입력에서 이전 닫힘과 늦은 측정은 무시하고 최�
   measure();
   assert.deepEqual(changes, [[0, 0, false], [353, 812, true], [396, 812, false]]);
 });
+
+test("iOS 키보드의 기본 곡선만 감속으로 보정하고 전환 시간과 명시된 곡선은 유지한다", () => {
+  const { createKeyboardFrameTracker } = createRequire(import.meta.url)("../src/features/bridge/webViewKeyboardFrame.ts");
+  const animations = [];
+  const tracker = createKeyboardFrameTracker(
+    callback => callback(0, 62, 402, 812),
+    (_, __, event) => { if (event) animations.push([event.easing, event.duration]); },
+  );
+  tracker.start();
+  const open = Object.freeze({ ...show, easing: "keyboard" });
+  tracker.willShow(open);
+  tracker.willChangeFrame(open);
+  tracker.didShow(open);
+  tracker.willHide({ ...show, easing: "keyboard", duration: 285 });
+  tracker.didHide();
+  tracker.willShow({ ...show, easing: "linear", duration: 120 });
+  tracker.willHide({ ...show, easing: "easeInEaseOut", duration: 0 });
+  assert.deepEqual(animations, [["easeOut", 250], ["easeOut", 285], ["linear", 120], ["easeInEaseOut", 0]]);
+});

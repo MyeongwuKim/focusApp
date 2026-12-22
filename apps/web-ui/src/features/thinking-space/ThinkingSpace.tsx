@@ -260,7 +260,7 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
       </button>
     ) : null;
   return (
-    <ThinkingSheet action={draftAction}>
+    <ThinkingSheet action={draftAction} animateExit={!state.isBusy && !flowRecord}>
     <section className="daylo-thinking-space" data-restored={review?.id === restoredRecordId || undefined} onKeyDown={event => {
       if (active !== null && event.key === "Escape") {
         event.stopPropagation();
