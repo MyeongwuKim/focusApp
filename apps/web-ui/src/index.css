@@ -1,25 +1,19 @@
 @import "tailwindcss";
-@plugin "daisyui" {
-  themes:
-    light --default,
-    cupcake,
-    lofi,
-    retro,
-    nord,
-    autumn,
-    synthwave,
-    coffee,
-    dracula,
-    night,
-    black,
-    sunset,
-    corporate,
-    business,
-    wireframe,
-    dim,
-    winter,
-    forest,
-    luxury;
+@import "./components/ui/controls.css";
+
+/* 공통 Tailwind 색상과 포털은 현재 Daylo 프리셋의 의미별 색상을 공유한다. */
+@theme static {
+  --color-base-100: var(--daylo-surface, #fff);
+  --color-base-200: var(--daylo-canvas, #f8f7f4);
+  --color-base-300: var(--daylo-stroke, #e2e0e6);
+  --color-base-content: var(--daylo-text, #23232b);
+  --color-primary: var(--daylo-primary, #6352e8);
+  --color-primary-content: var(--daylo-on-primary, #fff);
+  --color-error: var(--daylo-error, #b42332);
+  --color-error-content: #fff;
+  --color-warning: var(--daylo-warning, #7e5617);
+  --color-success: var(--color-primary);
+  --color-info: oklch(58% 0.158 241.966);
 }
 
 @layer base {
@@ -299,7 +293,7 @@
   }
 
   /* 월 선택창을 연 동안에만 헤더를 달력 본문보다 위로 올려 셀 내용과 겹치지 않게 한다. */
-  .sketchbook-page-header:has(.dropdown[open]) {
+  .sketchbook-page-header:has(.month-picker[open]) {
     z-index: 100 !important;
   }
 
@@ -2528,7 +2522,7 @@
     color: rgba(67, 62, 53, 0.68) !important;
   }
 
-  .sketchbook-bundle-manage > .grid:first-child button.btn-primary {
+  .sketchbook-bundle-manage > .grid:first-child button.ui-button-primary {
     background: linear-gradient(transparent 58%, rgba(224, 173, 55, 0.28) 58% 88%, transparent 88%) !important;
     color: #433e35 !important;
   }
@@ -2852,7 +2846,7 @@
     color: rgba(67, 62, 53, 0.76) !important;
   }
 
-  .sketchbook-memo-editor .memo-editor-toolbar > button.btn-primary {
+  .sketchbook-memo-editor .memo-editor-toolbar > button.ui-button-primary {
     background: linear-gradient(
       transparent 58%,
       rgba(224, 173, 55, 0.24) 58% 88%,
@@ -2980,7 +2974,7 @@
     font-size: 0.95rem;
   }
 
-  .sketchbook-stats-page .stats-period-filter button.btn-primary {
+  .sketchbook-stats-page .stats-period-filter button.ui-button-primary {
     border-color: rgba(104, 131, 107, 0.62) !important;
     background:
       linear-gradient(transparent 55%, rgba(132, 172, 137, 0.28) 55% 88%, transparent 88%),
@@ -3865,31 +3859,31 @@
     flex: 0 0 auto;
   }
 
-  [data-theme="black"] .calendar-date-cell .calendar-date-bar {
+  [data-scheme="dark"] .calendar-date-cell .calendar-date-bar {
     background: color-mix(in oklab, var(--color-primary) 30%, var(--color-base-200) 70%);
     color: color-mix(in oklab, var(--color-base-content) 92%, white 8%);
   }
 
-  [data-theme="black"] .calendar-date-cell .calendar-date-more {
+  [data-scheme="dark"] .calendar-date-cell .calendar-date-more {
     color: color-mix(in oklab, var(--color-base-content) 85%, white 15%);
   }
 
-  [data-theme="black"] .calendar-date-cell .calendar-date-holiday {
+  [data-scheme="dark"] .calendar-date-cell .calendar-date-holiday {
     color: color-mix(in oklab, var(--color-error) 80%, white 20%);
   }
 
-  [data-theme="black"] .calendar-date-cell .calendar-date-icon {
+  [data-scheme="dark"] .calendar-date-cell .calendar-date-icon {
     border: 1px solid color-mix(in oklab, var(--color-base-content) 25%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-base-content) 10%, transparent);
   }
 
-  [data-theme="black"] .calendar-date-cell .calendar-date-icon--memo {
+  [data-scheme="dark"] .calendar-date-cell .calendar-date-icon--memo {
     background: color-mix(in oklab, var(--color-base-100) 94%, transparent);
     color: var(--color-info);
     border-color: color-mix(in oklab, var(--color-info) 45%, transparent);
   }
 
-  [data-theme="black"] .calendar-date-cell .calendar-date-icon--done {
+  [data-scheme="dark"] .calendar-date-cell .calendar-date-icon--done {
     background: color-mix(in oklab, var(--color-base-100) 94%, transparent);
     color: var(--color-success);
     border-color: color-mix(in oklab, var(--color-success) 45%, transparent);
@@ -4151,16 +4145,7 @@
   text-align: center;
 }
 
-[data-theme="black"] .rest-coffee-scene,
-[data-theme="night"] .rest-coffee-scene,
-[data-theme="dracula"] .rest-coffee-scene,
-[data-theme="dim"] .rest-coffee-scene,
-[data-theme="sunset"] .rest-coffee-scene,
-[data-theme="forest"] .rest-coffee-scene,
-[data-theme="luxury"] .rest-coffee-scene,
-[data-theme="coffee"] .rest-coffee-scene,
-[data-theme="synthwave"] .rest-coffee-scene,
-[data-theme="business"] .rest-coffee-scene {
+[data-scheme="dark"] .rest-coffee-scene {
   background:
     radial-gradient(circle at 50% 42%, rgba(244, 104, 79, 0.12), transparent 42%),
     rgba(15, 23, 42, 0.54);

@@ -1,3 +1,5 @@
+import { editions } from "./replay/story";
+import { Replay } from "./replay/Replay";
 import { useDateListMotion } from "./useDateListMotion";
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -38,6 +40,7 @@ export function ActivityMonth({ date, today, initialTop, select }: {
     if (list.current) list.current.scrollTop = topOnMount.current;
   }, []);
   const selected = useRef<HTMLButtonElement | null>(null);
+  const [replay, setReplay] = useState(false);
   const [month, setMonth] = useState(() => parseDateKey(date));
   const year = month.getFullYear(), m = month.getMonth();
   const start = useMemo(() => new Date(year, m, 1), [year, m]);
@@ -90,9 +93,18 @@ export function ActivityMonth({ date, today, initialTop, select }: {
         <small>{year}</small>
         <SlidingNumber date value={String(m + 1)} order={order} />월
       </h2>
+      {rows.length > 0 && <button type="button" className="replay-open" aria-label="Daylo Replay"
+        aria-haspopup="dialog" data-theme-name={editions.month}
+        onClick={() => setReplay(true)}>
+        <span className="replay-badge" key={monthKey}>
+          <span className="replay-play" aria-hidden="true" />
+          <span><span className="replay-brand">Daylo </span>Replay</span>
+        </span>
+      </button>}
       <button aria-label="이전 달" disabled={year === 1000 && m === 0} onClick={() => setMonth(new Date(year, m - 1, 1))}><FiChevronLeft /></button>
       <button aria-label="다음 달" disabled={year === 9999 && m === 11} onClick={() => setMonth(new Date(year, m + 1, 1))}><FiChevronRight /></button>
     </div>
+    {replay && rows.length > 0 && <Replay anchor={rows[0].key} today={today} close={() => setReplay(false)} />}
     <dl className="log-totals" aria-busy={metrics.isFetching}>
       <div><dt>완료한 할 일</dt><dd><SlidingNumber value={known ? String(done) : "—"} order={order} />/{known ? total : "—"}</dd></div>
       <div><dt>집중 시간</dt><dd><SlidingNumber value={known ? String(focus) : "—"} order={order} />분</dd></div>

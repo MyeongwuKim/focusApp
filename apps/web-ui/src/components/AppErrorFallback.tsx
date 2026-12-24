@@ -11,7 +11,7 @@ export function AppErrorFallback() {
         <p className="mt-2 text-sm text-base-content/70">잠시후 다시 시도해주세요.</p>
         <button
           type="button"
-          className="btn btn-primary mt-6 w-full"
+          className="ui-button ui-button-primary mt-6 w-full"
           onClick={() => {
             window.location.reload();
           }}

@@ -1,0 +1,122 @@
+.replay.replay[data-theme-name=pulse] {
+  --rp-bg:#d4ff34;--rp-fg:#102819;--accent:#123ade;
+  --ed-enter:ed-kick .42s cubic-bezier(.19,.95,.29,1.19) backwards;
+}
+.replay[data-theme-name=pulse]:is([data-scene=best],[data-scene=done],[data-scene=streak]) {
+  --rp-bg:#123ade;--rp-fg:#fff;--accent:#d4ff34;
+}
+.replay.replay[data-theme-name=archive] {
+  --rp-bg:#f8dfbd;--rp-fg:#3c271c;--accent:#9c311e;
+  --ed-enter:ed-press .92s cubic-bezier(.18,.71,.27,1) backwards;
+}
+.replay[data-theme-name=archive]:is([data-scene=highlight],[data-scene=focus]) {
+  --rp-bg:#7c281a;--rp-fg:#fff5e1;--accent:#ffc690;
+}
+.replay.replay[data-theme-name=rewind] {
+  --rp-bg:#110f13;--rp-fg:#fff4dd;--accent:#edc68c;
+  --ed-enter:ed-dissolve 1.35s ease-out backwards;
+  background-image:radial-gradient(ellipse at 50% 40%,#51322466,transparent 69%);
+}
+.ed-scene {
+  --ed-space:min(5vh,10cqw);
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  width:100%;gap:var(--ed-space);color:var(--rp-fg);
+}
+.ed-scene[data-preview=true] {--ed-space:min(6cqh,9cqw)}
+.ed-line {
+  width:100%;display:flex;align-items:center;justify-content:space-between;
+  font:700 min(4.1cqw,2.6vh)/1.1 var(--daylo-numbers);letter-spacing:.05em;
+}
+.ed-title,.ed-detail {font:650 min(6cqw,3.5vh)/1.35 var(--daylo-sans);letter-spacing:-.04em}
+.ed-figure {
+  color:var(--accent);font:780 min(39cqw,18vh)/.94 var(--daylo-numbers);
+  white-space:nowrap;letter-spacing:-.065em;
+}
+.ed-figure span {font:700 min(9cqw,5vh)/1 var(--daylo-sans);letter-spacing:-.03em;margin-left:.1em}
+.ed-highlight {width:100%}
+.ed-highlight time {font-size:min(4.8cqw,2.6vh);color:var(--accent)}
+.ed-highlight b {
+  display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:3;-webkit-box-orient:vertical;
+  margin-top:1.6vh;font-size:min(10cqw,5.2vh);letter-spacing:-.05em;line-height:1.2;
+}
+
+/* Pulse의 요일 스트립은 월요일부터 일요일까지의 활동을 그대로 표시한다. */
+.ed-pulse-name {
+  color:var(--accent);font:950 min(31cqw,21vh)/.87 var(--daylo-sans);
+  transform:skewX(-12deg);letter-spacing:-.08em;padding-right:.07em;
+}
+.ed-scene[data-preview=true] .ed-pulse-name {font-size:min(31cqw,37cqh)}
+.ed-strip {width:100%;display:grid;grid-template-columns:repeat(7,1fr);gap:1cqw}
+.ed-strip li {
+  padding:2cqw 0;border:1px solid currentColor;
+  font:700 min(4.6cqw,2.6vh)/1.1 var(--daylo-sans);
+}
+.ed-strip li[data-active=true] {color:var(--rp-bg);background:var(--rp-fg);border-color:var(--rp-fg)}
+.ed-scene[data-edition=pulse] .ed-figure {transform:skewX(-9deg);font-weight:900}
+.ed-scene[data-edition=pulse] .ed-title {
+  color:var(--rp-bg);background:var(--rp-fg);padding:.24em .66em;transform:rotate(-4deg);
+}
+
+/* Archive는 호수와 날짜, 주별 목차를 같은 인쇄면에 정렬한다. */
+.ed-scene[data-edition=archive] {text-align:left;align-items:stretch}
+.ed-scene[data-edition=archive] .ed-line {
+  padding-block:1.7cqw;border-block:1px solid;letter-spacing:.12em;font-weight:560;
+}
+.ed-archive-name,.ed-index,.ed-scene[data-edition=archive] .ed-figure {
+  font:italic 400 min(30cqw,21vh)/1 Georgia,"Times New Roman",serif;
+  letter-spacing:-.078em;color:var(--accent);padding-right:.1em;
+}
+.ed-archive-name {text-align:center}
+.ed-scene[data-preview=true] .ed-archive-name {font-size:min(30cqw,37cqh)}
+.ed-colophon {
+  border-top:1px solid;padding-top:2.2cqw;text-align:right;
+  font:550 min(4.6cqw,2.8vh)/1.2 var(--daylo-sans);
+}
+.ed-scene[data-edition=archive] .ed-highlight {border-top:1px solid;padding-top:2.2vh}
+.ed-scene[data-edition=archive] .ed-highlight b {font-weight:500}
+.ed-index {font-size:min(21cqw,11vh)}
+.ed-weeks {border-bottom:1px solid}
+.ed-weeks li {
+  display:grid;grid-template-columns:1fr 1fr 1.55fr;align-items:baseline;gap:1.5cqw;
+  border-top:1px solid;padding-block:min(4cqw,1.75vh);font-size:min(4.25cqw,2.45vh);
+  font-variant-numeric:tabular-nums;letter-spacing:-.04em;
+}
+.ed-weeks li span:last-child {text-align:right;color:var(--accent)}
+
+/* Rewind의 활자와 크레딧은 영화 타이틀처럼 천천히 나타난다. */
+.ed-scene[data-edition=rewind] .ed-title,.ed-film {
+  font:500 min(4.3cqw,2.5vh)/1.3 var(--daylo-sans);letter-spacing:.16em;
+}
+.ed-year,.ed-scene[data-edition=rewind] .ed-figure {
+  color:var(--accent);font:400 min(40cqw,21vh)/1 Georgia,"Times New Roman",serif;letter-spacing:-.055em;
+}
+.ed-scene[data-preview=true] .ed-year {font-size:min(40cqw,42cqh)}
+.ed-film {letter-spacing:.4em;padding-left:.4em}
+.ed-months {
+  display:grid;grid-template-columns:repeat(3,1fr);width:100%;
+  gap:min(3vh,6cqw) 4cqw;font-size:min(4.5cqw,2.55vh);font-variant-numeric:tabular-nums;
+}
+.ed-months li {display:flex;justify-content:space-between;align-items:baseline}
+.ed-months li[data-best=true] {color:var(--accent);border-bottom:1px solid}
+.ed-months b {font-weight:600}
+.ed-credits {display:grid;gap:min(4vh,8cqw);width:100%;text-align:left}
+.ed-credits li {display:flex;align-items:baseline;gap:5cqw;font-size:min(5.5cqw,3vh)}
+.ed-credits time {color:var(--accent);font:italic 400 1em Georgia,"Times New Roman",serif}
+.ed-credits b {font-weight:510;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 재생 중에만 타임라인에 포함한다. 수동 탐색에서는 완성된 장면을 유지한다. */
+@media (prefers-reduced-motion:no-preference) {
+  .rp-stage[data-moving=true] .ed-scene > :not(ol),.rp-stage[data-moving=true] .ed-scene li {
+    animation:var(--ed-enter);
+  }
+  .rp-stage[data-moving=true] .ed-scene > :nth-child(2):not(ol) {animation-delay:.24s}
+  .rp-stage[data-moving=true] .ed-scene > :nth-child(3):not(ol) {animation-delay:.48s}
+  .rp-stage[data-moving=true] .ed-scene[data-edition=archive] .ed-highlight:last-child {animation-delay:.85s}
+  .rp-stage[data-moving=true] .ed-year {animation:ed-film-title 3.5s ease-out backwards}
+  .rp-stage[data-moving=true] .ed-credits li {animation:ed-roll 1.6s ease-out backwards}
+}
+@keyframes ed-kick {from {opacity:0;translate:-12cqw 0;scale:.85}}
+@keyframes ed-press {from {clip-path:inset(0 100% 0 0);translate:0 12px}to {clip-path:inset(0)}}
+@keyframes ed-dissolve {from {opacity:0;scale:.93}}
+@keyframes ed-film-title {from {opacity:0;letter-spacing:.06em;scale:.84}40% {opacity:1}}
+@keyframes ed-roll {from {opacity:0;translate:0 5vh}}

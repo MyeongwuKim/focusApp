@@ -1,9 +1,5 @@
 /* body에 렌더링되는 집중 설정, 드래그와 Flow에도 같은 시맨틱 색상을 전달한다. */
 html[data-preset] {
-  --color-base-100:var(--daylo-surface); --color-base-200:var(--daylo-canvas);
-  --color-base-300:var(--daylo-stroke); --color-base-content:var(--daylo-text);
-  --color-primary:var(--daylo-primary); --color-primary-content:var(--daylo-on-primary);
-  --color-error:var(--daylo-error); --color-error-content:#fff; --color-warning:var(--daylo-warning); --color-success:var(--daylo-primary);
   background:var(--daylo-canvas); color:var(--daylo-text);
 }
 html[data-preset][data-scheme=dark] { --color-error-content:#351417; }

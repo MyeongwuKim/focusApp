@@ -520,8 +520,8 @@ function App() {
           {backendBootState === "error" ? (
             <div className="daylo-state">
               <p role="alert">{backendBootError ?? "로그인 정보를 확인할 수 없어요."}</p>
-              <button className="btn btn-primary" onClick={retryBackendBoot}>다시 시도</button>
-              <button className="btn btn-ghost" onClick={() => useAuthStore.getState().clearAuth()}>다시 로그인</button>
+              <button className="ui-button ui-button-primary" onClick={retryBackendBoot}>다시 시도</button>
+              <button className="ui-button ui-button-ghost" onClick={() => useAuthStore.getState().clearAuth()}>다시 로그인</button>
             </div>
           ) : (
             <p className="daylo-state" role="status">로그인 확인 중...</p>

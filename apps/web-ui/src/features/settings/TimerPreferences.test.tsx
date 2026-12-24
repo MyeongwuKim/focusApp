@@ -53,3 +53,20 @@ it("계정 삭제 실패 시 제안을 유지하고 성공 시 해당 계정의 
     request.mockRestore();
   }
 });
+
+it("미설정에서는 1분부터 시작하고 1분과 180분 경계에서 조절을 멈춘다", async () => {
+  const { setTimerDefault, readTimerDefaults } = await import("./timerDefaults");
+  signIn("bounds");
+  render(<TimerPreferences />);
+  const plus = screen.getByRole("button", { name: "집중 1분 늘리기" });
+  const minus = screen.getByRole("button", { name: "집중 1분 줄이기" });
+  fireEvent.click(plus);
+  expect(readTimerDefaults().focus).toBe(1);
+  expect(minus).toBeDisabled();
+  act(() => { setTimerDefault("focus", 179); });
+  fireEvent.click(plus);
+  expect(plus).toBeDisabled();
+  expect(readTimerDefaults().focus).toBe(180);
+  fireEvent.click(minus);
+  expect(readTimerDefaults().focus).toBe(179);
+});

@@ -13,17 +13,17 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const variantClassName: Record<ButtonVariant, string> = {
   default: "",
-  primary: "btn-primary",
-  ghost: "btn-ghost",
-  outline: "btn-outline",
-  error: "btn-error",
+  primary: "ui-button-primary",
+  ghost: "ui-button-ghost",
+  outline: "ui-button-outline",
+  error: "ui-button-error",
 };
 
 const sizeClassName: Record<ButtonSize, string> = {
-  xs: "btn-xs",
-  sm: "btn-sm",
+  xs: "ui-button-xs",
+  sm: "ui-button-sm",
   md: "",
-  lg: "btn-lg",
+  lg: "ui-button-lg",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -40,13 +40,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref
 ) {
   const classNames = [
-    "btn",
+    "ui-button",
     variantClassName[variant],
     sizeClassName[size],
-    block ? "btn-block" : "",
-    circle ? "btn-circle" : "",
-    square ? "btn-square" : "",
-    "outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0",
+    block ? "ui-button-block" : "",
+    circle ? "ui-button-circle" : "",
+    square ? "ui-button-square" : "",
     className ?? "",
   ]
     .filter(Boolean)

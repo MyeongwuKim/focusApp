@@ -9,7 +9,7 @@ export function BackendConnectionBanner({ state, errorMessage, onRetry }: Backen
     return (
       <div className="pointer-events-none fixed inset-x-0 top-3 z-[90] flex justify-center px-4">
         <div className="pointer-events-auto inline-flex items-center gap-2 rounded-2xl border border-info/35 bg-base-100/95 px-3 py-2 text-sm text-base-content shadow-lg backdrop-blur">
-          <span className="loading loading-spinner loading-xs text-info" />
+          <span className="ui-spinner size-3 text-info" />
           서버 연결 확인 중...
         </div>
       </div>
@@ -27,7 +27,7 @@ export function BackendConnectionBanner({ state, errorMessage, onRetry }: Backen
                 {errorMessage ?? "네트워크 상태를 확인해 주세요."}
               </p>
             </div>
-            <button type="button" className="btn btn-xs btn-error rounded-lg" onClick={onRetry}>
+            <button type="button" className="ui-button ui-button-xs ui-button-error rounded-lg" onClick={onRetry}>
               재시도
             </button>
           </div>

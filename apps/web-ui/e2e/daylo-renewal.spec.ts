@@ -1097,7 +1097,7 @@ test("회고 추천을 수정·제외하고 원본과 함께 다음 날에 한 �
   await expect(page.getByText("추천 할 일 보기")).toBeVisible();
 });
 
-test("설정 7개 메뉴를 열고 터치와 키보드의 포커스 표시를 구분한다", async ({ page },info) => {
+test("설정 6개 메뉴를 열고 터치와 키보드의 포커스 표시를 구분한다", async ({ page },info) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const today = await installFixture(page);
   await page.goto(`/#/date-tasks?date=${today}`);
@@ -1111,16 +1111,16 @@ test("설정 7개 메뉴를 열고 터치와 키보드의 포커스 표시를 �
   await expect(page.getByRole("button",{name:"활동 기록",exact:true})).toHaveCSS("outline-style","solid");
   await page.getByRole("button",{name:"설정",exact:true}).click();
   const buttons = page.getByRole("navigation",{name:"설정 메뉴"}).getByRole("button");
-  const names = ["계정 관리","알림 설정","집중 및 휴식 시간 설정","햅틱 및 애니메이션 설정","테마 설정","AI 사용 및 개인정보 관리","앱 정보"];
-  await expect(buttons).toHaveCount(7);
+  const names = ["계정 관리","알림 설정","집중 및 휴식 시간 설정","테마 설정","AI 사용 및 개인정보 관리","앱 정보"];
+  await expect(buttons).toHaveCount(names.length);
   await expect(buttons.nth(1)).toContainText("꺼짐");
-  await expect(buttons.nth(4)).toContainText("Original");
+  await expect(buttons.nth(3)).toContainText("Original");
   for (const [i,name] of names.entries()) {
     await expect(buttons.nth(i)).toContainText(name);
     await expect(buttons.nth(i)).toHaveCSS("border-bottom-width","0px");
   }
   await page.screenshot({ path:info.outputPath("settings.png"), animations:"disabled" });
-  for (const i of [0,1,2,3,4,5,6]) {
+  for (const i of names.keys()) {
     await buttons.nth(i).click();
     await expect(page.getByRole("heading",{name:names[i],exact:true})).toBeVisible();
     await expect(page.locator(".daylo-overlay-active h1")).toHaveText(names[i]);
@@ -1134,12 +1134,12 @@ test("설정 7개 메뉴를 열고 터치와 키보드의 포커스 표시를 �
     }
     await page.screenshot({ path:info.outputPath("detail-"+i+".png"), animations:"disabled" });
     await page.getByRole("button",{name:"뒤로 가기",exact:true}).click();
-    await expect(buttons).toHaveCount(7);
+    await expect(buttons).toHaveCount(names.length);
   }
   await expect(buttons.nth(2)).toContainText("26분 / 10분");
   for (const [width,height] of [[390,844],[1440,900]]) {
     await page.setViewportSize({width,height});
-    await expect(buttons.nth(6)).toBeInViewport();
+    await expect(buttons.last()).toBeInViewport();
     await page.screenshot({path:info.outputPath("settings-"+width+".png"),animations:"disabled"});
   }
 });
@@ -1870,3 +1870,51 @@ for (const source of ["위젯 완료", "Flow 완료", "앱 복귀"]) {
     expect(generated).toBe(0);
   });
 }
+
+test("시간 설정에서 연타와 길게 누르기를 처리하고 동작 줄이기에서도 최종 시간을 저장한다", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("requestfailed", request => {
+    if (request.failure()?.errorText !== "net::ERR_ABORTED") errors.push(new URL(request.url()).pathname);
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installFixture(page);
+  await page.goto("/#/settings/timer");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const plus = button("집중 1분 늘리기");
+  const value = page.locator(".timer-stepper strong > span:last-child").first();
+  await button("집중 25분").click();
+  await button("휴식 10분").click();
+  for (let i = 0; i < 5; i++) await plus.click();
+  await expect(value).toHaveText("30");
+  await button("집중 1분 줄이기").click();
+  await expect(value).toHaveText("29");
+  await button("집중 15분").click();
+  await button("집중 45분").click();
+  await expect(value).toHaveText("45");
+  expect(await page.locator(".timer-pill").first().evaluate(el => el.getAnimations().length)).toBeGreaterThan(0);
+  await expect(page.locator(".timer-reels > span")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("timer.png") });
+  await plus.hover();
+  await page.mouse.down();
+  await expect.poll(async () => Number(await value.textContent())).toBeGreaterThanOrEqual(47);
+  await page.mouse.up();
+  const released = await value.textContent();
+  await expect(page.locator(".timer-reels > span")).toHaveCount(0);
+  await expect(value).toHaveText(released!);
+  await page.mouse.down();
+  await page.mouse.move(12, 12);
+  await page.mouse.up();
+  await expect(value).toHaveText(released!);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button("집중 60분").click();
+  await expect(value).toHaveText("60");
+  await expect(page.locator(".timer-reels > span")).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await expect(button("집중 60분")).toHaveAttribute("aria-pressed", "true");
+  await expect(button("휴식 10분")).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("desktop.png") });
+  expect(errors).toEqual([]);
+});

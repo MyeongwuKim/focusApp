@@ -45,7 +45,7 @@
 .activity-recap .daylo-summary {font:var(--daylo-type-task);font-weight:400;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;}
 .activity-recap .daylo-recap-stale {color:var(--daylo-warning);margin:10px 0 2px;}
 .daylo-activity [role=alert] {color:var(--daylo-error);}
-.daylo-activity [role=status] {color:var(--daylo-primary-ink);padding:6px 0 12px;}
+.daylo-activity [role=status]:not(.replay *) {color:var(--daylo-primary-ink);padding:6px 0 12px;}
 .daylo-detail-row {display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .daylo-carry-history+.daylo-carry-history {margin-top:12px;}
 .daylo-activity .activity-home-link {color:var(--daylo-muted);margin-top:16px;}

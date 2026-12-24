@@ -25,14 +25,46 @@
   letter-spacing: -.04em;
   margin-right: 4px;
 }
-.timer-presets { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; }
+.timer-presets { isolation: isolate; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; }
 .timer-presets button {
   min-height: 44px;
   padding: 0;
-  background: var(--daylo-canvas);
+  position: relative;
+  background: transparent;
   border-radius: 12px;
   font-size: 14px;
   font-weight: 500;
 }
-.timer-presets button[aria-pressed=true] { background: var(--daylo-primary); color: var(--daylo-on-primary); }
+.timer-presets button[aria-pressed=true] { color: var(--daylo-on-primary); }
 .timer-note { color: var(--daylo-muted); font-size: 13px; line-height: 1.55; margin: 12px 8px; word-break: keep-all; }
+
+.timer-stepper button, .timer-presets button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.timer-stepper output .pref-number { position: relative; }
+.timer-reels {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  overflow: hidden;
+  pointer-events: none;
+}
+.timer-reels > span { white-space: pre; height: 100%; }
+.timer-reels:not(:empty) + span { opacity: 0; }
+.timer-presets button::before, .timer-pill {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--daylo-canvas);
+  z-index: -2;
+}
+.timer-pill { background: var(--daylo-primary); z-index: -1; }
+@media (prefers-reduced-motion: no-preference) {
+  .timer-stepper button:enabled:active { transform: scale(.85); }
+  .timer-presets button { transition: color .16s ease; }
+}

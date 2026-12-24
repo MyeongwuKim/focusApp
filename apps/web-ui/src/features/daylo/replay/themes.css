@@ -1,0 +1,81 @@
+.replay[data-scene=end] .rp-stage {
+  gap:clamp(16px,4vh,40px);
+}
+.replay[data-scene=end] .rp-poster h2 {
+  font:850 min(28cqw,12vh)/.92 var(--daylo-sans);
+  letter-spacing:-.045em;
+}
+.replay .rp-poster h2 span {
+  display:block;
+  font-size:min(17cqw,8vh);letter-spacing:-.04em;
+  line-height:1.08;
+}
+.replay .rp-poster b {
+  display:block;
+  width:max-content;
+  margin:1.6vh auto 0;
+  padding:.5em 1em;
+  border-radius:4em;
+  background:#daff80;
+  color:#151414;
+  font:700 min(5.6cqw,2.8vh)/1 var(--daylo-sans);
+  transform:rotate(-5deg);
+}
+.replay[data-theme-name=editorial] .rp-poster h2 {
+  text-align:center;
+  font:italic 400 min(26cqw,12vh)/.93 Georgia,"Times New Roman",serif;
+  color:var(--accent);
+}
+.replay[data-theme-name=editorial] .rp-poster h2 span {
+  color:var(--rp-fg);
+  margin-bottom:.06em;
+}
+.replay[data-theme-name=editorial] .rp-quotes h2 {
+  border-block:1px solid;
+  padding-block:.65em;
+  font-weight:500;
+}
+.replay[data-theme-name=editorial] .rp-quotes time {
+  display:block;
+  font:italic 400 min(12cqw,5.5vh)/1 Georgia,"Times New Roman",serif;
+  letter-spacing:-.055em;
+}
+.replay[data-theme-name=editorial] .rp-quotes p {
+  font-size:min(7.7cqw,4.3vh);
+  line-height:1.3;
+  font-weight:600;
+}
+.replay[data-theme-name=swiss][data-scene=end] {
+  --rp-bg:#141414;
+  --rp-fg:#f3f0e8;
+  --accent:#ff542e;
+}
+.replay[data-theme-name=swiss] .rp-poster h2 span {color:var(--rp-fg)}
+.replay[data-theme-name=swiss] .rp-poster h2 {color:var(--accent);border-color:var(--rp-fg)}
+.replay[data-theme-name=swiss][data-scene=end] .rp-stage dl div {
+  border-color:var(--rp-fg);
+  align-items:center;
+}
+.replay[data-theme-name=swiss][data-scene=end] .rp-stage dd {font-weight:720}
+.replay[data-theme-name=midnight] .rp-poster h2 {
+  font-weight:470;
+  letter-spacing:-.045em;
+  color:var(--accent);
+}
+.replay[data-theme-name=midnight] .rp-poster h2 span {color:var(--rp-fg)}
+.replay[data-scene=end][data-theme-name=midnight] .rp-stage dl div:first-child {
+  display:grid;
+  gap:4px;
+}
+.replay[data-scene=end][data-theme-name=midnight] .rp-stage dl div:first-child dd {
+  font-size:min(12cqw,6.5vh);
+}
+.replay[data-scene=end] .rp-stage dl div {padding-block:min(1.4vh,12px)}
+.replay[data-scene=end] .rp-stage dd {font-size:min(9cqw,5vh)}
+@media (max-height:650px) {
+  .replay[data-scene=end] .rp-stage {gap:12px}
+  .replay[data-scene=end] .rp-stage dl div {padding-block:5px}
+  .replay[data-scene=end][data-theme-name] .rp-poster h2 {font-size:9.5vh}
+  .replay .rp-poster h2 span {font-size:7vh}
+  .replay[data-scene=end] .rp-stage button {min-height:44px}
+}

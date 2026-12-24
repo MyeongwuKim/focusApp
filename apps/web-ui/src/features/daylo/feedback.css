@@ -90,7 +90,7 @@ body:has(.action-sheet-overlay,.todo-focus-sheet-overlay,.daylo-thinking-sheet,.
   border:0; border-radius:var(--style-button-radius); box-shadow:none; text-shadow:none;
 }
 .confirm-modal__button[data-tone=primary],.time-picker-sheet__actions .time-picker-sheet__button--apply,
-.todo-focus-sheet__button[data-tone=primary],.daylo-focus-surface .daylo-focus-actions .btn-primary {
+.todo-focus-sheet__button[data-tone=primary],.daylo-focus-surface .daylo-focus-actions .ui-button-primary {
   background:var(--daylo-primary); color:var(--daylo-on-primary);
 }
 .confirm-modal__button[data-tone=danger] { background:var(--daylo-error); color:var(--color-error-content); }

@@ -10,6 +10,7 @@ import { registerAuthRoute } from "./modules/auth/auth.route.js";
 import { registerHandwritingRecognitionRoute } from "./modules/handwriting/handwriting-recognition.route.js";
 import { registerMotivationMessageRoute } from "./modules/motivation/motivation-message.route.js";
 import { registerNotificationBatchRoute } from "./modules/notification-batch/notification-batch.route.js";
+import { registerReplayRoute } from "./modules/replay/replay.route.js";
 import { registerStatsCommentaryRoute } from "./modules/stats/stats-commentary.route.js";
 import { getBearerToken, resolveUserIdFromSessionToken } from "./common/auth/session.js";
 import { captureGraphQLError, captureServerError, resolveErrorCode } from "./common/observability/sentry.js";
@@ -228,6 +229,7 @@ export async function createApp() {
   });
 
   await registerStatsCommentaryRoute(app);
+  registerReplayRoute(app, request => authenticatedUserIdMap.get(request));
   await registerMotivationMessageRoute(app);
   await registerHandwritingRecognitionRoute(app);
   await registerNotificationBatchRoute(app);

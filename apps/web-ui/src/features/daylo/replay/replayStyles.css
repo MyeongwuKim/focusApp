@@ -1,0 +1,75 @@
+.rp-styles {
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
+  width:min(100%,388px);align-self:center;margin:12px 0 6px;
+}
+.rp-shell .rp-styles button {
+  position:relative;display:grid;justify-items:center;gap:8px;
+  font:560 clamp(.65rem,3.25cqw,.82rem)/1.2 var(--daylo-sans);letter-spacing:-.02em;
+  padding-block:4px;opacity:1;text-decoration:none;border-radius:8px;
+}
+.rp-album {
+  display:grid;place-items:center;overflow:hidden;container-type:inline-size;
+  width:clamp(42px,min(14cqw,7vh),68px);aspect-ratio:1;border-radius:15%;
+  box-shadow:inset 0 0 0 1px #ffffff38,0 2px 5px #15102924;
+  transform:scale(.9);
+}
+.rp-styles [aria-pressed=true] .rp-album {outline:2px solid currentColor;outline-offset:3px;transform:scale(1)}
+.rp-styles [aria-pressed=true] {font-weight:780}
+.rp-album b {letter-spacing:-.065em}
+.rp-album[data-style=kinetic] {background:#5035ed}
+.rp-album[data-style=kinetic] b {color:#daff80;transform:rotate(-10deg);font-size:29cqw;line-height:.76;font-weight:900}
+.rp-album[data-style=editorial] {background:#f5efe1}
+.rp-album[data-style=editorial] b {
+  color:#aa392e;border-block:1px solid;padding:12cqw 0;font:italic 400 31cqw/1 Georgia,serif;
+}
+.rp-album[data-style=swiss] {background:#ff532c}
+.rp-album[data-style=swiss] b {color:#101010;font:800 72cqw/.95 var(--daylo-numbers);border-top:4cqw solid}
+.rp-album[data-style=midnight] {background:#101225}
+.rp-album[data-style=midnight] b {color:#d8d6ff;font:600 48cqw/.84 var(--daylo-numbers)}
+.rp-album[data-style=midnight] b::first-line {color:#61f5c1}
+.rp-recommended {
+  position:absolute;top:-6px;right:0;background:var(--rp-fg);color:var(--rp-bg);
+  font:700 .625rem/1.5 var(--daylo-sans);padding:1px 5px;border-radius:10px;
+}
+.replay .rp-shell .rp-edit {font-size:.85rem;letter-spacing:-.03em}
+.replay .rp-swiss b {font-size:min(72cqw,31vh)}
+.replay .rp-swiss b[data-long=true] {font-size:min(32cqw,21vh)}
+
+/* 안전 영역과 조작부를 먼저 확보한 뒤 남은 표지 높이에 맞춰 글자 크기를 정한다. */
+.replay[data-preview=true] .rp-shell {height:100%}
+.replay[data-preview=true] .rp-live {container-type:size;min-height:150px}
+.replay[data-preview=true] .rp-stage {color:var(--rp-fg);padding:0;gap:3cqh;min-height:0}
+.replay[data-preview=true] .rp-type {margin:3cqh 0}
+.replay[data-preview=true] .rp-type b {font-size:min(31cqw,23cqh)}
+.replay[data-preview=true] .rp-editorial :is(h2,p) {margin-top:6cqh}
+.replay[data-preview=true] .rp-editorial > b {font-size:min(31cqw,25cqh)}
+.replay[data-preview=true] .rp-midnight > div {margin:4cqh auto}
+.replay[data-preview=true] .rp-midnight b {font-size:min(58cqw,32cqh)}
+.replay[data-preview=true] .rp-swiss h2 {font-size:min(27cqw,21cqh)}
+.replay[data-preview=true] .rp-swiss > div {margin:3cqh 0 1cqh;padding-block:1.5cqh}
+.replay[data-preview=true] .rp-swiss b {font-size:min(72cqw,37cqh)}
+.replay[data-preview=true] .rp-swiss b[data-long=true] {font-size:min(32cqw,33cqh)}
+@container (max-height:260px) {
+  .replay[data-preview=true] .rp-stage {gap:0}
+  .replay[data-preview=true] .rp-stage :is(h2,p) {font-size:min(1rem,8cqh)}
+  .replay[data-preview=true] .rp-editorial :is(div,p) {padding-block:3px}
+  .replay[data-preview=true] .rp-swiss h2 {font-size:17cqh;padding-top:4px}
+  .replay[data-preview=true] .rp-swiss > div {margin:1cqh 0}
+}
+@media (max-height:730px) {
+  .replay .rp-shell .rp-start {min-height:46px;margin-block:4px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rp-album {transition:transform .35s cubic-bezier(.22,.9,.33,1.5)}
+  .rp-styles button:active .rp-album {transform:scale(.8)}
+  .replay[data-preview=true] .rp-stage {animation:rp-cover-in .18s ease-out}
+}
+@keyframes rp-cover-in {from {opacity:.35}}
+
+.replay-open[data-theme-name=archive] {--badge:#9c311e;--label:#fff7eb;--play:#f8dfbd}
+.rp-album[data-style=pulse] {background:#d4ff34}
+.rp-album[data-style=pulse] b {font:950 italic 28cqw/1 var(--daylo-sans);color:#102819;transform:rotate(-9deg)}
+.rp-album[data-style=archive] {background:#f8dfbd}
+.rp-album[data-style=archive] b {font:italic 26cqw/2 Georgia,serif;color:#9c311e;border-block:1px solid}
+.rp-album[data-style=rewind] {background:#110f13}
+.rp-album[data-style=rewind] b {font:400 36cqw/1 Georgia,serif;color:#edc68c;letter-spacing:.01em}

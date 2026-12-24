@@ -19,7 +19,7 @@ import "../features/settings/preferences.css";
 
 const groups = [
   ["account"],
-  ["notifications", "timer", "motion", "theme"],
+  ["notifications", "timer", "theme"],
   ["privacy", "about"],
 ] as const;
 
@@ -40,7 +40,6 @@ function SettingsIndex() {
     account: provider ? { apple: "Apple", google: "Google" }[provider] : "로그인 중",
     notifications: notifications.data ? (notifications.data.pushEnabled ? "켜짐" : "꺼짐") : notifications.isError ? "확인 불가" : "…",
     timer: focus || rest ? minute(focus) + " / " + minute(rest) : "미설정",
-    motion: "기기 설정",
     theme: styleNames[preset],
     privacy: "",
     about: version?.platform === "web" ? "웹" : version?.appVersion,
@@ -56,18 +55,12 @@ function SettingsIndex() {
   </nav>;
 }
 
-function DeviceInfo({ motion }: { motion: boolean }) {
+function DeviceInfo() {
   const version = useVersion();
   const app = version?.platform === "web" ? "웹 버전" : version?.appVersion ?? "확인 불가";
-  const haptic = version?.capabilities?.includes("haptics") ? "지원" : "미지원";
   return <div className="pref-group">
-    {motion ? <>
-      <div className="pref-row">기기 햅틱<span className="pref-value">{version ? haptic : "…"}</span></div>
-      <div className="pref-row">동작 줄이기<span className="pref-value">기기 설정에 따름</span></div>
-    </> : <>
-      <div className="pref-row">Daylo<span className="pref-value">{version ? app : "버전 확인 중…"}</span></div>
-      {version?.webUiVersion && <div className="pref-row">웹 버전<span className="pref-value">{version.webUiVersion}</span></div>}
-    </>}
+    <div className="pref-row">Daylo<span className="pref-value">{version ? app : "버전 확인 중…"}</span></div>
+    {version?.webUiVersion && <div className="pref-row">웹 버전<span className="pref-value">{version.webUiVersion}</span></div>}
   </div>;
 }
 
@@ -101,6 +94,7 @@ function PrivacyInfo() {
     <section className="pref-group">
       <div className="pref-block">Thinking Space<p>정리를 요청한 입력 원문</p></div>
       <div className="pref-block">AI로 나누기<p>선택한 할 일의 제목만 보내요.</p></div>
+      <div className="pref-block">Replay AI 대본<p>동의하고 만들 때만 완료·집중 요약 통계와 연출 정보를 보내요. 할 일 제목과 메모는 제외해요. Daylo 서버는 생성된 대본을 최대 24시간 재사용해요.</p></div>
       <div className="pref-block">하루 회고<p>선택한 날짜의 생각 원문, 할 일과 완료 상태, 집중 시간, 완료한 페이지 수와 이월 건수, 이전 30일 동안 하고 싶다고 쓴 문구 일부</p></div>
     </section>
     <h2 className="pref-label">기록 관리</h2>
@@ -121,9 +115,8 @@ export function SettingsPage({ forcedPathname }: { forcedPathname?: string }) {
     {section === "notifications" && <SettingsNotificationsView />}
     {section === "account" && <SettingsAccountView />}
     {section === "timer" && <TimerPreferences />}
-    {section === "motion" && <DeviceInfo motion />}
     {section === "theme" && <StylePicker />}
     {section === "privacy" && <PrivacyInfo />}
-    {section === "about" && <DeviceInfo motion={false} />}
+    {section === "about" && <DeviceInfo />}
   </div>;
 }

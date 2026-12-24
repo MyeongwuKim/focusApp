@@ -141,7 +141,7 @@ export function DrawerMenu({ isOpen }: DrawerMenuProps) {
           </div>
           <div className="sketchbook-drawer__rule mb-3 h-px w-full bg-base-300/90" />
 
-          <nav className="sketchbook-drawer__nav menu flex-1 gap-1 p-0 text-sm">
+          <nav className="sketchbook-drawer__nav flex flex-col flex-1 gap-1 p-0 text-sm">
             {DRAWER_ROUTES.map((route) => (
               <Fragment key={route.id}>
                 {route.id === "settings" ? (

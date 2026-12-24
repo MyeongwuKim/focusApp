@@ -447,7 +447,7 @@ function TaskManagementRouteContent({
         <section className="sketchbook-task-management relative flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-200/40 p-4">
           {isInitialCollectionsLoading ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-base-content/65">
-              <span className="loading loading-spinner loading-sm" />
+              <span className="ui-spinner size-4" />
               <p className="m-0 text-sm">할일 목록 불러오는 중...</p>
             </div>
           ) : (

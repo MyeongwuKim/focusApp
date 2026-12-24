@@ -11,7 +11,7 @@ export const InputField = forwardRef<HTMLInputElement, InputFieldProps>(function
   const baseClassName =
     variant === "plain"
       ? "outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
-      : "input input-bordered outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0";
+      : "ui-input";
 
   return <input ref={ref} className={[baseClassName, className ?? ""].join(" ").trim()} {...props} />;
 });

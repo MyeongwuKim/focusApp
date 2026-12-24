@@ -19,7 +19,7 @@ export function SegmentedToggle<T extends string>({
   size = "sm",
 }: SegmentedToggleProps<T>) {
   return (
-    <div className="join">
+    <div className="ui-segments">
       {options.map((option) => {
         const isActive = option.value === value;
         return (
@@ -27,7 +27,6 @@ export function SegmentedToggle<T extends string>({
             key={option.value}
             size={size}
             variant={isActive ? "primary" : "ghost"}
-            className="join-item"
             onClick={() => onChange(option.value)}
             aria-pressed={isActive}
           >

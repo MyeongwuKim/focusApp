@@ -494,7 +494,7 @@ export function CalendarPage({
                 <p className="m-0 text-sm font-semibold text-info">날짜 범위 선택 모드</p>
                 <p className="m-0 truncate text-xs text-base-content/72">통계를 낼 날짜 범위를 선택해 주세요.</p>
               </div>
-              <button type="button" className="btn btn-xs btn-ghost rounded-lg" onClick={resetRangeSelectionMode}>
+              <button type="button" className="ui-button ui-button-xs ui-button-ghost rounded-lg" onClick={resetRangeSelectionMode}>
                 닫기
               </button>
             </div>
@@ -512,12 +512,12 @@ export function CalendarPage({
             <p className="m-0 mb-2 text-[11px] text-base-content/66">
               {formatDateRangeKey(rangePopup.start)} ~ {formatDateRangeKey(rangePopup.end)}
             </p>
-            <button type="button" className="btn btn-sm btn-primary w-full rounded-lg" onClick={handleOpenRangeStats}>
+            <button type="button" className="ui-button ui-button-sm ui-button-primary w-full rounded-lg" onClick={handleOpenRangeStats}>
               통계 보기
             </button>
             <button
               type="button"
-              className="btn btn-sm btn-ghost mt-1.5 w-full rounded-lg"
+              className="ui-button ui-button-sm ui-button-ghost mt-1.5 w-full rounded-lg"
               onClick={resetRangeSelectionMode}
             >
               취소
