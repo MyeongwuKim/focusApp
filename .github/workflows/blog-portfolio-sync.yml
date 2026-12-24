@@ -1,0 +1,75 @@
+name: SimpleBlog portfolio sync
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  statuses: read
+  id-token: write
+concurrency:
+  group: blog-portfolio-sync-${{ github.repository }}
+  cancel-in-progress: true
+jobs:
+  sync:
+    if: github.event.deleted != true && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO_PRIVATE: ${{ github.event.repository.private }}
+      ENDPOINT: https://mw-simpleblog.vercel.app/api/portfolio/github
+    steps:
+      - name: Update portfolio development records
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -X GET "repos/$GITHUB_REPOSITORY/commits" -f sha="$GITHUB_SHA" -F per_page=5 > "$RUNNER_TEMP/portfolio-commits.json"
+          export OPEN_ISSUES="$(gh api -X GET search/issues -f "q=repo:$GITHUB_REPOSITORY is:issue is:open" -F per_page=1 --jq '.total_count' || echo null)"
+          export COMMITS_FILE="$RUNNER_TEMP/portfolio-commits.json"
+          last_state=""
+          sent=false
+          for attempt in {1..16}; do
+            export DEPLOYMENT="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" --jq '[.statuses[] | select(.context | ascii_downcase | contains("vercel"))][0].state // "null"' || echo null)"
+            if [ "$sent" = false ] || [ "$DEPLOYMENT" != "$last_state" ]; then
+              python3 - <<'PY' > "$RUNNER_TEMP/portfolio-payload.json"
+          import json,os
+          with open(os.environ["COMMITS_FILE"]) as f:
+              commits=json.load(f)
+          def title(commit):
+              if os.environ.get("REPO_PRIVATE","").lower()=="true": return "Development update"
+              lines=commit["commit"]["message"].splitlines()
+              return (lines[0] if lines else "Commit").strip()[:240] or "Commit"
+          try: issues=int(os.environ["OPEN_ISSUES"])
+          except ValueError: issues=None
+          deployment=os.environ["DEPLOYMENT"]
+          print(json.dumps({"sha":os.environ["GITHUB_SHA"],"commits":[{"sha":c["sha"],"title":title(c),"date":c["commit"]["committer"]["date"]} for c in commits],"openIssues":issues,"deployment":deployment if deployment in ["success","pending","failure","error"] else None}))
+          PY
+              token="$(curl --fail --silent --show-error --get \
+                -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                --data-urlencode "audience=$ENDPOINT" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')"
+              echo "::add-mask::$token"
+              code="$(curl --silent --show-error --max-time 25 -o "$RUNNER_TEMP/portfolio-reply.json" -w '%{http_code}' \
+                -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $token" \
+                --data-binary "@$RUNNER_TEMP/portfolio-payload.json" "$ENDPOINT" || true)"
+              unset token
+              if [ "$code" = 200 ]; then
+                if jq -e '.skipped == "repository_not_linked"' "$RUNNER_TEMP/portfolio-reply.json" >/dev/null; then
+                  echo "::notice::Link this repository and default branch in SimpleBlog portfolio management."
+                  exit 0
+                fi
+                jq -e '.ok == true' "$RUNNER_TEMP/portfolio-reply.json" >/dev/null
+                sent=true
+                last_state="$DEPLOYMENT"
+                echo "Portfolio activity synchronized."
+              elif [[ "$code" = 400 || "$code" = 403 || ( "$code" = 401 && "$DEPLOYMENT" = success && "$attempt" -ge 4 ) ]]; then
+                echo "::error::Portfolio endpoint rejected the signed snapshot (HTTP $code)."
+                exit 1
+              else
+                echo "::notice::Portfolio endpoint not ready (HTTP $code); retrying."
+              fi
+            fi
+            if [ "$sent" = true ] && [[ "$last_state" = success || "$last_state" = failure || "$last_state" = error || "$last_state" = null ]]; then break; fi
+            if [ "$attempt" -lt 16 ]; then sleep 25; fi
+          done
+          if [ "$sent" != true ]; then echo "::error::Portfolio synchronization did not complete."; exit 1; fi
