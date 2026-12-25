@@ -1,0 +1,73 @@
+name: Notify deployment result on Discord
+
+on:
+  workflow_run:
+    workflows:
+      - Deploy Native Version Policy to R2 (Dev)
+      - Deploy Native Version Policy to R2 (Prod)
+      - Deploy Web UI to R2 (Dev)
+      - Deploy Web UI to R2 (Prod)
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send deployment result
+        continue-on-error: true
+        shell: bash
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          PROJECT: ${{ github.event.repository.name }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [[ -z "$DISCORD_WEBHOOK_URL" ]]; then
+            echo "::warning::DISCORD_WEBHOOK_URL is not configured."
+            exit 0
+          fi
+
+          # 수동 배포에서는 실행 브랜치와 배포 대상 환경이 다를 수 있다.
+          case "$WORKFLOW" in
+            *" (Dev)") environment=Dev ;;
+            *" (Prod)") environment=Prod ;;
+            *) exit 0 ;;
+          esac
+
+          case "$RESULT" in
+            success)   status=성공; color=3066993 ;;
+            failure)   status=실패; color=15158332 ;;
+            cancelled) status=취소; color=9807270 ;;
+            *) exit 0 ;;
+          esac
+
+          payload=$(jq -n \
+            --arg project "$PROJECT" --arg workflow "$WORKFLOW" \
+            --arg environment "$environment" --arg branch "${BRANCH:-미확인}" \
+            --arg status "$status" --arg url "$RUN_URL" --argjson color "$color" '
+            {
+              allowed_mentions: {parse: []},
+              embeds: [{
+                title: $workflow,
+                url: $url,
+                color: $color,
+                fields: [
+                  {name: "프로젝트", value: $project, inline: true},
+                  {name: "배포 환경", value: $environment, inline: true},
+                  {name: "실행 결과", value: $status, inline: true},
+                  {name: "브랜치", value: $branch},
+                  {name: "GitHub Actions", value: ("[실행 상세 보기](" + $url + ")")}
+                ]
+              }]
+            }')
+
+          if ! curl --disable --silent --fail --output /dev/null \
+            --connect-timeout 5 --max-time 15 \
+            --header 'Content-Type: application/json' \
+            --data-binary "$payload" "$DISCORD_WEBHOOK_URL" 2>/dev/null; then
+            echo "::warning::Discord notification failed."
+          fi
