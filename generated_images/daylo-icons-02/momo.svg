@@ -1,0 +1,15 @@
+<svg viewBox="0 0 512 512" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+  <title>Momo</title>
+  <rect width="512" height="512" fill="#ffdec3"/>
+  <circle cx="363" cy="112" r="46" fill="#ff5a31"/>
+  <path fill="#292237" d="M-4 427 Q33 326 99 281 Q104 224 130 164Q138 149 149 161L202 218Q243 206 285 213L349 173Q366 164 366 188L360 248C428 285 499 373 521 482L523 522H-4Z"/>
+  <g transform="rotate(-8 239 296)" fill="#fff9ee">
+    <ellipse cx="200" cy="305" rx="30" ry="37"/>
+    <ellipse cx="293" cy="305" rx="30" ry="37"/>
+    <g fill="#292237"><ellipse cx="209" cy="295" rx="13.5" ry="18"/><ellipse cx="302" cy="295" rx="13.5" ry="18"/></g>
+    <path d="M237 337Q234 332 240 332H255Q261 332 258 337L251 344Q248 347 245 344Z" fill="#ff997e"/>
+  </g>
+  <g fill="none" stroke="#292237" stroke-width="9" stroke-linecap="round">
+    <path d="M104 317L35 296M87 339L36 340M397 291L448 263M404 308L462 304"/>
+  </g>
+</svg>

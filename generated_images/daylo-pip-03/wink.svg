@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <title>Daylo · Pip / wink</title>
+  <rect width="512" height="512" fill="#6352e8"/>
+  <g fill="#fffcea">
+    <path d="M110 319C82 267 114 178 194 141C278 102 371 125 404 190C445 273 386 352 311 374C265 388 214 382 180 367L100 408Q86 415 90 399Z"/>
+    <path d="M66 163Q60 148 75 140L99 131Q111 127 116 143L127 178Q130 191 117 188L78 174Q69 171 66 163Z"/>
+    <path d="M143 89Q142 75 157 71L181 66Q195 65 193 80L181 118Q176 130 167 121Z"/>
+  </g>
+  <g transform="rotate(-11 263 257)" fill="#19142d">
+    <ellipse cx="199" cy="252" rx="22" ry="44"/>
+    <path d="M263 253l31 33 62-65" fill="none" stroke="#19142d" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

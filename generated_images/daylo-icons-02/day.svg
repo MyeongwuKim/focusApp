@@ -1,0 +1,10 @@
+<svg viewBox="0 0 512 512" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+  <title>Day</title>
+  <rect width="512" height="512" fill="#fff9ea"/>
+  <g transform="translate(0 10) rotate(-11 256 256)" fill="none" stroke="#272081" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M157 204C135 167 75 193 64 249C47 331 128 304 157 221L203 101C196 120 141 251 146 284Q153 309 194 264"/>
+    <path d="M286 207C262 143 193 205 196 265C200 324 265 288 298 199C285 241 264 294 293 294Q316 291 344 246"/>
+    <path d="M366 200C333 269 338 300 364 293Q396 285 435 198C417 273 375 427 312 392C266 366 386 322 457 287"/>
+  </g>
+  <circle cx="298" cy="140" r="27" fill="#ff5938"/>
+</svg>

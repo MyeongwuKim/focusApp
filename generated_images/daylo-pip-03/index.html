@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daylo × Pip · 생각이 체크가 되는 순간</title>
+<style>
+:root{--bg:#faf9f6;--ink:#201e2c;--muted:#686570;--rule:#dcdbe2;--key:#5843da;--light:#ebe7ff;--button:#fff;--outline:#aaa8b2}
+:root.dark{color-scheme:dark;--bg:#17161e;--ink:#f9f8f2;--muted:#bbb7cd;--rule:#383646;--key:#baa9ff;--light:#382e65;--button:#24232e;--outline:#aaa8b2}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;margin:0;background:var(--bg);color:var(--ink);word-break:keep-all;-webkit-font-smoothing:antialiased}
+button,a{cursor:pointer;font:inherit;color:inherit;text-decoration:none}
+button{border:0;padding:0;background:none}
+:focus-visible{outline:3px solid var(--key);outline-offset:3px}
+main{width:min(1080px,89vw);margin:auto}
+header,.row,footer,.identity,.choices,.save,.thumbs,.sizes,.theme{display:flex;align-items:center}
+header,footer,.choices{justify-content:space-between;gap:18px}
+header{padding:24px 0;border-bottom:1px solid var(--rule)}
+.identity{gap:12px;font-size:27px;line-height:1;letter-spacing:-.055em;font-weight:800}
+.identity b{color:var(--key)}
+.identity span{font-size:17px;font-weight:500;color:var(--muted);letter-spacing:-.025em}
+.theme{gap:7px;min-height:40px;font-size:14px;color:var(--muted)}
+.theme svg{width:18px}
+h1{font-size:clamp(28px,3.35vw,46px);margin:0;letter-spacing:-.055em;line-height:1.25}
+.intro{margin:40px 0 34px}
+.intro p{font-size:16px;color:var(--muted);letter-spacing:-.018em;line-height:1.6;margin:9px 0 0}
+.story{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(42px,7vw,108px)}
+article{position:relative;display:grid;justify-items:center;padding:5px 0 8px}
+.art{width:min(100%,224px)}
+img{display:block;aspect-ratio:1;border-radius:22.7%}
+article:not(:last-child)::after{position:absolute;content:'→';top:min(11vw,113px);right:calc(clamp(42px,7vw,108px) / -2);transform:translate(50%,-50%);font-size:34px;font-weight:300;color:var(--outline)}
+h2{font-size:21px;letter-spacing:-.04em;text-align:center;margin:22px 0 6px}
+h2 span{color:var(--key);font:500 15px ui-monospace,Menlo,monospace;margin-right:10px;letter-spacing:0;vertical-align:2px}
+.row{min-height:31px;gap:9px;justify-content:center;color:var(--muted);font-size:16px;letter-spacing:-.03em}
+.row mark{color:var(--key);background:var(--light);padding:1px 2px;border-radius:4px}
+.dot{flex-shrink:0;display:grid;place-items:center;width:21px;height:21px;border:1.5px solid var(--outline);border-radius:50%}
+.done{border:0;background:#6352e8;color:white}
+.choices{margin-top:36px;border-top:1px solid var(--rule);padding:25px 0;align-items:flex-start}
+.tiny{font-size:13px;font-weight:600;letter-spacing:-.015em;color:var(--muted);margin:0 0 14px}
+.thumbs{gap:20px;flex-wrap:wrap}
+.thumbs button{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14px;letter-spacing:-.025em}
+.thumbs button[aria-pressed="true"]{color:var(--key);font-weight:650}
+.thumbs img{width:54px}
+.thumbs button[aria-pressed="true"] img{outline:2px solid var(--key);outline-offset:3px}
+.sizes{align-items:end;gap:18px;height:54px}
+.save{gap:9px;align-self:center}
+.save a{display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 17px;border-radius:13px;background:var(--ink);color:var(--bg);font-weight:600;letter-spacing:-.02em;font-size:14px}
+.save a:first-child{background:var(--button);color:var(--ink);border:1px solid var(--rule)}
+footer{border-top:1px solid var(--rule);padding:18px 0 30px;color:var(--muted);font-size:13px;line-height:1.5}
+footer a{color:var(--key);font-weight:550;flex-shrink:0}
+@media(max-width:1040px){.choices{flex-wrap:wrap}.sizes{gap:10px}.thumbs{gap:15px}.thumbs button{display:grid;justify-items:center}.intro p{font-size:15px}.story{gap:45px}article:not(:last-child)::after{right:-22px;top:10vw}.row{font-size:14px}.art{width:90%}}
+@media(max-width:760px){main{width:min(89vw,520px)}header{padding:14px 0}.identity{font-size:24px}.intro{margin:24px 0}.intro p{font-size:14px}.story{grid-template-columns:1fr;gap:15px}article{padding:0;grid-template-columns:min(27vw,113px) 1fr;justify-items:start;align-items:center;gap:20px}article:not(:last-child)::after{display:none}.art{width:100%}h2{text-align:left;margin:0 0 3px;font-size:19px}.row{justify-content:flex-start;min-height:28px;gap:7px}.dot{width:18px;height:18px}.choices{padding:18px 0;gap:23px 10px;margin-top:25px}.thumbs{justify-content:space-between;gap:8px}.thumbs button{font-size:13px}.thumbs img{width:50px}.choices>div:first-child{width:100%}.sizes{height:45px}.sizes img:first-child{display:none}.save{align-self:flex-end;gap:6px}.save a{padding:0 11px;font-size:13px}footer{font-size:12px;align-items:flex-start}h2 span{font-size:13px;margin-right:7px}}
+@media(max-width:355px){article{gap:12px}.story{gap:12px}.row{font-size:13px}.intro p{font-size:13px}h1{font-size:25px}.thumbs img{width:46px}.thumbs button{font-size:12px}.save a{padding:0 8px}.sizes{gap:7px}.choices{gap:15px 4px}}
+</style>
+<main>
+<header>
+  <div class="identity"><div>Daylo<b>.</b></div><span>×</span><div>Pip</div></div>
+  <button type="button" class="theme" aria-pressed="false">
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M17.7 12.1A8 8 0 0 1 7.9 2.3a7.9 7.9 0 1 0 9.8 9.8Z"/></svg>다크 모드
+  </button>
+</header>
+<div class="intro">
+  <h1>생각이 체크가 되는 순간</h1>
+  <p id="story" aria-live="polite">생각 한 줄이 할 일 페이지가 되고, 일을 마치면 핍이 체크 모양으로 윙크해요.</p>
+</div>
+<section class="story" aria-label="기록부터 완료까지">
+  <article>
+    <img class="art" src="idea.svg" alt="작은 두 점이 따라오는 생각 풍선 핍">
+    <div><h2><span>01</span>생각을 적고</h2>
+    <div class="row"><span>집에 갈 때 <mark>우유 사야지</mark>.</span></div></div>
+  </article>
+  <article>
+    <img class="art" src="flip.svg" alt="Daylo의 할 일 페이지 두 장을 겹친 핍">
+    <div><h2><span>02</span>할 일로 정리하고</h2>
+    <div class="row"><i class="dot" aria-hidden="true"></i>우유 사기</div></div>
+  </article>
+  <article>
+    <img id="hero" class="art selected" src="bubble.svg" alt="체크 모양으로 윙크하는 핍">
+    <div><h2><span>03</span>완료!</h2>
+    <div class="row"><i class="dot done" aria-hidden="true"><svg viewBox="0 0 96 96" width="80%"><path d="M15 46L38 70 82 23" stroke="currentColor" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg></i>우유 사기</div></div>
+  </article>
+</section>
+<section class="choices" aria-label="앱 아이콘 비교">
+  <div>
+    <h3 class="tiny">완료 표정 고르기</h3>
+    <div class="thumbs">
+      <button type="button" aria-pressed="true" data-icon="bubble"><img src="bubble.svg" alt="">생각 윙크</button>
+      <button type="button" aria-pressed="false" data-icon="wink"><img src="wink.svg" alt="">번쩍 윙크</button>
+      <button type="button" aria-pressed="false" data-icon="tail"><img src="tail.svg" alt="">체크 꼬리</button>
+    </div>
+  </div>
+  <div>
+    <h3 class="tiny">작은 크기에서 보기</h3>
+    <div class="sizes">
+      <img class="selected" width="54" src="bubble.svg" alt="54픽셀">
+      <img class="selected" width="40" src="bubble.svg" alt="40픽셀">
+      <img class="selected" width="29" src="bubble.svg" alt="29픽셀">
+    </div>
+  </div>
+  <div class="save"><a download href="bubble.svg">SVG 원본 ↓</a><a download href="bubble.png">PNG 1024 ↓</a></div>
+</section>
+<footer><span>브랜드 시안 · 실제 앱과 아이콘은 그대로예요.</span><a href="Daylo-Pip.png">한 장으로 보기 ↗</a></footer>
+</main>
+<script>
+const variants = {
+  bubble:['생각 한 줄이 할 일 페이지가 되고, 일을 마치면 핍이 체크 모양으로 윙크해요.','생각 풍선 안에서 체크 모양으로 윙크하는 핍'],
+  wink:['처음 떠올린 생각을 할 일로 정리하고 나면, 완료할 때마다 핍의 눈이 체크 모양으로 반짝여요.','두 빛살이 달린 핍의 체크 윙크'],
+  tail:['떠오른 생각을 하나씩 실행하면 핍의 꼬리에 체크가 남아요.','두 눈을 뜨고 꼬리로 체크하는 핍']
+};
+const buttons = document.querySelectorAll('.thumbs button');
+for(const btn of buttons) btn.onclick=()=>{
+  const name=btn.dataset.icon;
+  for(const other of buttons)other.setAttribute('aria-pressed',String(other===btn));
+  for(const img of document.querySelectorAll('.selected'))img.src=name+'.svg';
+  document.querySelector('#hero').alt=variants[name][1];
+  document.querySelector('#story').textContent=variants[name][0];
+  document.querySelectorAll('.save a').forEach((a,i)=>a.href=name+(i===0?'.svg':'.png'));
+};
+const theme=document.querySelector('.theme');
+theme.onclick=()=>theme.setAttribute('aria-pressed',String(document.documentElement.classList.toggle('dark')));
+</script>
+</html>

@@ -1,0 +1,48 @@
+<svg viewBox="0 0 512 512" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+  <title>Orbit</title>
+  <defs>
+    <radialGradient id="night" cx=".64" cy=".32" r=".78">
+      <stop stop-color="#292234"/><stop offset=".65" stop-color="#0d0c13"/><stop offset="1" stop-color="#060609"/>
+    </radialGradient>
+    <linearGradient id="glass" x1=".12" x2=".82" y1="0" y2="1">
+      <stop stop-color="#ac79ff"/><stop offset=".14" stop-color="#e7e3ff"/><stop offset=".36" stop-color="#6053e4"/>
+      <stop offset=".52" stop-color="#3d18ea"/><stop offset=".77" stop-color="#402ddb"/>
+      <stop offset=".92" stop-color="#948bff"/><stop offset="1" stop-color="#e2d3fa"/>
+    </linearGradient>
+    <linearGradient id="shine">
+      <stop stop-color="#9f7afb"/><stop offset=".14" stop-color="white"/>
+      <stop offset=".48" stop-color="#c3efff"/><stop offset=".69" stop-color="#84a3fd"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <radialGradient id="pearl" cx=".27" cy=".17" r=".85">
+      <stop stop-color="#fff"/><stop offset=".46" stop-color="#fbffe7"/><stop offset=".81" stop-color="#eaff82"/><stop offset="1" stop-color="#c5eb45"/>
+    </radialGradient>
+    <filter id="soft" x="-80%" width="260%" y="-80%" height="260%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="edge" x="-80%" width="260%" y="-80%" height="260%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="4"/></filter>
+    <path id="halo" fill-rule="evenodd" clip-rule="evenodd" d="M-218 0a218 144 0 1 0 436 0a218 144 0 1 0 -436 0 M-125 -7a125 59 0 1 1 250 0a125 59 0 1 1 -250 0"/>
+    <clipPath id="surface"><use href="#halo"/></clipPath>
+  </defs>
+  <rect width="512" height="512" fill="url(#night)"/>
+  <g transform="translate(256 256) rotate(-40)">
+    <use href="#halo" fill="url(#glass)"/>
+    <g clip-path="url(#surface)" fill="none" stroke-linecap="round">
+      <g filter="url(#soft)">
+        <ellipse rx="146" ry="85" stroke="#2810ac" stroke-width="39"/>
+        <path d="M-183 48C-203 -33 -139 -107 -28 -113S152 -99 179 -70" stroke="url(#shine)" stroke-width="53"/>
+        <path d="M-151 -10C-88 118 84 88 155 2" stroke="#bab5ff" stroke-width="42"/>
+        <path d="M118 -119Q225 -39 174 58" stroke="#fd90ed" stroke-width="55"/>
+        <path d="M-162 -74Q-240 27 -135 98" stroke="#f2a7e9" stroke-width="52"/>
+        <path d="M-157 92C-77 146 131 134 178 32" stroke="#4b1afe" stroke-width="57"/>
+        <path d="M-174 5Q-150 97 -55 119" stroke="#9cbfff" stroke-width="37"/>
+      </g>
+      <g filter="url(#edge)">
+        <path d="M-207 17C-215 -69 -103 -142 26 -137" stroke="url(#shine)" stroke-width="10"/>
+        <path d="M-86 36C-20 75 112 55 126 -1" stroke="#fff" stroke-width="6"/>
+        <path d="M94 -129Q193 -91 196 -18" stroke="#ffebef" stroke-width="10"/>
+        <path d="M213 -12C224 78 112 145 -27 141" stroke="#b2e4ff" stroke-width="12"/>
+      </g>
+      <path d="M-212 13C-223 -78 -71 -148 40 -139" stroke="#fff" opacity=".8" stroke-width="3"/>
+    </g>
+    <circle cx="153" cy="99" r="48" fill="#0e0a4b" filter="url(#soft)" opacity=".65"/>
+    <circle cx="161" cy="99" r="42" fill="url(#pearl)"/>
+  </g>
+</svg>

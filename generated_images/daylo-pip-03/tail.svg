@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <title>Daylo · Pip / tail</title>
+  <rect width="512" height="512" fill="#6352e8"/>
+  <g fill="#fffcea">
+    <path d="M108 269C95 202 158 138 235 120C321 100 400 130 421 197C448 282 368 364 258 368C174 368 117 330 108 269Z"/>
+    <path d="M84 328L156 393L246 304" stroke="#6352e8" stroke-width="94" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M84 328L156 393L246 304" stroke="#fffcea" stroke-width="55" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <g transform="translate(0 -16)">    <path d="M66 163Q60 148 75 140L99 131Q111 127 116 143L127 178Q130 191 117 188L78 174Q69 171 66 163Z"/>
+    <path d="M143 89Q142 75 157 71L181 66Q195 65 193 80L181 118Q176 130 167 121Z"/></g>
+  </g>
+  <g transform="rotate(-10 263 257)" fill="#19142d">
+    <ellipse cx="249" cy="204" rx="21" ry="39"/>
+    <ellipse cx="339" cy="204" rx="21" ry="39"/>
+  </g>
+</svg>

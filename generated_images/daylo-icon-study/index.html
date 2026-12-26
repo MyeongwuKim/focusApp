@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daylo · 앱 아이콘 시안</title>
+<style>
+  @font-face{font-family:Pretendard;src:url(../../apps/web-ui/src/assets/fonts/PretendardVariable.woff2)}
+  *{box-sizing:border-box}
+  body{margin:0;background:#f8f7f4;color:#23232b;font:16px/1.5 Pretendard,-apple-system,sans-serif;--muted:#686671;--rule:#dfdfe4;--ink:#5543cf}
+  body.dark{background:#17171d;color:#f8f7f4;--muted:#b6b4c2;--rule:#383741;--ink:#baafff}
+  main{max-width:1160px;margin:auto;padding:clamp(24px,6vw,80px) 5vw}
+  header,footer,nav,.sizes{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  header,footer{justify-content:space-between}
+  h1{font-size:clamp(29px,4vw,46px);letter-spacing:-.035em;line-height:1.25;margin:0}
+  h1 span{color:var(--ink)}
+  button,a{color:inherit;font:inherit;font-size:14px;text-decoration:none}
+  button{border:0;background:transparent;min-height:44px;padding:0 14px;border-radius:14px;cursor:pointer}
+  button[aria-pressed=true]{background:#6352e8;color:#fff}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,4vw,50px);margin:clamp(42px,7vw,92px) 0}
+  figure{margin:0}
+  .icon{width:100%;aspect-ratio:1;border-radius:24%;background-image:url(./Daylo-icons.png);background-size:244%;background-position:var(--x) var(--y);box-shadow:0 6px 16px #14102a12;flex:none}
+  h2{font-size:clamp(16px,2vw,21px);letter-spacing:-.025em;margin:24px 0 4px}
+  small{font-size:.7em;color:var(--ink);margin-right:.5em}
+  p{color:var(--muted);font-size:14px;margin:0;word-break:keep-all}
+  .sizes{gap:18px;align-items:flex-end;margin-top:30px}
+  .sizes .icon:first-child{width:60px}
+  .sizes .icon:last-child{width:28px}
+  footer{padding-top:24px;border-top:1px solid var(--rule)}
+  footer div{display:flex;align-items:center;gap:14px}
+  img{width:60px;border-radius:24%}
+  a{color:var(--ink);padding-block:10px}
+  @media(max-width:740px){.grid{grid-template-columns:1fr 1fr;gap:36px 7vw;margin-block:28px}header{gap:16px}.sizes{margin-top:16px}h2{margin-top:16px}}
+</style>
+<main>
+  <header>
+    <h1>Daylo<span>.</span> 앱 아이콘</h1>
+    <nav aria-label="배경 선택"><button aria-pressed="true">라이트</button><button aria-pressed="false">다크</button></nav>
+  </header>
+  <div class="grid">
+    <figure style="--x:11.1%;--y:11%"><div class="icon"></div><h2><small>A</small>Petal</h2><p>생각이 피어나는 네 잎</p></figure>
+    <figure style="--x:88.9%;--y:11%"><div class="icon"></div><h2><small>B</small>Flip</h2><p>한 장을 넘기는 Daylo의 D</p></figure>
+    <figure style="--x:11.1%;--y:89.2%"><div class="icon"></div><h2><small>C</small>Check</h2><p>겹친 두 장이 만드는 체크</p></figure>
+    <figure style="--x:88.9%;--y:89.2%"><div class="icon"></div><h2><small>D</small>Dawn</h2><p>새 페이지 위로 떠오른 해</p></figure>
+  </div>
+  <footer>
+    <div><img src="../../apps/mobile/assets/images/icon.png" alt="현재 앱 아이콘"><p>현재 아이콘<br>작은 미리보기는 60px · 28px</p></div>
+    <a href="Daylo-icons.png">원본 시안 보기 ↗</a>
+  </footer>
+</main>
+<script>
+  for (const tile of document.querySelectorAll("figure")) {
+    const sizes = document.createElement("div");
+    sizes.className="sizes";
+    sizes.setAttribute("aria-hidden","true");
+    sizes.append(tile.firstElementChild.cloneNode(), tile.firstElementChild.cloneNode());
+    tile.append(sizes);
+  }
+  const buttons=document.querySelectorAll("button");
+  buttons.forEach((button,index)=>button.onclick=()=>{
+    document.body.classList.toggle("dark", index===1);
+    buttons.forEach(other=>other.setAttribute("aria-pressed",String(other===button)));
+  });
+</script>
+</html>

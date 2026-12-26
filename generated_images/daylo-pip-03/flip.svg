@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <title>Daylo · Pip / flip</title>
+  <rect width="512" height="512" fill="#6352e8"/>
+  <g fill="#fffcea">
+    <rect x="161" y="92" width="279" height="283" rx="74" transform="rotate(8 300 234)" fill="#b6affe"/>
+    <rect x="93" y="131" width="294" height="275" rx="80" transform="rotate(-10 240 269)" stroke="#6352e8" stroke-width="16"/>
+    <path transform="translate(0 -9)" d="M63 132Q60 120 71 115L96 105Q108 101 112 114L125 152Q129 163 117 161L73 144Q66 142 63 132Z"/>
+    <path transform="translate(-3 -6)" d="M126 78Q125 64 139 62L161 58Q175 56 173 70L161 106Q156 117 149 107Z"/>
+  </g>
+  <g transform="rotate(-10 263 257)" fill="#19142d">
+    <ellipse cx="204" cy="266" rx="22" ry="44"/>
+    <ellipse cx="299" cy="266" rx="22" ry="44"/>
+  </g>
+</svg>
