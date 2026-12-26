@@ -47,10 +47,18 @@ jobs:
             *) exit 0 ;;
           esac
 
-          payload=$(jq -n \
+          # 원본 배포 실행의 커밋 메시지는 셸에 삽입하지 않고 이벤트 JSON에서 직접 읽는다.
+          payload=$(jq \
             --arg project "$PROJECT" --arg title "$title" \
             --arg environment "$environment" --arg branch "$branch" \
             --arg status "$status" --arg url "$RUN_URL" --argjson color "$color" '
+            def commit_subject:
+              (.workflow_run.head_commit.message // "")
+              | match("^[^\r\n]*").string
+              | if test("^\\s*$") then "제목 없음"
+                elif length > 1024 then .[:1023] + "…"
+                else . end;
+
             {
               allowed_mentions: {parse: []},
               embeds: [{
@@ -58,6 +66,7 @@ jobs:
                 url: $url,
                 color: $color,
                 fields: [
+                  {name: "커밋 메시지", value: commit_subject},
                   {name: "프로젝트", value: $project, inline: true},
                   {name: "배포 환경", value: $environment, inline: true},
                   {name: "실행 결과", value: $status, inline: true},
@@ -65,7 +74,7 @@ jobs:
                   {name: "GitHub Actions", value: ("[실행 상세 보기](" + $url + ")")}
                 ]
               }]
-            }')
+            }' "$GITHUB_EVENT_PATH")
 
           if ! curl --disable --silent --fail --output /dev/null \
             --connect-timeout 5 --max-time 15 \
