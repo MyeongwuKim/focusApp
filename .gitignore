@@ -24,8 +24,5 @@ apps/mobile/expo-env.d.ts
 .env*
 apps/*/.env*
 
-# Local troubleshooting notes
-/docs/TROUBLESHOOTING.md
-
 # OS files
 .DS_Store
