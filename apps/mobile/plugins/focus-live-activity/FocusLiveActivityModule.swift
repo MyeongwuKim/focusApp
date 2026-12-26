@@ -152,7 +152,7 @@ private struct FocusLiveActivityInput {
 
 @objc(FocusLiveActivityModule)
 class FocusLiveActivityModule: RCTEventEmitter {
-  override func supportedEvents() -> [String]! { [FocusControlOperation.changed.rawValue, DayloCapture.ready.rawValue] }
+  override func supportedEvents() -> [String]! { [FocusControlOperation.changed.rawValue, DayloCapture.ready.rawValue, "DayloDictationProgress"] }
 
   override func startObserving() {
     NotificationCenter.default.addObserver(self, selector: #selector(controlChanged),
@@ -181,7 +181,9 @@ class FocusLiveActivityModule: RCTEventEmitter {
     rejecter reject: RCTPromiseRejectBlock
   ) {
     DispatchQueue.main.async {
-      DayloCapture.handle(payload) { result in resolve(result) }
+      DayloCapture.handle(payload, progress: { [weak self] event in
+        self?.sendEvent(withName: "DayloDictationProgress", body: event)
+      }) { result in resolve(result) }
     }
   }
 

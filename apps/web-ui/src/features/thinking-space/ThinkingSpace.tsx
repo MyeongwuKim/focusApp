@@ -226,7 +226,15 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
   }, [mirrored]);
 
   const tooLong = state.draft.sourceText.length > MAX_LENGTH;
-  const canSubmit = !review && !state.isBusy && !tooLong && !!state.draft.sourceText.trim() &&
+  // 중간 인식 결과는 저장 가능한 초안과 분리하고 확정할 때만 appendText로 반영한다.
+  const [preview, setPreview] = useState<string | null>(null);
+  const dictating = preview !== null;
+  const displayed = preview ? [state.draft.sourceText, preview].filter(Boolean).join("\n") : state.draft.sourceText;
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (preview && editor) editor.scrollTop = editor.scrollHeight;
+  }, [preview]);
+  const canSubmit = !dictating && !review && !state.isBusy && !tooLong && !!state.draft.sourceText.trim() &&
     state.record?.state !== "no_tasks" && state.record?.state !== "undone";
   function submit(mode:"current"|"new") {
     if (!canSubmit || composing.current) return;
@@ -247,7 +255,7 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
   if (manual && canAddManually) {
     return <ThinkingSheet><ManualTaskEditor draft={state.draft} scope={scope} previousTarget={previousTarget} dateLabel={dateLabel} onCancel={() => setManual(false)} onAdded={navigateToDate} /></ThinkingSheet>;
   }
-  const draftAction = !state.isBusy && !retry && !state.record && !flowRecord &&
+  const draftAction = !dictating && !state.isBusy && !retry && !state.record && !flowRecord &&
     (state.draft.sourceText || clearedText) ? (
       <button type="button" className="daylo-draft-action"
         onPointerDown={event => event.preventDefault()}
@@ -277,7 +285,7 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
       {previousTarget && <p className="daylo-thought-privacy">{state.draft.targetPageId
         ? dateLabel + "에 처음 선택한 페이지로 다시 시도해요."
         : dateLabel + " 첫 페이지에 정리해요."}</p>}
-      <div className="daylo-thought-editor" data-text={state.draft.sourceText}>
+      <div className="daylo-thought-editor" data-text={displayed}>
         <textarea
           ref={editorRef}
           data-daylo-thought-input
@@ -285,8 +293,8 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
           aria-describedby={review ? undefined : "daylo-thought-privacy"}
           inert={!!review}
           aria-invalid={tooLong || undefined}
-          value={state.draft.sourceText}
-          readOnly={state.isBusy || !!review}
+          value={displayed}
+          readOnly={dictating || state.isBusy || !!review}
           className={flowRecord ? "is-flow-source" : review ? "is-review-source" : undefined}
           onPointerDown={()=>setEditing(true)}
           onFocus={()=>setEditing(true)}
@@ -295,7 +303,7 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
           onCompositionStart={()=>{composing.current=true; setEditing(true);}}
           onCompositionEnd={()=>{composing.current=false;}}
         />
-        {!editing && !state.draft.sourceText && !state.isBusy && <AnimatedExample />}
+        {!dictating && !editing && !state.draft.sourceText && !state.isBusy && <AnimatedExample />}
         {mirrored && <SourceMirror record={mirrored} mirrorRef={mirrorRef} editorRef={editorRef} controls={review ? {
           choices: state.choices, isBusy: state.isBusy, active,
           onOpen: openPicker,
@@ -348,24 +356,25 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
           </div>
         </> : <>
           <p id="daylo-thought-privacy" className="daylo-thought-privacy">원문은 활동 기록에 저장해요. 정리할 때만 AI에 보내요.</p>
-          {hint.visible && !state.isBusy && !retry && <p className="daylo-thought-gesture"><FiArrowLeft size={14}/> 왼쪽으로 밀면 새 페이지</p>}
+          {!dictating && hint.visible && !state.isBusy && !retry && <p className="daylo-thought-gesture"><FiArrowLeft size={14}/> 왼쪽으로 밀면 새 페이지</p>}
           <div className="daylo-thought-controls">
             {capture && <>
-              <ThoughtInputTools disabled={state.isBusy || retry} onInsert={text => {
+              <ThoughtInputTools remaining={MAX_LENGTH - state.draft.sourceText.length - (state.draft.sourceText ? 1 : 0)}
+                onPreview={setPreview} disabled={state.isBusy || retry} onInsert={text => {
                 if (composing.current || !state.appendText(text)) return false;
                 setClearedText("");
                 return true;
               }}/>
-              <button type="button" className="daylo-thought-secondary daylo-save-only"
+              {!dictating && <button type="button" className="daylo-thought-secondary daylo-save-only"
                 disabled={!canSubmit} onClick={() => {
                   if (composing.current) return;
                   editorRef.current?.blur();
                   void state.saveOnly();
-                }}>{state.phase === "storing" ? "저장 중…" : "원문만 저장"}</button>
+                }}>{state.phase === "storing" ? "저장 중…" : "원문만 저장"}</button>}
             </>}
-            <OrganizeButton enabled={canSubmit} busy={state.isBusy && state.phase !== "storing"} retryMode={state.draft.mode}
-              savedOnly={fromArchive || state.draft.saveOnly} submit={submit} />
-            {canAddManually && <button className="daylo-thought-secondary" onClick={() => setManual(true)}>직접 추가</button>}
+            {!dictating && <OrganizeButton enabled={canSubmit} busy={state.isBusy && state.phase !== "storing"} retryMode={state.draft.mode}
+              savedOnly={fromArchive || state.draft.saveOnly} submit={submit} />}
+            {!dictating && canAddManually && <button className="daylo-thought-secondary" onClick={() => setManual(true)}>직접 추가</button>}
             {state.isBusy && state.phase!=="flow" && state.phase!=="storing" && state.phase!=="checking" && <button className="daylo-thought-secondary" onClick={state.cancel} disabled={state.phase==="cancelling"}><FiX size={17} aria-hidden="true"/> 정리 취소</button>}
             {!archiveId&&!state.isBusy&&state.draft.recordId&&state.record?.state!=="processing"&&<button className="daylo-thought-secondary" onClick={state.startNew}>새 생각 작성</button>}
           </div>

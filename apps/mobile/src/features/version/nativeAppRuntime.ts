@@ -64,7 +64,7 @@ export function createNativeVersionBridgeDeps(input: {
     ...input,
     capabilities: [
       "style-v1",
-      ...(nativeCapture ? ["capture-v1", "dictation-v1"] : []),
+      ...(nativeCapture ? ["capture-v1", "dictation-v1", "dictation-live-v1"] : []),
       ...(hasNativeHapticsCapability() ? ["haptics"] : []),
       ...(supportsNativeFlow() ? ["flow-live-activity"] : []),
     ],

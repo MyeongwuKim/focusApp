@@ -757,7 +757,7 @@ export default function WebViewScreen() {
   useEffect(() => {
     const unsubscribe = observeCapture(() => {
       if (focusAuthReadyRef.current) dispatchNativeBridgeEvent({ type: "RN_CAPTURE_READY" });
-    });
+    }, capture.progress);
     return () => {
       capture.reset();
       unsubscribe?.();

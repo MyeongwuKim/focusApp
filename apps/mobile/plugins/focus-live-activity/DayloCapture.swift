@@ -1,3 +1,4 @@
+import Accelerate
 import AppIntents
 import AVFoundation
 import Foundation
@@ -40,7 +41,7 @@ enum DayloCapture {
   static let ready = Notification.Name("DayloCaptureReady")
   typealias Reply = ([String: Any]) -> Void
 
-  @MainActor static func handle(_ payload: NSDictionary, reply: @escaping Reply) {
+  @MainActor static func handle(_ payload: NSDictionary, progress: @escaping Reply, reply: @escaping Reply) {
     guard let owner = payload["ownerId"] as? String, !owner.isEmpty,
           let credentials = FocusLiveActivityCredentials.read(), credentials.ownerId == owner,
           let store = DayloCaptureStore.shared, store.scope == credentials.scopeIdentifier,
@@ -59,13 +60,35 @@ enum DayloCapture {
     case "ACK":
       reply(["ok": store.acknowledge(id: id, scope: scope)])
     case "START":
-      DayloDictation.shared.start(id: id, scope: scope, reply: reply)
+      let generation = payload["generation"] as? NSNumber
+      DayloDictation.shared.start(id: id, scope: scope, progress: { fields in
+        guard let generation else { return }
+        var event = fields
+        event["id"] = id
+        event["generation"] = generation
+        progress(event)
+      }, reply: reply)
     case "STOP", "CANCEL":
       let cancelled = payload["action"] as? String == "CANCEL"
       reply(["ok": DayloDictation.shared.stop(id: id, scope: scope, cancel: cancelled)])
     default:
       reply(["ok": false, "error": "UNAVAILABLE"])
     }
+  }
+}
+
+/** 녹음별 입력 탭에서만 사용한다. 첫 채널의 RMS를 약 100ms마다 -55…-5dB 범위로 정규화한다. */
+private final class DayloAudioMeter {
+  private var nextSample: UInt64 = 0
+
+  func level(_ buffer: AVAudioPCMBuffer) -> Float? {
+    let now = DispatchTime.now().uptimeNanoseconds
+    guard now >= nextSample, buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { return nil }
+    nextSample = now + 100_000_000
+    var rms: Float = 0
+    vDSP_rmsqv(samples, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
+    guard rms.isFinite else { return nil }
+    return min(1, max(0, (20 * log10(max(rms, 0.00001)) + 55) / 50))
   }
 }
 
@@ -78,7 +101,8 @@ enum DayloCapture {
   private var engine: AVAudioEngine?
   private var recognizer: SFSpeechRecognizer?
   private var task: SFSpeechRecognitionTask?
-  private var pending: (id: String, scope: String, reply: DayloCapture.Reply, generation: UUID)?
+  private var pending: (id: String, scope: String, progress: DayloCapture.Reply, reply: DayloCapture.Reply, generation: UUID)?
+  private var partial = ""
   private var timeout: DispatchWorkItem?
 
   override private init() {
@@ -93,7 +117,7 @@ enum DayloCapture {
   }
 
   /** 권한 대기 중에도 취소와 계정 변경을 반영하고 늦은 콜백의 녹음 시작을 방지한다. */
-  func start(id: String, scope: String, reply: @escaping DayloCapture.Reply) {
+  func start(id: String, scope: String, progress: @escaping DayloCapture.Reply, reply: @escaping DayloCapture.Reply) {
     guard pending == nil else { reply(["ok": false, "error": "BUSY"]); return }
     guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")),
           recognizer.supportsOnDeviceRecognition else {
@@ -102,7 +126,7 @@ enum DayloCapture {
     }
     self.recognizer = recognizer
     let generation = UUID()
-    pending = (id, scope, reply, generation)
+    pending = (id, scope, progress, reply, generation)
     setTimeout(75, generation: generation)
     SFSpeechRecognizer.requestAuthorization { status in
       DispatchQueue.main.async {
@@ -134,27 +158,62 @@ enum DayloCapture {
       let engine = AVAudioEngine()
       let node = engine.inputNode
       let format = node.outputFormat(forBus: 0)
-      guard format.sampleRate > 0, format.channelCount > 0 else { finish(error: "UNAVAILABLE"); return }
+      guard format.sampleRate > 0, format.channelCount > 0 else { finish(error: "MICROPHONE"); return }
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.requiresOnDeviceRecognition = true
-      request.shouldReportPartialResults = false
+      request.shouldReportPartialResults = true
       self.request = request
       self.engine = engine
+      let meter = DayloAudioMeter()
       node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
         request.append(buffer)
+        guard let level = meter.level(buffer) else { return }
+        DispatchQueue.main.async { self.report(["level": level], generation: generation) }
+      }
+      task = recognizer.recognitionTask(with: request) { result, error in
+        let text = result?.bestTranscription.formattedString
+        let final = result?.isFinal == true
+        DispatchQueue.main.async {
+          guard self.pending?.generation == generation else { return }
+          if let text, !text.isEmpty, text != self.partial {
+            self.partial = text
+            if !final { self.report(["text": text], generation: generation) }
+          }
+          if final, let text, !text.isEmpty { self.finish(text: text) }
+          else if error != nil || final {
+            let reason = error.map { Self.failureCode($0 as NSError) } ?? "NO_SPEECH"
+            self.finishRecognition(error: reason)
+          }
+        }
       }
       engine.prepare()
       try engine.start()
-      task = recognizer.recognitionTask(with: request) { result, error in
-        let text = result?.isFinal == true ? result?.bestTranscription.formattedString : nil
-        DispatchQueue.main.async {
-          guard self.pending?.generation == generation else { return }
-          if let text, !text.isEmpty { self.finish(text: text) }
-          else if error != nil || text != nil { self.finish(error: "FAILED") }
-        }
-      }
+      report(["level": 0], generation: generation)
       setTimeout(60, generation: generation)
-    } catch { finish(error: "FAILED") }
+    } catch { finish(error: "MICROPHONE") }
+  }
+
+  /** 이전 탭에서 늦게 전달된 값이나 중지·계정 변경 이후의 진행 정보는 폐기한다. */
+  private func report(_ fields: [String: Any], generation: UUID) {
+    guard let pending, pending.generation == generation, engine != nil,
+          FocusLiveActivityCredentials.configuredScope == pending.scope,
+          UIApplication.shared.applicationState != .background else { return }
+    pending.progress(fields)
+  }
+
+  /** 인식 결과나 시스템 오류 원문을 노출하지 않고 설정 문제와 일시적인 서비스 중단을 구분한다. */
+  nonisolated static func failureCode(_ error: NSError) -> String {
+    switch (error.domain, error.code) {
+    case ("kLSRErrorDomain", 102): return "LANGUAGE_MISSING"
+    case ("kLSRErrorDomain", 201): return "DICTATION_DISABLED"
+    case ("kLSRErrorDomain", 301): return "CANCELLED"
+    case ("kAFAssistantErrorDomain", 1700): return "DENIED"
+    case ("kAFAssistantErrorDomain", 1110): return "NO_SPEECH"
+    case ("kLSRErrorDomain", 300), ("kAFAssistantErrorDomain", 1100),
+         ("kAFAssistantErrorDomain", 1101), ("kAFAssistantErrorDomain", 1107):
+      return "START_INTERRUPTED"
+    default: return "RECOGNITION_FAILED"
+    }
   }
 
   /** 녹음은 최대 60초, 중지 후 최종 문장 대기는 최대 5초로 제한한다. */
@@ -162,7 +221,7 @@ enum DayloCapture {
     timeout?.cancel()
     let timer = DispatchWorkItem { [weak self] in
       guard let self, let pending = self.pending, pending.generation == generation else { return }
-      if self.engine == nil { self.finish(error: "FAILED") }
+      if self.engine == nil { self.finishRecognition(error: "FAILED") }
       else { _ = self.stop(id: pending.id, scope: pending.scope, cancel: false) }
     }
     timeout = timer
@@ -198,9 +257,16 @@ enum DayloCapture {
     }
   }
 
+  /** 중지 후 인식기가 최종 문장을 돌려주지 않으면 마지막 부분 문장을 사용한다. 취소는 이 경로를 거치지 않는다. */
+  private func finishRecognition(error: String) {
+    let fallback = engine == nil && !partial.isEmpty ? partial : nil
+    finish(text: fallback, error: error)
+  }
+
   private func finish(text: String? = nil, error: String = "FAILED") {
     guard let pending else { return }
     self.pending = nil
+    partial = ""
     timeout?.cancel()
     timeout = nil
     if engine != nil || priorAudio != nil { endAudio() }

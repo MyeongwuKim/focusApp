@@ -542,6 +542,124 @@ test("통합 검색 조건 · 좁은 화면에서 기록 종류와 기간을 바
   await evidence(info, fixture);
 });
 
+test("받아쓰기 음량과 임시 문장을 보여주고 확인한 결과만 초안에 붙인다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page);
+  await page.addInitScript(() => {
+    function send(type: string, requestId: string, payload: unknown) {
+      window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", { detail: { type, requestId, payload } }));
+    }
+    Object.assign(window, { ReactNativeWebView: { postMessage(raw: string) {
+      const { type, requestId, payload } = JSON.parse(raw);
+      if (type === "REST_APP_VERSION_INFO_REQUEST") {
+        setTimeout(() => send("REST_APP_VERSION_INFO_RESULT", requestId,
+          { platform: "ios", capabilities: ["dictation-v1", "dictation-live-v1"] }), 0);
+      }
+      if (type === "REST_DICTATION_START_REQUEST") document.body.dataset.recording = requestId;
+      if (type === "REST_DICTATION_STOP_REQUEST" || type === "REST_DICTATION_CANCEL_REQUEST") {
+        send(type.replace("_REQUEST", "_RESULT"), requestId, { ok: true });
+        send("REST_DICTATION_START_RESULT", payload.id, { ok: true, text: "내일 산책하기" });
+      }
+    } } });
+  });
+  await page.goto(`/#/thinking-space?date=${today}`);
+  const voice = page.getByRole("button", { name: "음성으로 입력" });
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  const done = page.getByRole("button", { name: "받아쓰기 마치기" });
+  const cancel = page.getByRole("button", { name: "받아쓰기 취소" });
+  const speak = (final = false) => page.evaluate(final => {
+    const requestId = document.body.dataset.recording;
+    function emit(payload: unknown, type = "RN_DICTATION_PROGRESS") {
+      window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", { detail: { type, requestId, payload } }));
+    }
+    for (const level of [0, .1, .4, .9, .5, .2, .1, .3, .8, .6, .4, .2, .1, 0, .2, .5, .9, .7, .3, .1, 0]) emit({ level });
+    emit({ text: "내일 산책" });
+    if (final) emit({ ok: true, text: "자동 종료" }, "REST_DICTATION_START_RESULT");
+  }, final);
+  await editor.fill("이번 주 계획");
+  await voice.click();
+  await expect(done).toBeDisabled();
+  await expect(page.locator(".dictation-wave")).toHaveCount(0);
+  await speak();
+  await expect(editor).toHaveValue("이번 주 계획\n내일 산책");
+  await expect(editor).not.toBeEditable();
+  await expect(page.locator(".dictation-wave i").nth(3)).toHaveCSS("height", "25.5px");
+  await expect(page.locator(".dictation-time")).toHaveText(/00:0[1-9]/);
+  await expect(done).toBeInViewport({ ratio: 1 });
+  await screenshot(page, info, "plan-voice");
+  await cancel.click();
+  await speak();
+  await expect(editor).toHaveValue("이번 주 계획");
+  await voice.click();
+  await speak(true);
+  await expect(editor).toHaveValue("이번 주 계획\n자동 종료");
+  await cancel.click();
+  await expect(editor).toHaveValue("이번 주 계획");
+  await voice.click();
+  await speak();
+  await done.click();
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue("이번 주 계획\n내일 산책하기");
+  const longDraft = "가".repeat(7998);
+  await editor.fill(longDraft);
+  await voice.click();
+  await speak();
+  await done.click();
+  await expect(page.getByText(/필요한 문장을 복사/)).toBeVisible();
+  await expect(editor).toHaveValue(longDraft + "\n내일 산책하기");
+  await expect(done).toBeDisabled();
+  await cancel.click();
+  await expect(editor).toHaveValue(longDraft);
+});
+
+test("받아쓰기 시작 직후 오류는 한 번만 복구하고 취소하면 다시 녹음하지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page);
+  await page.addInitScript(() => {
+    const starts = new Set<string>();
+    const replies = ["UNAUTHORIZED", "START_INTERRUPTED", "FAILED", "OK", "DICTATION_DISABLED", "UNAUTHORIZED"];
+    Object.assign(window, { ReactNativeWebView: { postMessage(raw: string) {
+      const { type, requestId } = JSON.parse(raw);
+      function send(payload: unknown) {
+        window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+          detail: { type: type.replace("_REQUEST", "_RESULT"), requestId, payload },
+        }));
+      }
+      if (type === "REST_APP_VERSION_INFO_REQUEST") {
+        setTimeout(() => send({ platform: "ios", capabilities: ["dictation-v1"] }), 0);
+      }
+      if (type !== "REST_DICTATION_START_REQUEST") return;
+      if (starts.has(requestId)) throw new Error("중복 요청");
+      starts.add(requestId);
+      document.body.dataset.starts = String(starts.size);
+      const error = replies.shift();
+      send(error === "OK" ? { ok: true, text: "추가 문장" } : { ok: false, error });
+    } } });
+  });
+  await page.goto(`/#/thinking-space?date=${today}`);
+  const voice = page.getByRole("button", { name: "음성으로 입력" });
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  await editor.fill("초안");
+  const ready = () => page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", { detail: { type: "RN_CAPTURE_READY" } }));
+  });
+  await voice.click();
+  await expect(page.locator("body")).toHaveAttribute("data-starts", "1");
+  await ready();
+  await expect(page.getByText(/음성 인식 서비스가 중단/)).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-starts", "2");
+  await voice.click();
+  await expect(editor).toHaveValue("초안\n추가 문장");
+  await voice.click();
+  await expect(page.getByText(/키보드에서 받아쓰기를 켜/)).toBeVisible();
+  await voice.click();
+  await page.getByRole("button", { name: "받아쓰기 취소" }).click();
+  await ready();
+  await expect(voice).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-starts", "6");
+  await expect(editor).toHaveValue("초안\n추가 문장");
+});
+
 test("기록 확장 · 공유와 받아쓰기는 기존 초안에만 추가하고 취소한 받아쓰기의 지연 응답을 무시한다", async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 640 });
   const fixture = await setup(page);

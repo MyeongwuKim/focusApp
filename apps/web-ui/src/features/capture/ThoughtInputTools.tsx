@@ -1,71 +1,144 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { FiMic, FiSquare, FiX } from "react-icons/fi";
+import { FiCheck, FiMic, FiX } from "react-icons/fi";
 import { useAuthStore } from "../../stores/useAuthStore";
+import { DayloPip } from "../daylo/DayloPip";
 import { requestId } from "../daylo/requestId";
-import { captureRequest } from "./bridge";
+import { captureRequest, startDictation, type Recording } from "./bridge";
 import { CaptureInbox } from "./inbox";
 import "./capture.css";
 
-type Recording = { owner: string; id: string; controller: AbortController };
+const errors: Record<string, string> = {
+  DENIED: "설정에서 마이크와 음성 인식 권한을 확인해 주세요.",
+  UNAVAILABLE: "이 기기에서 한국어 온디바이스 음성 인식을 사용할 수 없어요.",
+  UNAUTHORIZED: "로그인 정보를 확인하지 못했어요. 앱을 다시 열어 주세요.",
+  BUSY: "이전 받아쓰기를 마치는 중이에요. 잠시 후 다시 시도해 주세요.",
+  DICTATION_DISABLED: "아이폰 설정의 일반 → 키보드에서 받아쓰기를 켜 주세요.",
+  LANGUAGE_MISSING: "기기에 한국어 받아쓰기 데이터가 설치되지 않았어요.",
+  MICROPHONE: "마이크를 시작할 수 없어요. 통화나 다른 녹음을 종료해 주세요.",
+  START_INTERRUPTED: "아이폰 음성 인식 서비스가 중단됐어요. 다시 시도해 주세요.",
+  NO_SPEECH: "음성이 들리지 않았어요. 다시 말해 주세요.",
+  TIMEOUT: "받아쓰기 응답이 늦어졌어요. 다시 시도해 주세요.",
+};
+
 function cancel(active: Recording) {
   active.controller.abort();
   void captureRequest("DICTATION_CANCEL", active.owner, { id: active.id });
 }
 
 /** 기기가 지원할 때만 나타난다. 공유·받아쓰기는 초안에만 붙이고 사용자가 정리를 눌러야 AI로 전달한다. */
-export function ThoughtInputTools({ onInsert, disabled }: {
+export function ThoughtInputTools({ onInsert, onPreview, remaining, disabled }: {
+  remaining: number;
+  onPreview: (text: string | null) => void;
   onInsert: (text: string) => boolean; disabled: boolean;
 }) {
   const { incoming, acknowledge, voice } = useContext(CaptureInbox);
   const owner = useAuthStore(state => state.user?.id);
   const request = useRef<Recording | null>(null);
-  const [running, setRunning] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "preparing" | "listening" | "finishing" | "review">("idle");
+  const [levels, setLevels] = useState<number[]>([]);
+  const [seconds, setSeconds] = useState(0);
+  const [finalText, setFinalText] = useState("");
+  const running = phase !== "idle";
+  useEffect(() => {
+    if (phase !== "listening" || voice !== "live") return;
+    const began = performance.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - began) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [phase, voice]);
   const [error, setError] = useState("");
   const insert = useRef(onInsert);
   useEffect(() => { insert.current = onInsert; }, [onInsert]);
-  useEffect(() => {
-    return () => {
-      if (request.current) cancel(request.current);
-      request.current = null;
-    };
-  }, [disabled, owner]);
+  useEffect(() => () => {
+    if (request.current) cancel(request.current);
+    request.current = null;
+    setFinalText("");
+    onPreview(null);
+    setPhase("idle");
+  }, [disabled, owner, onPreview]);
+
+  function close(text = "") {
+    request.current = null;
+    setFinalText("");
+    onPreview(null);
+    setPhase("idle");
+    if (text && !insert.current(text)) setError("글이 길어요. 입력한 내용을 줄여 주세요.");
+  }
   async function record() {
     if (!owner || request.current) return;
-    const start = { id: requestId(), owner, controller: new AbortController() };
+    const start: Recording = { id: requestId(), owner, controller: new AbortController(), stopping: false };
     request.current = start;
-    setRunning(true);
-    setError("");
-    const result = await captureRequest("DICTATION_START", owner, {
-      request: start.id, signal: start.controller.signal,
-    });
-    if (request.current !== start) {
-      if (!request.current) setRunning(false);
-      return;
+    function prepare() {
+      setPhase(voice === "live" ? "preparing" : "listening");
+      setSeconds(0);
+      setLevels([]);
+      onPreview("");
     }
+    prepare();
+    setError("");
+    const result = await startDictation(start, ({ level, text }) => {
+      if (voice !== "live" || request.current !== start) return;
+      setPhase("listening");
+      if (level !== undefined) setLevels(previous => [...previous.slice(-20), level]);
+      if (text !== undefined) onPreview(text);
+    }, prepare);
+    if (request.current !== start) return;
     request.current = null;
-    setRunning(false);
     if (result.ok && typeof result.text === "string" && result.text.trim()) {
-      if (!insert.current(result.text.trim())) setError("글이 길어요. 입력한 내용을 줄여 주세요.");
-    } else if (result.error !== "CANCELLED") {
+      const text = result.text.trim();
+      // iOS가 먼저 인식을 끝내더라도 사용자가 확인하기 전까지 취소할 수 있다.
+      if (text.length > remaining || (voice === "live" && !start.stopping)) {
+        setFinalText(text);
+        onPreview(text);
+        setPhase("review");
+      } else close(text);
+    } else {
+      close();
+      if (result.error === "CANCELLED") return;
       if (result.error === "TIMEOUT") cancel(start);
-      setError(result.error === "DENIED" ? "설정에서 마이크와 음성 인식 권한을 확인해 주세요."
-        : result.error === "UNAVAILABLE" ? "이 기기에서 한국어 온디바이스 음성 인식을 사용할 수 없어요."
-        : "음성을 인식하지 못했어요. 다시 시도해 주세요.");
+      setError(errors[result.error ?? ""] ?? "받아쓰기를 완료하지 못했어요. 다시 시도해 주세요.");
     }
   }
   function stop(discard: boolean) {
     const active = request.current;
-    if (!active) return;
-    if (discard) {
-      request.current = null;
-      setRunning(false);
+    if (!active) return close(discard ? "" : finalText);
+    if (discard || active.waiting) {
+      close();
       cancel(active);
-    } else void captureRequest("DICTATION_STOP", active.owner, { id: active.id });
+    } else if (!active.stopping) {
+      active.stopping = true;
+      setPhase("finishing");
+      void captureRequest("DICTATION_STOP", active.owner, { id: active.id });
+    }
+  }
+  if (running) {
+    const label = phase === "preparing" ? "준비 중" : phase === "finishing" ? "마치는 중" :
+      phase === "review" ? "확인해 주세요" : voice === "live" ? "듣고 있어요" : "받아쓰기 중";
+    const listening = phase === "listening" && voice === "live";
+    const overflow = phase === "review" && finalText.length > remaining;
+    return <>
+      {overflow && <span role="alert" className="capture-problem">8,000자를 초과했어요. 필요한 문장을 복사한 뒤 취소해 주세요.</span>}
+      <div className="dictation-bar">
+        <button type="button" aria-label="받아쓰기 취소" onClick={() => stop(true)}><FiX /></button>
+        <DayloPip className="dictation-pip" expression={phase === "listening" ? "focus" : "idle"} />
+        <span role="status" className={listening ? "dictation-sr" : "dictation-label"}>{label}</span>
+        {listening && <>
+          <div className="dictation-wave" aria-hidden="true">
+            {Array.from({ length: 21 }, (_, i) => {
+              const level = levels[i + levels.length - 21] ?? 0;
+              return <i key={i} style={{ height: 3 + level * 25 }} />;
+            })}
+          </div>
+          <span className="dictation-time">{String(Math.floor(seconds / 60)).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")}</span>
+        </>}
+        <button type="button" aria-label="받아쓰기 마치기" disabled={overflow || phase === "preparing" || phase === "finishing"}
+          onClick={() => stop(false)}><FiCheck /></button>
+      </div>
+    </>;
   }
   return <>
     {incoming && <div className="incoming-thought">
       <span>{incoming.text}</span>
-      <button type="button" disabled={disabled || running} onClick={() => {
+      <button type="button" disabled={disabled} onClick={() => {
         if (!onInsert(incoming.text)) return setError("기존 초안을 먼저 정리하고 다시 시도해 주세요.");
         setError("");
         acknowledge(incoming.id);
@@ -74,8 +147,6 @@ export function ThoughtInputTools({ onInsert, disabled }: {
     </div>}
     {error && <span role="alert" className="capture-problem">{error}</span>}
     {voice && owner && <button type="button" className="dictation-control" disabled={disabled}
-      aria-label={running ? "받아쓰기 마치기" : "음성으로 입력"} aria-pressed={running}
-      onClick={() => running ? stop(false) : void record()}>{running ? <FiSquare /> : <FiMic />}</button>}
-    {running && <button className="dictation-cancel" type="button" onClick={() => stop(true)}>받아쓰기 취소</button>}
+      aria-label="음성으로 입력" onClick={() => void record()}><FiMic /></button>}
   </>;
 }

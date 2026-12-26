@@ -336,3 +336,32 @@ MongoDB에 집중 120초와 휴식 30초를 저장했다. 최초 생성, 재조�
 
 - 저장과 동시성 테스트는 `apps/api/src/modules/thought/thought.repository.ts` 및 `thought.repository.integration.test.ts`에 있다.
 - 편집과 충돌 화면 검증은 `apps/web-ui/src/features/next-action/FocusTools.tsx` 및 `apps/web-ui/e2e/daylo-renewal.spec.ts`에 있다.
+
+## 받아쓰기 시작과 기기 인증 완료 사이의 시간차
+
+### 문제
+
+마이크를 누르면 받아쓰기 버튼이 잠깐 바뀌었다가 말하기 전에 인식 실패 안내가 표시된다는 제보가 있었다. 모의 환경에서는 기기 인증을 마치기 전에 시작 요청을 보내 같은 증상을 재현했다.
+
+### 원인
+
+웹은 기기의 받아쓰기 지원 여부를 확인하면 버튼을 표시한다. 기기에 로그인 정보가 반영되기 전에는 브리지가 마이크를 시작하지 않고 `UNAUTHORIZED`를 반환한다. 웹이 이 응답과 실제 음성 인식 오류에 같은 문구를 표시해 화면만으로 실패 단계를 구분할 수 없었다.
+
+### 해결
+
+시작 후 1.5초 안에 인증 오류가 오면 기존 인증 동기화를 요청하고 최대 2.5초 동안 준비 신호를 기다린다. 준비되면 같은 로그인 세대와 사용자임을 확인하고 새 요청 ID로 한 번만 다시 시작한다. 중지·취소하거나 화면을 벗어나면 대기를 해제한다. 기기는 설정 오류와 무음, 인식 서비스 중단을 다른 코드로 전달한다.
+
+### 개선 결과
+
+모의 환경에서 준비 신호가 오면 시작 요청을 다시 보냈고, 취소 후 늦게 도착한 준비 신호에는 녹음을 시작하지 않았다.
+
+### 검증
+
+Chromium 모의 브리지에서 재시도 횟수, 취소, 설정 오류 안내와 초안 보존을 확인했다. 실제 기기의 오류 코드와 마이크 동작은 확인하지 못했다.
+
+### 관련 코드
+
+- `apps/web-ui/src/features/capture/bridge.ts`
+- `apps/web-ui/src/features/capture/ThoughtInputTools.tsx`
+- `apps/mobile/plugins/focus-live-activity/DayloCapture.swift`
+- `apps/web-ui/e2e/daylo-thinking.spec.ts`

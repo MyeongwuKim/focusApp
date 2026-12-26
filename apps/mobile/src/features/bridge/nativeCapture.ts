@@ -7,9 +7,14 @@ const captureModule = Platform.OS === "ios" ? NativeModules.FocusLiveActivityMod
 export const nativeCapture: CaptureRequest | undefined =
   typeof captureModule?.capture === "function" ? input => captureModule.capture(input) : undefined;
 
-/** 실행 중인 앱으로 들어온 단축어는 본문 없는 이벤트로 새 항목 조회만 요청한다. */
-export function observeCapture(onReady: () => void) {
+/** 단축어 알림과 녹음 중인 요청의 음량·부분 문장을 각각 구독한다. */
+export function observeCapture(onReady: () => void, onProgress: (event: unknown) => void) {
   if (!nativeCapture || typeof captureModule.addListener !== "function") return;
-  const listener = new NativeEventEmitter(captureModule).addListener("DayloCaptureReady", onReady);
-  return () => listener.remove();
+  const emitter = new NativeEventEmitter(captureModule);
+  const ready = emitter.addListener("DayloCaptureReady", onReady);
+  const progress = emitter.addListener("DayloDictationProgress", onProgress);
+  return () => {
+    ready.remove();
+    progress.remove();
+  };
 }

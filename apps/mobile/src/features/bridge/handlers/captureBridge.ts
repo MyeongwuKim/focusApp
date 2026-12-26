@@ -1,6 +1,6 @@
 import type { ParsedBridgeMessage, SendBridgeResult } from "../types";
 
-type CaptureInput = { ownerId: string; action: string; id: string };
+type CaptureInput = { ownerId: string; action: string; id: string; generation?: number };
 type CaptureResult = { ok: boolean; error?: string; item?: unknown; text?: string };
 export type CaptureRequest = (input: CaptureInput) => Promise<CaptureResult>;
 
@@ -8,7 +8,21 @@ export type CaptureRequest = (input: CaptureInput) => Promise<CaptureResult>;
 export function createCaptureBridge(request?: CaptureRequest) {
   let owner: string | null = null;
   let generation = 0;
-  let recording: string | null = null;
+  let sequence = 0;
+  let recording: { id: string; generation: number; send: SendBridgeResult; state: "active" | "stopping" | "cancelled" } | null = null;
+
+  /** 같은 요청 ID가 재사용돼도 해당 녹음을 시작한 문서의 송신자만 사용한다. */
+  function progress(event: unknown) {
+    if (!owner || !recording || recording.state !== "active" || !event || typeof event !== "object") return;
+    const { id, generation, level, text } = event as Record<string, unknown>;
+    if (id !== recording.id || generation !== recording.generation) return;
+    const type = "RN_DICTATION_PROGRESS";
+    if (typeof level === "number" && Number.isFinite(level) && level >= 0 && level <= 1) {
+      recording.send({ type, requestId: recording.id, payload: { level } });
+    } else if (typeof text === "string" && text.length > 0 && text.length <= 8000) {
+      recording.send({ type, requestId: recording.id, payload: { text } });
+    }
+  }
 
   /** 웹이 로그인 검증을 끝내고 기기에 인증을 반영한 시점부터 입력을 허용한다. */
   function authorize(ownerId: string) {
@@ -19,7 +33,7 @@ export function createCaptureBridge(request?: CaptureRequest) {
   /** 문서·세션이 교체되면 대기 중이던 원문 응답을 폐기한다. */
   function reset() {
     if (owner && recording) {
-      void request?.({ ownerId: owner, action: "CANCEL", id: recording }).catch(() => {});
+      void request?.({ ownerId: owner, action: "CANCEL", id: recording.id }).catch(() => {});
     }
     recording = null;
     owner = null;
@@ -39,13 +53,23 @@ export function createCaptureBridge(request?: CaptureRequest) {
     else if (!owner || payload?.ownerId !== owner) reply({ ok: false, error: "UNAUTHORIZED" });
     else if (typeof id !== "string" || !id.trim() || id.length > 128) reply({ ok: false, error: "FAILED" });
     else if (action === "START" && recording) reply({ ok: false, error: "BUSY" });
-    else if ((action === "STOP" || action === "CANCEL") && recording !== id) reply({ ok: false, error: "FAILED" });
+    else if ((action === "STOP" || action === "CANCEL") && recording?.id !== id) reply({ ok: false, error: "FAILED" });
     else {
       const expected = generation;
-      if (action === "START") recording = id;
+      const input: CaptureInput = { ownerId: owner, action, id };
+      if (action === "START") {
+        input.generation = ++sequence;
+        recording = { id, generation: input.generation, send, state: "active" };
+      } else if (recording && action === "CANCEL") {
+        recording.state = "cancelled";
+      } else if (recording?.state === "active" && action === "STOP") {
+        recording.state = "stopping";
+      }
       try {
-        const result = await request({ ownerId: owner, action, id });
-        reply(expected === generation ? result : { ok: false, error: "UNAUTHORIZED" });
+        const result = await request(input);
+        if (expected !== generation) reply({ ok: false, error: "UNAUTHORIZED" });
+        else if (action === "START" && recording?.state === "cancelled") reply({ ok: false, error: "CANCELLED" });
+        else reply(result);
       } catch {
         reply({ ok: false, error: "FAILED" });
       } finally {
@@ -55,5 +79,5 @@ export function createCaptureBridge(request?: CaptureRequest) {
     return true;
   }
 
-  return { authorize, reset, handle };
+  return { authorize, reset, handle, progress };
 }

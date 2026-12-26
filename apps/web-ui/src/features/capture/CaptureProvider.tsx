@@ -10,7 +10,7 @@ import { CaptureInbox } from "./inbox";
 export function CaptureProvider({ children, thinking }: { children: ReactNode; thinking: boolean }) {
   const owner = useAuthStore(state => state.user?.id);
   const { goPage } = useAppNavigation();
-  const [voice, setVoice] = useState(false);
+  const [voice, setVoice] = useState<false | "basic" | "live">(false);
   const [incoming, setIncoming] = useState<Incoming | null>(null);
   const ack = useRef<(id: string) => void>(() => {});
   const acknowledge = useCallback((id: string) => ack.current(id), []);
@@ -66,7 +66,8 @@ export function CaptureProvider({ children, thinking }: { children: ReactNode; t
     window.addEventListener(bridgeEvent, listen);
     void getNativeAppVersionInfo().then(info => {
       if (signal.aborted) return;
-      setVoice(!!info.capabilities?.includes("dictation-v1"));
+      setVoice(info.capabilities?.includes("dictation-live-v1") ? "live" :
+        info.capabilities?.includes("dictation-v1") ? "basic" : false);
       ready = !!info.capabilities?.includes("capture-v1");
       void next();
     });
