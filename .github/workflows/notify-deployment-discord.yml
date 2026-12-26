@@ -38,21 +38,23 @@ jobs:
             *) exit 0 ;;
           esac
 
+          branch="${BRANCH:-미확인}"
+          target="[$PROJECT] $branch 배포"
           case "$RESULT" in
-            success)   status=성공; color=3066993 ;;
-            failure)   status=실패; color=15158332 ;;
-            cancelled) status=취소; color=9807270 ;;
+            success)   status=성공; color=3066993;  title="🟢 $target 완료" ;;
+            failure)   status=실패; color=15158332; title="🔴 $target 실패" ;;
+            cancelled) status=취소; color=9807270;  title="⚪ $target 취소" ;;
             *) exit 0 ;;
           esac
 
           payload=$(jq -n \
-            --arg project "$PROJECT" --arg workflow "$WORKFLOW" \
-            --arg environment "$environment" --arg branch "${BRANCH:-미확인}" \
+            --arg project "$PROJECT" --arg title "$title" \
+            --arg environment "$environment" --arg branch "$branch" \
             --arg status "$status" --arg url "$RUN_URL" --argjson color "$color" '
             {
               allowed_mentions: {parse: []},
               embeds: [{
-                title: $workflow,
+                title: $title,
                 url: $url,
                 color: $color,
                 fields: [
