@@ -3,7 +3,7 @@ import { FiCheck, FiMic, FiX } from "react-icons/fi";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { DayloPip } from "../daylo/DayloPip";
 import { requestId } from "../daylo/requestId";
-import { captureRequest, startDictation, type Recording } from "./bridge";
+import { bridgeEvent, captureRequest, dictate, type Recording } from "./bridge";
 import { CaptureInbox } from "./inbox";
 import "./capture.css";
 
@@ -48,12 +48,27 @@ export function ThoughtInputTools({ onInsert, onPreview, remaining, disabled }: 
   const [error, setError] = useState("");
   const insert = useRef(onInsert);
   useEffect(() => { insert.current = onInsert; }, [onInsert]);
-  useEffect(() => () => {
-    if (request.current) cancel(request.current);
-    request.current = null;
-    setFinalText("");
-    onPreview(null);
-    setPhase("idle");
+  useEffect(() => {
+    function discard() {
+      const active = request.current;
+      request.current = null;
+      if (active) cancel(active);
+      setFinalText("");
+      onPreview(null);
+      setPhase("idle");
+    }
+    function visibility() { if (document.hidden) discard(); }
+    function appState(event: Event) {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.type === "RN_APP_STATE_CHANGED" && detail.payload?.state === "background") discard();
+    }
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener(bridgeEvent, appState);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener(bridgeEvent, appState);
+      discard();
+    };
   }, [disabled, owner, onPreview]);
 
   function close(text = "") {
@@ -75,7 +90,7 @@ export function ThoughtInputTools({ onInsert, onPreview, remaining, disabled }: 
     }
     prepare();
     setError("");
-    const result = await startDictation(start, ({ level, text }) => {
+    const result = await dictate(start, voice === "live", remaining, ({ level, text }) => {
       if (voice !== "live" || request.current !== start) return;
       setPhase("listening");
       if (level !== undefined) setLevels(previous => [...previous.slice(-20), level]);
@@ -85,8 +100,8 @@ export function ThoughtInputTools({ onInsert, onPreview, remaining, disabled }: 
     request.current = null;
     if (result.ok && typeof result.text === "string" && result.text.trim()) {
       const text = result.text.trim();
-      // iOS가 먼저 인식을 끝내더라도 사용자가 확인하기 전까지 취소할 수 있다.
-      if (text.length > remaining || (voice === "live" && !start.stopping)) {
+      // 분량 초과 때만 복사를 위해 미리보기를 남긴다.
+      if (text.length > remaining) {
         setFinalText(text);
         onPreview(text);
         setPhase("review");
@@ -94,7 +109,7 @@ export function ThoughtInputTools({ onInsert, onPreview, remaining, disabled }: 
     } else {
       close();
       if (result.error === "CANCELLED") return;
-      if (result.error === "TIMEOUT") cancel(start);
+      if (voice !== "live" && result.error === "TIMEOUT") cancel(start);
       setError(errors[result.error ?? ""] ?? "받아쓰기를 완료하지 못했어요. 다시 시도해 주세요.");
     }
   }

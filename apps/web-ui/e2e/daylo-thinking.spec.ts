@@ -558,7 +558,8 @@ test("받아쓰기 음량과 임시 문장을 보여주고 확인한 결과만 �
       if (type === "REST_DICTATION_START_REQUEST") document.body.dataset.recording = requestId;
       if (type === "REST_DICTATION_STOP_REQUEST" || type === "REST_DICTATION_CANCEL_REQUEST") {
         send(type.replace("_REQUEST", "_RESULT"), requestId, { ok: true });
-        send("REST_DICTATION_START_RESULT", payload.id, { ok: true, text: "내일 산책하기" });
+        send("REST_DICTATION_START_RESULT", payload.id, document.body.dataset.earlyStop
+          ? { ok: false, error: "CANCELLED" } : { ok: true, text: "내일 산책하기" });
       }
     } } });
   });
@@ -574,7 +575,7 @@ test("받아쓰기 음량과 임시 문장을 보여주고 확인한 결과만 �
     }
     for (const level of [0, .1, .4, .9, .5, .2, .1, .3, .8, .6, .4, .2, .1, 0, .2, .5, .9, .7, .3, .1, 0]) emit({ level });
     emit({ text: "내일 산책" });
-    if (final) emit({ ok: true, text: "자동 종료" }, "REST_DICTATION_START_RESULT");
+    if (final) emit({ ok: true, text: "장보기" }, "REST_DICTATION_START_RESULT");
   }, final);
   await editor.fill("이번 주 계획");
   await voice.click();
@@ -592,14 +593,56 @@ test("받아쓰기 음량과 임시 문장을 보여주고 확인한 결과만 �
   await expect(editor).toHaveValue("이번 주 계획");
   await voice.click();
   await speak(true);
-  await expect(editor).toHaveValue("이번 주 계획\n자동 종료");
+  await expect(editor).toHaveValue("이번 주 계획\n장보기");
+  await expect(page.locator(".dictation-wave")).toBeVisible();
+  await speak();
+  await expect(editor).toHaveValue("이번 주 계획\n장보기 내일 산책");
   await cancel.click();
   await expect(editor).toHaveValue("이번 주 계획");
+  await voice.click();
+  await speak(true);
+  const previous = await page.locator("body").getAttribute("data-recording");
+  const silence = () => page.evaluate(() => {
+    const requestId = document.body.dataset.recording;
+    for (const [type, payload] of [
+      ["RN_DICTATION_PROGRESS", { level: 0 }],
+      ["REST_DICTATION_START_RESULT", { ok: false, error: "NO_SPEECH" }],
+      ["RN_DICTATION_PROGRESS", { text: "무시할 지연 응답" }],
+    ]) window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", { detail: { type, requestId, payload } }));
+  });
+  await silence();
+  await expect(page.locator("body")).not.toHaveAttribute("data-recording", previous!);
+  await expect(editor).toHaveValue("이번 주 계획\n장보기");
+  await speak();
+  await done.click();
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue("이번 주 계획\n장보기 내일 산책하기");
+  await voice.click();
+  await speak(true);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+    detail: { type: "RN_APP_STATE_CHANGED", payload: { state: "background" } },
+  })));
+  await speak(true);
+  await expect(voice).toBeVisible();
+  await expect(editor).toHaveValue("이번 주 계획\n장보기 내일 산책하기");
+  await editor.fill("이번 주 계획");
   await voice.click();
   await speak();
   await done.click();
   await expect(editor).toBeEditable();
   await expect(editor).toHaveValue("이번 주 계획\n내일 산책하기");
+  await voice.click();
+  await silence();
+  await silence();
+  await expect(voice).toBeVisible();
+  await expect(page.getByText(/음성이 들리지/)).toBeVisible();
+  await voice.click();
+  await speak(true);
+  await page.evaluate(() => { document.body.dataset.earlyStop = "1"; });
+  await done.click();
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue("이번 주 계획\n내일 산책하기\n장보기");
+  await page.evaluate(() => { delete document.body.dataset.earlyStop; });
   const longDraft = "가".repeat(7998);
   await editor.fill(longDraft);
   await voice.click();

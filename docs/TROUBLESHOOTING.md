@@ -365,3 +365,31 @@ Chromium 모의 브리지에서 재시도 횟수, 취소, 설정 오류 안내�
 - `apps/web-ui/src/features/capture/ThoughtInputTools.tsx`
 - `apps/mobile/plugins/focus-live-activity/DayloCapture.swift`
 - `apps/web-ui/e2e/daylo-thinking.spec.ts`
+
+## 연속 받아쓰기 구간 전환 중 마치기를 누르면 앞 문장이 사라질 수 있는 문제
+
+### 문제
+
+연속 받아쓰기 구현을 검토하면서 첫 문장을 인식한 직후 마치기를 누르면 이미 화면에 보인 문장까지 사라질 수 있는 경로를 발견했다.
+
+### 원인
+
+iOS에서 다음 구간의 인식 요청을 준비하는 동안 중지 명령을 받으면 취소와 같은 `CANCELLED`를 반환한다. 웹에서 응답 코드만 보고 전체 입력을 폐기하면 앞 구간의 문장도 잃는다.
+
+### 해결
+
+웹에서 사용자가 마치기를 눌렀는지와 다음 구간의 시작 신호를 받았는지 구분한다. 같은 로그인 세대와 화면에서 직접 마쳤고 다음 구간의 시작 신호가 아직 없을 때만 앞 문장을 반영한다.
+
+### 개선 결과
+
+구간 전환 중 마치면 앞 문장이 한 번만 초안에 붙는다. 직접 취소하거나 백그라운드로 전환하면 임시 문장을 폐기한다.
+
+### 검증
+
+Chromium 모의 브리지에서 두 번째 구간의 시작 신호 전에 마치기를 누르고 취소 응답을 보내 앞 문장이 보존되는지 확인했다. 실기기에서 구간 전환 시점은 확인하지 못했다.
+
+### 관련 코드
+
+- `apps/web-ui/src/features/capture/bridge.ts`
+- `apps/mobile/plugins/focus-live-activity/DayloCapture.swift`
+- `apps/web-ui/e2e/daylo-thinking.spec.ts`
