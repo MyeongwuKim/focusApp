@@ -1,8 +1,14 @@
+/* global __dirname */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { infoPlist } = require("../app.json").expo.ios;
+
+test("Expo의 iOS 설정에 사진 보관함 접근 목적이 포함된다", () => {
+  assert.ok(infoPlist.NSPhotoLibraryUsageDescription?.trim());
+});
 
 test("공유 확장과 위젯은 번들 이름 변경 시에도 각자의 식별자를 유지한다", () => {
   const { replaceIosBundleIdentifiers } = require("./sync-native-config");
@@ -45,5 +51,7 @@ test("iOS 동기화는 테스트용 프로젝트에 공유 확장과 입력 모�
   const plist = fs.readFileSync(plistPath,"utf8");
   assert.match(plist,/NSSpeechRecognitionUsageDescription/);
   assert.match(plist,/NSMicrophoneUsageDescription/);
+  const photoValues = plist.matchAll(/<key>NSPhotoLibraryUsageDescription<\/key>\s*<string>([^<]*)<\/string>/g);
+  assert.deepEqual(Array.from(photoValues, match => match[1]), [infoPlist.NSPhotoLibraryUsageDescription]);
   assert.match(fs.readFileSync(path.join(temp,"targets/daylo-share/generated.entitlements"),"utf8"),/group\.com\.example\.daylo\.focus-live-activity/);
 });

@@ -16,6 +16,7 @@
         "CFBundleDevelopmentRegion": "ko",
         "CFBundleLocalizations": ["ko"],
         "NSMicrophoneUsageDescription": "음성 입력을 선택하면 말한 내용을 받아쓰기 위해 마이크를 사용해요.",
+        "NSPhotoLibraryUsageDescription": "데일로에서 기기의 사진을 열 때 사진 보관함에서 해당 이미지를 불러와 화면에 표시해요.",
         "NSSpeechRecognitionUsageDescription": "기기에서 한국어 음성을 생각 입력란의 글로 바꿔요.",
         "NSLocationWhenInUseUsageDescription": "집중 기록 화면에서 위치 기반 기능(예: 날씨)을 제공하기 위해 위치 권한이 필요합니다.",
         "ITSAppUsesNonExemptEncryption": false

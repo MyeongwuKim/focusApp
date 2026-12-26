@@ -1,3 +1,4 @@
+/* global __dirname */
 const fs = require("node:fs");
 const path = require("node:path");
 const { expo } = require("../app.json");
@@ -65,7 +66,8 @@ async function syncIosCapture(root, { projectPath, plistPath }, input) {
   }
   const current = fs.readFileSync(plistPath, "utf8");
   let next = current;
-  for (const key of ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"]) {
+  // Expo 이미지·파일 모듈이 사진 API를 참조하므로 기존 앱 타깃에도 접근 목적을 포함한다.
+  for (const key of ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription"]) {
     if (!next.includes("<key>"+key+"</key>")) {
       next = next.replace(/<dict>/, "<dict>\n    <key>"+key+"</key>\n    <string>"+expo.ios.infoPlist[key]+"</string>");
     }
