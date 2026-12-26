@@ -1,9 +1,6 @@
 import * as Sentry from "@sentry/react";
 
 const sentryDsn = import.meta.env.VITE_SENTRY_DSN as string | undefined;
-const SENSITIVE_KEY_PATTERN =
-  /(authorization|cookie|set-cookie|password|secret|token|api[-_]?key|x-batch-secret)/i;
-
 let sentryEnabled = false;
 
 export function initWebSentry() {
@@ -15,9 +12,8 @@ export function initWebSentry() {
     dsn: sentryDsn,
     environment: import.meta.env.MODE,
     sendDefaultPii: false,
-    beforeSend(event) {
-      return sanitizeEvent(event);
-    },
+    beforeBreadcrumb: () => null,
+    beforeSend: sanitizeEvent,
   });
 
   sentryEnabled = true;
@@ -28,33 +24,33 @@ export function getSentryEnabled() {
   return sentryEnabled;
 }
 
-function sanitizeEvent<T>(event: T): T {
-  return sanitizeUnknown(event, new WeakSet<object>()) as T;
-}
-
-function sanitizeUnknown(value: unknown, seen: WeakSet<object>): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeUnknown(item, seen));
-  }
-
-  if (typeof value === "object" && value !== null) {
-    if (seen.has(value)) {
-      return "[Circular]";
-    }
-    seen.add(value);
-
-    const next: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (SENSITIVE_KEY_PATTERN.test(key) || key.toLowerCase() === "email") {
-        next[key] = "[Filtered]";
-        continue;
-      }
-      next[key] = sanitizeUnknown(child, seen);
-    }
-    return next;
-  }
-
-  return value;
+/** 오류 위치와 분류만 전송한다. URL·쿼리 키·서버 문구·브리지 데이터는 식별자나 원문을 담을 수 있다. */
+export function sanitizeEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
+  const source = event.tags?.error_source;
+  return {
+    type: undefined,
+    event_id: event.event_id,
+    timestamp: event.timestamp,
+    level: event.level,
+    platform: event.platform,
+    environment: event.environment,
+    release: event.release,
+    tags: source === "query" || source === "mutation" ? { error_source: source } : undefined,
+    exception: {
+      values: event.exception?.values?.map(error => ({
+        type: /^(?:Type|Range|Reference|Syntax|URI|Eval)?Error$/.test(error.type ?? "") ? error.type : "Error",
+        value: "[Filtered]",
+        stacktrace: {
+          frames: error.stacktrace?.frames?.map(frame => ({
+            filename: frame.filename?.split(/[?#]/)[0].split("/").pop(),
+            lineno: frame.lineno,
+            colno: frame.colno,
+            in_app: frame.in_app,
+          })),
+        },
+      })),
+    },
+  };
 }
 
 export { Sentry };

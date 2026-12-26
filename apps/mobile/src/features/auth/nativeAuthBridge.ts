@@ -1,5 +1,7 @@
 import Constants from "expo-constants";
 import * as AppleAuthentication from "expo-apple-authentication";
+import { fromByteArray } from "base64-js";
+import { getRandomBytesAsync } from "expo-crypto";
 import { Platform } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import { googleRedirectUri, signInWithGoogle } from "./googleLogin";
@@ -16,6 +18,7 @@ export const supportsGoogleLogin = Platform.OS === "ios" && !!googleRedirectUri(
 
 type NativeAppleCredential = {
   identityToken: string;
+  nonce: string;
   fullName: string | null;
 };
 type NativeSessionResult = {
@@ -70,8 +73,14 @@ async function requestNativeAppleCredential(): Promise<NativeAppleCredential> {
   }
 
   try {
+    // 매 로그인마다 새 nonce로 Apple의 ID 토큰과 API 검증 요청을 연결한다.
+    const nonce = fromByteArray(await getRandomBytesAsync(32))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
     const credential = await withTimeout(
       AppleAuthentication.signInAsync({
+        nonce,
         requestedScopes: [
           AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
           AppleAuthentication.AppleAuthenticationScope.EMAIL,
@@ -82,7 +91,7 @@ async function requestNativeAppleCredential(): Promise<NativeAppleCredential> {
     );
     const identityToken = credential.identityToken?.trim();
     if (!identityToken) throw new Error("APPLE_NATIVE_IDENTITY_TOKEN_MISSING");
-    return { identityToken, fullName: formatAppleFullName(credential.fullName) };
+    return { identityToken, nonce, fullName: formatAppleFullName(credential.fullName) };
   } catch (error) {
     if (isNativeLoginCancelledError(error)) {
       throw new Error("APPLE_NATIVE_LOGIN_CANCELLED");

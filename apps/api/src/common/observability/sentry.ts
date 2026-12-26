@@ -13,12 +13,6 @@ const SAFE_GRAPHQL_ERROR_CODES = new Set([
   "PERSISTED_QUERY_NOT_SUPPORTED",
 ]);
 
-const SENSITIVE_KEY_PATTERN =
-  /(authorization|cookie|set-cookie|password|secret|token|api[-_]?key|x-batch-secret)/i;
-const MAX_SUMMARY_DEPTH = 3;
-const MAX_SUMMARY_ARRAY_ITEMS = 5;
-const MAX_SUMMARY_OBJECT_KEYS = 20;
-
 export function initSentry() {
   if (!env.SENTRY_DSN) {
     return;
@@ -29,8 +23,20 @@ export function initSentry() {
     environment: process.env.NODE_ENV ?? "development",
     tracesSampleRate: env.SENTRY_TRACES_SAMPLE_RATE,
     sendDefaultPii: false,
-    beforeSend(event) {
-      return sanitizeEvent(event);
+    beforeBreadcrumb: () => null,
+    beforeSend: sanitizeEvent,
+    beforeSendTransaction(event) {
+      // 트레이스의 요청 데이터와 하위 span에도 쿼리·인증 정보가 남지 않도록 한다.
+      const trace = event.contexts?.trace;
+      return {
+        type: "transaction",
+        event_id: event.event_id,
+        start_timestamp: event.start_timestamp,
+        timestamp: event.timestamp,
+        transaction: "api",
+        contexts: trace ? { trace: { trace_id: trace.trace_id, span_id: trace.span_id, op: trace.op } } : {},
+        spans: [],
+      };
     },
   });
 }
@@ -39,18 +45,13 @@ type CaptureServerErrorInput = {
   requestId: string;
   method: string;
   route: string;
-  userId: string | null;
   statusCode: number;
   errorCode: string;
-  requestInput?: unknown;
 };
 
 type CaptureGraphQLErrorInput = {
   requestId: string;
   route: string;
-  operationName: string | null;
-  userId: string | null;
-  variables?: unknown;
 };
 
 export function resolveErrorCode(error: unknown) {
@@ -99,21 +100,6 @@ export function captureServerError(error: unknown, context: CaptureServerErrorIn
     scope.setTag("route", context.route);
     scope.setTag("status_code", String(context.statusCode));
     scope.setTag("error_code", context.errorCode);
-    if (context.userId) {
-      scope.setUser({ id: context.userId });
-    }
-    scope.setContext("request", {
-      requestId: context.requestId,
-      method: context.method,
-      route: context.route,
-      statusCode: context.statusCode,
-      userId: context.userId,
-      errorCode: context.errorCode,
-    });
-    const requestInputSummary = createSafeInputSummary(context.requestInput);
-    if (requestInputSummary) {
-      scope.setContext("request_input", requestInputSummary);
-    }
     Sentry.captureException(error);
   });
 }
@@ -133,21 +119,6 @@ export function captureGraphQLError(error: GraphQLError, context: CaptureGraphQL
     scope.setTag("method", "POST");
     scope.setTag("route", context.route);
     scope.setTag("error_code", errorCode);
-    scope.setTag("graphql_operation", context.operationName ?? "unknown");
-    if (context.userId) {
-      scope.setUser({ id: context.userId });
-    }
-    scope.setContext("graphql", {
-      requestId: context.requestId,
-      route: context.route,
-      operationName: context.operationName,
-      userId: context.userId,
-      errorCode,
-    });
-    const variablesSummary = createSafeInputSummary(context.variables);
-    if (variablesSummary) {
-      scope.setContext("graphql_variables", variablesSummary);
-    }
     Sentry.captureException(error.originalError ?? error);
   });
 }
@@ -159,103 +130,34 @@ export async function flushSentry(timeoutMs = 2000) {
   await Sentry.flush(timeoutMs);
 }
 
-function sanitizeEvent<T>(event: T): T {
-  return sanitizeUnknown(event, new WeakSet<object>()) as T;
-}
-
-function sanitizeUnknown(value: unknown, seen: WeakSet<object>): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeUnknown(item, seen));
-  }
-
-  if (typeof value === "object" && value !== null) {
-    if (seen.has(value)) {
-      return "[Circular]";
-    }
-    seen.add(value);
-
-    const next: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (SENSITIVE_KEY_PATTERN.test(key) || key.toLowerCase() === "email") {
-        next[key] = "[Filtered]";
-        continue;
-      }
-      next[key] = sanitizeUnknown(child, seen);
-    }
-    return next;
-  }
-
-  return value;
-}
-
-export function createSafeInputSummary(value: unknown) {
-  const summary = summarizeUnknown(value, 0, new WeakSet<object>());
-  if (summary === undefined) {
-    return null;
-  }
-  return { summary };
-}
-
-function summarizeUnknown(value: unknown, depth: number, seen: WeakSet<object>): unknown {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value === null) {
-    return null;
-  }
-
-  if (depth >= MAX_SUMMARY_DEPTH) {
-    return "[TruncatedDepth]";
-  }
-
-  if (typeof value === "string") {
-    return { type: "string", length: value.length };
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "bigint") {
-    return { type: "bigint", value: value.toString() };
-  }
-  if (typeof value === "function") {
-    return "[Function]";
-  }
-  if (value instanceof Date) {
-    return { type: "date", value: value.toISOString() };
-  }
-
-  if (Array.isArray(value)) {
-    return {
-      type: "array",
-      length: value.length,
-      items: value.slice(0, MAX_SUMMARY_ARRAY_ITEMS).map((item) =>
-        summarizeUnknown(item, depth + 1, seen)
-      ),
-    };
-  }
-
-  if (typeof value === "object") {
-    if (seen.has(value)) {
-      return "[Circular]";
-    }
-    seen.add(value);
-
-    const entries = Object.entries(value as Record<string, unknown>);
-    const fields: Record<string, unknown> = {};
-    for (const [key, child] of entries.slice(0, MAX_SUMMARY_OBJECT_KEYS)) {
-      if (SENSITIVE_KEY_PATTERN.test(key) || key.toLowerCase() === "email") {
-        fields[key] = "[Filtered]";
-        continue;
-      }
-      fields[key] = summarizeUnknown(child, depth + 1, seen);
-    }
-
-    return {
-      type: "object",
-      keys: entries.length,
-      fields,
-    };
-  }
-
-  return String(value);
+/** 자동 수집한 요청 본문과 예외 메시지에는 사용자 입력이 포함될 수 있어 진단 필드만 허용한다. */
+export function sanitizeEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
+  return {
+    type: undefined,
+    event_id: event.event_id,
+    timestamp: event.timestamp,
+    level: event.level,
+    platform: event.platform,
+    environment: event.environment,
+    release: event.release,
+    tags: {
+      request_id: event.tags?.request_id,
+      route: event.tags?.route,
+      method: event.tags?.method,
+      status_code: event.tags?.status_code,
+      error_code: event.tags?.error_code,
+    },
+    exception: {
+      values: event.exception?.values?.map(error => ({
+        type: "Error",
+        value: "[Filtered]",
+        stacktrace: {
+          frames: error.stacktrace?.frames?.map(frame => ({
+            filename: frame.filename?.split(/[?#]/)[0].split("/").pop(),
+            lineno: frame.lineno, colno: frame.colno, in_app: frame.in_app,
+          })),
+        },
+      })),
+    },
+  };
 }

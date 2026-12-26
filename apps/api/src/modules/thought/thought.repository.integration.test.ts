@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pastIdeas } from "../recap/reflection.js";
+import { CarryRepository } from "../carry/carry.repository.js";
+import { dayloHistory, dayloSearch } from "./daylo-discovery.js";
 import { ThoughtService } from "./thought.service.js";
 import { recordView, ThoughtRepository, readThoughtResults, type CreateThoughtInput } from "./thought.repository.js";
 
@@ -107,6 +109,178 @@ suite("ThoughtRepository isolated Mongo integration", () => {
     await repo.confirm(auth, id, [day, "later", "later"]);
     return { id, text, first: text.indexOf(phrases[1]), second: text.indexOf(phrases[2]) };
   }
+
+  it("빠른 저장은 원문만 남기며 직접 정리한 뒤에는 미정리에서 빠진다", async () => {
+    const auth = await owner();
+    const raw = input("빵 사기");
+    const saved = await repo.create(auth, raw);
+    expect((await repo.create(auth, raw)).id).toBe(saved.id);
+    expect(await prisma.dailyLog.count({ where: { userId: auth.userId } })).toBe(0);
+    await savedLater(auth);
+    const pending = () => repo.archive(auth.userId, 10, null, day, true);
+    expect((await pending()).items.map(r => r.id)).toEqual([saved.id]);
+    const service = new ThoughtService(repo, async () => [{
+      title: raw.sourceText, start: 0, end: raw.sourceText.length, dateKey: day, scheduledStartAt: null,
+    }]);
+    const result = await service.convert(auth, saved.id);
+    expect((await pending()).items).toEqual([]);
+    expect((await repo.todoSource(auth.userId, readThoughtResults(result)[0].todoId!))?.id).toBe(saved.id);
+  });
+
+  it("통합 검색은 다른 계정과 삭제한 나중에 항목을 제외하고 기존 메모와 제목을 문자 그대로 찾는다", async () => {
+    const auth = await owner(), other = await owner();
+    const { id, first } = await savedLater(auth);
+    const search = (term: string) => dayloSearch(prisma, auth.userId, term);
+    expect((await search("파리")).items).toMatchObject([
+      { kind: "later", id: `${id}:${first}`, text: "파리 여행 가기", dateKey: day, done: null },
+      { kind: "thought", id, dateKey: day, done: null },
+    ]);
+    expect((await dayloSearch(prisma, auth.userId, "파리", null, { filter: "LATER", from: day, through: day })).items)
+      .toMatchObject([{ kind: "later", id: `${id}:${first}` }]);
+    expect((await dayloSearch(prisma, auth.userId, "파리", null, { filter: "THOUGHT" })).items)
+      .toMatchObject([{ kind: "thought", id }]);
+    expect((await dayloSearch(prisma, auth.userId, "파리", null, { filter: "OPEN" })).items).toEqual([]);
+    expect((await dayloSearch(prisma, other.userId, "파리", null, { filter: "LATER" })).items).toEqual([]);
+    expect((await dayloSearch(prisma, other.userId, "파리")).items).toEqual([]);
+    const moved = await repo.resolveLater(auth, { recordId: id, start: first, dateKey: nextDay });
+    if (!("todoId" in moved) || !moved.todoId) throw new Error("expected a moved todo");
+    expect((await search("파리")).items).toMatchObject([
+      { kind: "todo", id: moved.todoId, dateKey: nextDay, done: false },
+      { kind: "thought", id, dateKey: day },
+    ]);
+    const onDay = (date: string) => dayloSearch(prisma, auth.userId, "파리", null, { from: date, through: date });
+    expect((await onDay(day)).items).toMatchObject([{ kind: "thought", id }]);
+    expect((await onDay(nextDay)).items).toMatchObject([{ kind: "todo", id: moved.todoId }]);
+    expect((await dayloSearch(prisma, auth.userId, "파리", null, { from: day, through: nextDay })).items).toHaveLength(2);
+    expect((await repo.todoSource(auth.userId, moved.todoId))?.id).toBe(id);
+    expect(await repo.todoSource(other.userId, moved.todoId)).toBeNull();
+    const memo = "Regex.* [테스트]";
+    const log = await prisma.dailyLog.update({
+      where: { userId_dateKey: { userId: auth.userId, dateKey: day } }, data: { memo },
+    });
+    const legacyId = `legacy:${log.id}`;
+    expect((await search("regex.*")).items).toEqual([{ kind: "thought", id: legacyId, text: memo, dateKey: day, done: null }]);
+    expect((await dayloSearch(prisma, auth.userId, ".*", null, { filter: "THOUGHT" })).items)
+      .toMatchObject([{ kind: "thought", id: legacyId }]);
+    expect((await search(".*")).items).toHaveLength(1);
+    expect(await repo.archiveRecord(auth.userId, legacyId)).toMatchObject({ state: "legacy", sourceText: memo });
+    await expect(repo.archiveRecord(other.userId, legacyId)).rejects.toThrow("THOUGHT_NOT_FOUND");
+  });
+
+  it("할 일 필터는 완료 표시가 없는 기존 항목을 미완료에 포함하고 조건별로 페이지를 채운다", async () => {
+    const { userId } = await owner();
+    const todos = Array.from({ length: 64 }, (_, order) => ({
+      id: randomUUID(), content: `읽기 ${order}`, done: order % 2 === 1, order,
+      createdAt: new Date(), deviationSeconds: 0, resumeCount: 0,
+    }));
+    await prisma.dailyLog.create({ data: { userId, dateKey: day, monthKey: day.slice(0, 7), memo: "읽기", todos } });
+    // 현재 Prisma 모델에서는 필수 필드이므로 격리된 일지에만 과거의 누락 상태를 재현한다.
+    const updated = await prisma.$runCommandRaw({
+      update: "DailyLog",
+      updates: [{ q: { userId, dateKey: day }, u: { $unset: { "todos.0.done": "" }, $set: { "todos.2.done": null } } }],
+    });
+    expect(updated.nModified).toBe(1);
+    for (const dateKey of ["2026-12-10", nextDay]) {
+      await prisma.dailyLog.create({ data: { userId, dateKey, monthKey: dateKey.slice(0, 7),
+        todos: todos.slice(0, 2).map(todo => ({ ...todo, id: randomUUID() })) } });
+    }
+    for (const filter of ["OPEN", "DONE", "TODO"] as const) {
+      const expected = todos.filter(todo => filter === "TODO" || todo.done === (filter === "DONE"));
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await dayloSearch(prisma, userId, "읽기", cursor, { filter, from: day, through: day });
+        expect(page.items).toHaveLength(Math.min(30, expected.length - ids.length));
+        for (const item of page.items) {
+          expect(item.kind).toBe("todo");
+          expect(item.done).toBe(todos.find(todo => todo.id === item.id)?.done);
+          ids.push(item.id);
+        }
+        cursor = page.nextCursor;
+        expect(Boolean(cursor)).toBe(ids.length < expected.length);
+      } while (cursor);
+      expect(ids.sort()).toEqual(expected.map(todo => todo.id).sort());
+    }
+  });
+
+  it("같은 날의 검색 결과도 페이지 경계에서 빠지거나 중복되지 않는다", async () => {
+    const { userId } = await owner();
+    const todos = Array.from({ length: 34 }, (_, order) => ({
+      id: randomUUID(), content: `도서 ${order}`, done: false, order, createdAt: new Date(), deviationSeconds: 0, resumeCount: 0,
+    }));
+    await prisma.dailyLog.create({ data: { userId, dateKey: day, monthKey: day.slice(0, 7), todos } });
+    const first = await dayloSearch(prisma, userId, "도서");
+    expect(first.items).toHaveLength(30);
+    expect(first.nextCursor).toBeTruthy();
+    expect(Buffer.from(first.nextCursor!, "base64url").toString()).not.toContain("도서");
+    const second = await dayloSearch(prisma, userId, "도서", first.nextCursor);
+    expect(second.nextCursor).toBeNull();
+    expect([...first.items, ...second.items].map(row => row.id).sort()).toEqual(todos.map(row => row.id).sort());
+  });
+
+  it("다음 행동과 출처는 이월한 할 일을 따라가며 다른 계정과 로그아웃한 세션은 수정할 수 없다", async () => {
+    const auth = await owner(), other = await owner();
+    const { id } = await savedLater(auth);
+    const todoId = readThoughtResults(await repo.get(auth.userId, id))[0].todoId!;
+    const note = "조용한 산책길 찾기";
+    expect(await repo.saveResumeNote(auth, todoId, `  ${note}  `, "", day)).toBe(note);
+    expect(await repo.resumeNote(other.userId, todoId)).toBeNull();
+    await expect(repo.saveResumeNote(other, todoId, note, "", day)).rejects.toThrow("TODO_NOT_FOUND");
+    await expect(repo.saveResumeNote(auth, todoId, "가".repeat(161), note, day)).rejects.toThrow("INVALID_RESUME_NOTE");
+    await expect(repo.saveResumeNote({ ...auth, sessionToken: other.sessionToken }, todoId, "", note, day)).rejects.toThrow("UNAUTHORIZED");
+    expect((await dayloSearch(prisma, auth.userId, note)).items).toEqual([]);
+    const log = await prisma.dailyLog.findFirstOrThrow({ where: { userId: auth.userId, dateKey: day } });
+    await new CarryRepository(prisma, "Asia/Seoul").carry(auth, {
+      dateKey: day, targetDateKey: nextDay, todoIds: [todoId], requestId: randomUUID(), expectedRevision: log.revision,
+    });
+    expect(await repo.resumeNote(auth.userId, todoId)).toBe(note);
+    expect((await repo.todoSource(auth.userId, todoId))?.id).toBe(id);
+    expect(await dayloHistory(prisma, auth.userId, nextDay, "Asia/Seoul")).toEqual([{
+      todoId, title: "산책하기", done: false, carryCount: 1, completedDateKey: null, completedHour: null, focusMinutes: null, dateKey: nextDay,
+    }]);
+    expect(await dayloHistory(prisma, other.userId, nextDay, "Asia/Seoul")).toEqual([]);
+    await expect(repo.saveResumeNote(auth, todoId, "", note, day)).rejects.toThrow("RESUME_NOTE_CONFLICT");
+    await expect(repo.saveResumeNote(auth, todoId, note, "", day)).rejects.toThrow("RESUME_NOTE_CONFLICT");
+    expect(await repo.resumeNote(auth.userId, todoId)).toBe(note);
+    await repo.saveResumeNote(auth, todoId, "   ", note, nextDay);
+    expect(await repo.resumeNote(auth.userId, todoId)).toBeNull();
+  });
+
+  it("동일 원본의 동시 메모 편집은 한 건만 반영하고 성공 요청을 다시 보내도 버전을 올리지 않는다", async () => {
+    const auth = await owner();
+    const { id } = await savedLater(auth);
+    const todoId = readThoughtResults(await repo.get(auth.userId, id))[0].todoId!;
+    const load = () => prisma.dailyLog.findFirstOrThrow({ where: { userId: auth.userId, dateKey: day } });
+    const original = "경로 확인";
+    await repo.saveResumeNote(auth, todoId, original, "", day);
+    const before = await load();
+    const results = await Promise.allSettled(["오전 산책", "오후 산책"].map(
+      text => repo.saveResumeNote(auth, todoId, text, original, day),
+    ));
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(result => result.status === "rejected")?.reason.message).toBe("RESUME_NOTE_CONFLICT");
+    const winner = results.find(result => result.status === "fulfilled")!.value;
+    expect(await repo.saveResumeNote(auth, todoId, winner, original, day)).toBe(winner);
+    await expect(repo.saveResumeNote(auth, todoId, "", original, day)).rejects.toThrow("RESUME_NOTE_CONFLICT");
+    expect(await repo.resumeNote(auth.userId, todoId)).toBe(winner);
+    expect((await load()).revision).toBe((before.revision ?? 0) + 1);
+  });
+
+  it("일지의 날짜와 완료일이 다를 때 현지 완료일과 시각을 같은 기준으로 반환한다", async () => {
+    const { userId } = await owner();
+    await prisma.dailyLog.create({ data: {
+      userId, dateKey: day, monthKey: day.slice(0, 7), todos: [{
+        id: randomUUID(), content: "마무리", done: true, order: 0, createdAt: new Date(day),
+        completedAt: new Date(`${day}T16:00:00Z`), deviationSeconds: 0, resumeCount: 0,
+      }],
+    } });
+    expect(await dayloHistory(prisma, userId, nextDay, "Asia/Seoul")).toMatchObject([
+      { dateKey: day, completedDateKey: nextDay, completedHour: 1 },
+    ]);
+    expect(await dayloHistory(prisma, userId, nextDay, "UTC")).toMatchObject([
+      { dateKey: day, completedDateKey: day, completedHour: 16 },
+    ]);
+  });
 
   it.each(["exclude", "later", "2026-12-12"])("추론한 행동은 검토만으로 추가되지 않고 선택 %s에만 반영된다", async choice => {
     const auth = await owner();

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { authStorage } from "./authStorage";
 
 type AuthUser = {
   id: string;
@@ -62,15 +63,9 @@ export const useAuthStore = create<AuthStore>()(
     }),
     {
       name: "focus-web-auth",
-      // 이전 로그인 방식의 세션도 서버 검증을 거치되 지원하지 않는 제공자 이름은 노출하지 않는다.
-      merge: (persisted, current) => {
-        const stored = persisted as Partial<AuthState> | undefined;
-        const provider = stored?.provider;
-        return { ...current, ...stored, provider: provider === "google" || provider === "apple" ? provider : null };
-      },
+      storage: authStorage,
       partialize: (state) => ({
         token: state.token,
-        user: state.user,
         provider: state.provider,
         apiOrigin: state.apiOrigin,
       }),

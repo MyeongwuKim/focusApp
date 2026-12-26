@@ -28,10 +28,42 @@ suite("하루 회고 · 격리 Mongo 및 모의 OpenAI", () => {
     await db.session.create({ data: { token: sessionToken, userId, expiresAt: new Date(Date.now() + 60_000) } });
     await db.thoughtRecord.create({ data: {
       userId, clientRecordId: randomUUID(), recordedDateKey: dateKey, sourceText: "꽃을 보았다.",
-      targetDateKey: dateKey, mode: "new", timezone: "Asia/Seoul", fingerprint: "fixture",
+      targetDateKey: dateKey, mode: "new", timezone: "Asia/Seoul", state: "no_tasks", fingerprint: "fixture",
     } });
     return { sessionToken, userId };
   }
+
+  it("미정리 원문만 있으면 AI를 호출하지 않으며 다른 기록을 회고할 때도 미정리 원문을 보내지 않는다", async () => {
+    const owner = await fixture();
+    const { userId } = owner;
+    await db.thoughtRecord.updateMany({ where: { userId }, data: { state: "saved", sourceText: "집중 중 남긴 생각" } });
+    await db.thoughtRecord.create({ data: {
+      userId, clientRecordId: randomUUID(), sourceText: "비공개 산책을 하고 싶다.", recordedDateKey: "2026-12-09",
+      targetDateKey: dateKey, mode: "new", timezone: "Asia/Seoul", state: "saved", fingerprint: "fixture",
+    } });
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body)).input[1].content;
+      expect(JSON.parse(payload)).toMatchObject({ notes: ["정리를 마친 기록."] });
+      expect(payload).not.toContain("집중 중");
+      expect(payload).not.toContain("비공개");
+      return Response.json({
+        status: "completed", output: [{ content: [{ type: "output_text", text: '{"plans":[],"done":[],"pending":[],"notes":[0]}' }] }],
+      });
+    });
+    const service = new RecapService(db, 2, facts => summarizeDay(facts, { apiKey: "fake", model: "fake", fetcher }));
+    await expect(service.generate(owner, dateKey, true)).rejects.toThrow("RECAP_EMPTY");
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await db.thoughtQuota.findUnique({ where: { userId } })).toBeNull();
+    await db.thoughtRecord.create({ data: {
+      userId, clientRecordId: randomUUID(), sourceText: "정리를 마친 기록.", recordedDateKey: dateKey,
+      targetDateKey: dateKey, mode: "new", timezone: "Asia/Seoul", state: "no_tasks", fingerprint: "fixture",
+    } });
+    const saved = await service.generate(owner, dateKey, true);
+    expect(saved.summary).toContain("정리를 마친 기록.");
+    await db.thoughtRecord.updateMany({ where: { userId, state: "saved" }, data: { sourceText: "비공개 메모 변경" } });
+    expect(await service.generate(owner, dateKey, true)).toEqual(saved);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
 
   it("중복 생성을 막고 원문 변경 후 실패해도 직전 회고를 보존한다", async () => {
     const owner = await fixture();

@@ -12,6 +12,7 @@ import { parseDateKey } from "../calendar/utils/date";
 import { useDailyLogQuery } from "../../queries/daily-log/queries";
 import { dailyFocusSeconds } from "../stats/useStatsMetrics";
 import { SlidingNumber } from "./ElasticRail";
+import { WeekReview } from "../next-action/WeekReview";
 
 const weekday = new Intl.DateTimeFormat("ko-KR", { weekday: "short" });
 const fullDate = new Intl.DateTimeFormat("ko-KR", { dateStyle: "full" });
@@ -41,6 +42,7 @@ export function ActivityMonth({ date, today, initialTop, select }: {
   }, []);
   const selected = useRef<HTMLButtonElement | null>(null);
   const [replay, setReplay] = useState(false);
+  const [weekly, setWeekly] = useState(false);
   const [month, setMonth] = useState(() => parseDateKey(date));
   const year = month.getFullYear(), m = month.getMonth();
   const start = useMemo(() => new Date(year, m, 1), [year, m]);
@@ -115,7 +117,11 @@ export function ActivityMonth({ date, today, initialTop, select }: {
       </span>)}
     </div>
     <div className="log-scale" aria-hidden="true"><span>01</span><span>10</span><span>20</span><span>{end.getDate()}</span></div>
-    <div className="log-label"><span>DAY LOG</span>완료 현황</div>
+    <div className="log-label"><span>DAY LOG</span>
+      {monthKey === today.slice(0,7) && <button className="daylo-text-button" aria-haspopup="dialog" onClick={() => setWeekly(true)}>주간 회고</button>}
+      완료 현황
+    </div>
+    {weekly && <WeekReview today={today} close={() => setWeekly(false)} />}
     {(metrics.isError || activity.isError || recap.isError) && <p role="alert">일부 기록을 불러오지 못했어요.</p>}
     <div className="log-rows" key={monthKey} ref={list} data-month-scroll>
       {!rows.length && <p className="daylo-state">아직 기록이 없어요.</p>}

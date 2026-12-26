@@ -67,7 +67,12 @@ async function executeGraphql<TResult, TVariables>(
   const result = (await response.json()) as GraphQLResponse<TResult>;
   assertCurrentAuthSession(session);
   if (result.errors?.length) {
-    throw new Error(result.errors[0]?.message ?? "GraphQL request failed");
+    const first = result.errors[0];
+    const error = new Error(first?.message ?? "GraphQL request failed");
+    // 문구가 바뀌어도 저장 충돌과 네트워크 실패를 구분할 수 있도록 코드만 전달한다.
+    const code = first?.extensions?.code;
+    if (typeof code === "string") Object.assign(error, { graphQLCode: code });
+    throw error;
   }
 
   if (!result.data) {

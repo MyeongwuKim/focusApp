@@ -68,7 +68,7 @@ function syncIosProjectName(iosRoot, projectFiles, projectName) {
 
 /**
  * 프로젝트 이름 변경으로 달라진 CocoaPods 타깃과 지원 파일을 variant 환경에서 재생성한다.
- * 완료 표시가 남아 있거나 타깃 설정 파일이 없을 때만 실행하며, 실패 시 표시를 유지해 다음 동기화에서 재시도한다.
+ * 미완료 표시·타깃 설정 누락·구 로그인 모듈·필수 보안 모듈 누락을 확인해 필요한 경우에만 실행한다.
  * 기존 objectVersion 70과 71은 CocoaPods가 지원하는 Xcode 16 형식(77)으로 정리하고 동기화 폴더·타깃은 유지한다.
  */
 function syncIosProjectPods(iosRoot, projectName, variant) {
@@ -76,8 +76,10 @@ function syncIosProjectPods(iosRoot, projectName, variant) {
   if (!fs.existsSync(path.join(iosRoot, "Podfile"))) return;
   const targetConfig = path.join(iosRoot, "Pods", "Target Support Files", `Pods-${projectName}`, `Pods-${projectName}.debug.xcconfig`);
   const lock = path.join(iosRoot, "Pods", "Manifest.lock");
-  const oldLogins = fs.existsSync(lock) && /(?:kakao-login|naver-login) \(/i.test(fs.readFileSync(lock, "utf8"));
-  if (!oldLogins && !fs.existsSync(pendingFile) && fs.existsSync(targetConfig)) return;
+  const installed = fs.existsSync(lock) ? fs.readFileSync(lock, "utf8") : "";
+  const oldLogins = /(?:kakao-login|naver-login) \(/i.test(installed);
+  const securityReady = /^  - ExpoCrypto \(/m.test(installed) && /^  - ExpoSecureStore \(/m.test(installed);
+  if (securityReady && !oldLogins && !fs.existsSync(pendingFile) && fs.existsSync(targetConfig)) return;
 
   // Xcodeproj 1.27은 objectVersion 70과 71의 호환성 이름을 제공하지 않아 Pods 생성에 실패한다.
   const projectPath = path.join(iosRoot, `${projectName}.xcodeproj`, "project.pbxproj");

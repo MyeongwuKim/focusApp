@@ -1,8 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { getBearerToken, resolveUserIdFromSessionToken } from "../../common/auth/session.js";
-import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
-import { prisma } from "../../common/prisma.js";
+import { withAiQuota } from "../../common/ai-quota.js";
 import { env } from "../../config/env.js";
 import { generateScript } from "./replay-ai.js";
 import { scriptBrief, scriptInput, type Script, type ScriptInput } from "./replay-script.js";
@@ -11,30 +10,7 @@ import { scriptBrief, scriptInput, type Script, type ScriptInput } from "./repla
 async function createScript(userId: string, sessionToken: string, id: string, input: ScriptInput) {
   const key = env.OPENAI_API_KEY;
   if (!key) throw new Error("REPLAY_DISABLED");
-  const attemptId = randomUUID();
-  await prisma.$transaction(async tx => {
-    await assertAuthenticatedWrite(tx, { userId, sessionToken });
-    const quota = await tx.thoughtQuota.findUnique({ where: { userId } });
-    const now = new Date();
-    const dayKey = now.toISOString().slice(0, 10);
-    const count = quota?.dayKey === dayKey ? quota.count : 0;
-    if ((quota?.leaseUntil && quota.leaseUntil > now) || count >= env.THOUGHT_DAILY_LIMIT) {
-      throw new Error("REPLAY_LIMIT");
-    }
-    const usage = {
-      count: count + 1, dayKey, activeRecordId: id, activeAttemptId: attemptId,
-      leaseUntil: new Date(now.getTime() + 30_000),
-    };
-    await tx.thoughtQuota.upsert({ where: { userId }, create: { userId, ...usage }, update: usage });
-  });
-  try {
-    return await generateScript(scriptBrief(input), key);
-  } finally {
-    await prisma.thoughtQuota.updateMany({
-      where: { userId, activeRecordId: id, activeAttemptId: attemptId },
-      data: { activeRecordId: null, activeAttemptId: null, leaseUntil: null },
-    });
-  }
+  return withAiQuota(userId, sessionToken, id, () => generateScript(scriptBrief(input), key));
 }
 
 /** 같은 사용자·같은 편집본의 동시 요청은 하나로 묶고 검증된 자막만 메모리에 보관한다. */
@@ -68,7 +44,7 @@ export function registerReplayRoute(app: FastifyInstance, authenticatedUser: (re
       return script;
     } catch (error) {
       const code = error instanceof Error ? error.message : null;
-      const status = code === "UNAUTHORIZED" ? 401 : code === "REPLAY_LIMIT" ? 429 : 503;
+      const status = code === "UNAUTHORIZED" ? 401 : code === "AI_LIMIT" ? 429 : 503;
       return reply.code(status).send({ message: "지금은 대사를 만들 수 없어요." });
     }
   });

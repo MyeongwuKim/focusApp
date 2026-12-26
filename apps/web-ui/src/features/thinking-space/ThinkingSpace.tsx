@@ -14,9 +14,10 @@ import { ThinkingSheet } from "./ThinkingSheet";
 import { ManualTaskEditor } from "./ManualTaskEditor";
 import { AnimatedExample } from "./AnimatedExample";
 import { InferredSuggestions } from "./InferredSuggestions";
-import { PlanningControls } from "./PlanningControls";
+import { BulkPlanning, PlanningControls } from "./PlanningControls";
 import { exceedsDateLimit, planLabel } from "./thoughtPlanning";
 import { OrganizeButton } from "./OrganizeButton";
+import { ThoughtInputTools } from "../capture/ThoughtInputTools";
 import "./thinkingSpace.css";
 
 const MAX_LENGTH = 8000;
@@ -110,7 +111,7 @@ function useFirstGestureHint(scope: string) {
 }
 
 /** 원문 편집, 실제 서버 정리, 현재/새 페이지 선택을 동일한 화면에서 연결한다. */
-export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:string;pageId:string|null}) {
+export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;dateKey:string;pageId:string|null;archiveId?:string|null}) {
   const queryClient = useQueryClient();
   const { goPage } = useAppNavigation();
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -167,19 +168,21 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
       release();
     }
   };
-  const state = useThinkingDraft({scope,dateKey,pageId,onCommitted});
+  const state = useThinkingDraft({scope,dateKey,pageId,archiveId,onCommitted});
 
-  // 보관만 확정한 뒤 사라진 버튼에 있던 키보드 포커스를 시트로 돌려 Esc를 유지한다.
+  // 원문만 저장하거나 검토를 끝낸 뒤 버튼에서 사라진 포커스를 시트로 돌려 Esc를 유지한다.
   useLayoutEffect(() => {
-    if (state.record?.state === "no_tasks" && document.activeElement === document.body) {
+    if ((state.record?.state === "no_tasks" || state.feedback?.openPending) && document.activeElement === document.body) {
       editorRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
     }
-  }, [state.record?.state]);
+  }, [state.record?.state, state.feedback?.openPending]);
   const review = state.record?.state === "review" ? state.record : null;
   // 보관된 검토 화면을 다시 열 때는 최초 추론 모션을 재생하지 않는다.
   const [restoredRecordId] = useState(state.draft.recordId);
-  const [editingPhrase, setEditingPhrase] = useState<number | null>(null);
-  const active = review && !state.isBusy ? editingPhrase : null;
+  // 구절별 선택과 일괄 배치는 같은 자리를 쓰므로 동시에 열지 않는다.
+  const [editingPhrase, setEditingPhrase] = useState<number | "bulk" | null>(null);
+  const active = review && !state.isBusy && typeof editingPhrase === "number" ? editingPhrase : null;
+  const bulkOpen = editingPhrase === "bulk" && !state.isBusy;
   const pickerTrigger = useRef<HTMLButtonElement | null>(null);
   const remaining = state.choices.filter((choice, index) =>
     choice === null && review?.results[index]?.classification !== "inferred").length;
@@ -233,12 +236,14 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
     void state.submit(mode);
   }
   const progressLabel = {
-    saving:"원문 저장 중…",processing:"생각을 정리하는 중…",checking:"이전 정리 확인 중…",cancelling:"정리 취소 확인 중…",confirming:"선택을 저장하는 중…",flow:"할 일로 옮기는 중…",idle:"",
+    saving:"원문 저장 중…",storing:"원문 저장 중…",processing:"생각을 정리하는 중…",checking:"이전 정리 확인 중…",cancelling:"정리 취소 확인 중…",confirming:"선택을 저장하는 중…",flow:"할 일로 옮기는 중…",idle:"",
   }[state.phase];
   const retry = !!state.draft.mode;
   const dateLabel = formatTargetDate(state.draft.targetDateKey);
   const previousTarget = state.draft.targetDateKey !== dateKey || state.draft.targetPageId !== pageId;
   const canAddManually = !state.isBusy && isAiFailure(state.record);
+  const capture = (!retry || state.draft.saveOnly) && !state.draft.recordId;
+  const fromArchive = !!archiveId && state.record?.state === "saved";
   if (manual && canAddManually) {
     return <ThinkingSheet><ManualTaskEditor draft={state.draft} scope={scope} previousTarget={previousTarget} dateLabel={dateLabel} onCancel={() => setManual(false)} onAdded={navigateToDate} /></ThinkingSheet>;
   }
@@ -262,13 +267,16 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
   return (
     <ThinkingSheet action={draftAction} animateExit={!state.isBusy && !flowRecord}>
     <section className="daylo-thinking-space" data-restored={review?.id === restoredRecordId || undefined} onKeyDown={event => {
-      if (active !== null && event.key === "Escape") {
+      if ((active !== null || bulkOpen) && event.key === "Escape" && !event.nativeEvent.isComposing) {
         event.stopPropagation();
         event.preventDefault();
-        closePicker();
+        if (bulkOpen) setEditingPhrase(null);
+        else closePicker();
       }
     }}>
-      {previousTarget && <p className="daylo-thought-privacy">{dateLabel}에 처음 선택한 페이지로 다시 시도해요.</p>}
+      {previousTarget && <p className="daylo-thought-privacy">{state.draft.targetPageId
+        ? dateLabel + "에 처음 선택한 페이지로 다시 시도해요."
+        : dateLabel + " 첫 페이지에 정리해요."}</p>}
       <div className="daylo-thought-editor" data-text={state.draft.sourceText}>
         <textarea
           ref={editorRef}
@@ -297,7 +305,11 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
         active={active} disabled={state.isBusy} onOpen={openPicker} />}
       <div className="daylo-thought-footer">
         {tooLong && <p className="daylo-thought-feedback is-error" role="alert">한 번에 {MAX_LENGTH.toLocaleString("ko-KR")}자까지 정리할 수 있어요. 작성한 내용은 그대로 유지되니 나누어 정리해 주세요.</p>}
-        {state.feedback && <div className={"daylo-thought-feedback"+(state.feedback.error?" is-error":"")} role={state.feedback.error?"alert":"status"}>{state.feedback.message}</div>}
+        {state.feedback && <div className={"daylo-thought-feedback"+(state.feedback.error?" is-error":"")} role={state.feedback.error?"alert":"status"}>
+          {state.feedback.message}
+          {state.feedback.openPending && <button type="button" onClick={() => goPage("/memo", {query:{mode:"pending"}, replace:true})}>미정리 보기</button>}
+          {state.feedback.retryRead && <button type="button" onClick={state.retryRead}>원문 다시 읽기</button>}
+        </div>}
         {state.isBusy && <div className="sr-only" role="status">{progressLabel}</div>}
         {review ? <>
           {active !== null ? <>
@@ -307,7 +319,18 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
               requestDayloHaptic("selection");
               closePicker(choice);
             }}/>
-          </> : <p className="daylo-thought-privacy" id="daylo-thought-review" role="status">
+          </> : state.bulk || (remaining > 1 && !tooManyDates) ?
+            <BulkPlanning remaining={remaining} bulk={state.bulk} disabled={state.isBusy}
+              tooManyDates={tooManyDates} open={bulkOpen}
+              onOpen={() => { setEditingPhrase("bulk"); requestDayloHaptic("selection"); }}
+              onClose={() => setEditingPhrase(null)}
+              onSelect={choice => {
+                state.selectRemaining(choice);
+                setEditingPhrase(null);
+                mirrorRef.current?.focus({preventScroll: true});
+                requestDayloHaptic("selection");
+              }}/>
+          : <p className="daylo-thought-privacy" id="daylo-thought-review" role="status">
             {tooManyDates ? "한 번에 최대 15개 날짜로 나눌 수 있어요."
               : remaining ? <>강조한 구절을 눌러 정해 주세요 · <strong>선택 필요 {remaining}개</strong></>
               : allExcluded && state.choices.includes(null) ? "선택하지 않은 추천은 추가되지 않아요."
@@ -324,13 +347,27 @@ export function ThinkingSpace({scope,dateKey,pageId}: {scope:string;dateKey:stri
             </button>
           </div>
         </> : <>
-          <p id="daylo-thought-privacy" className="daylo-thought-privacy">원문은 활동 기록에 저장하고 AI에 보내 정리해요.</p>
+          <p id="daylo-thought-privacy" className="daylo-thought-privacy">원문은 활동 기록에 저장해요. 정리할 때만 AI에 보내요.</p>
           {hint.visible && !state.isBusy && !retry && <p className="daylo-thought-gesture"><FiArrowLeft size={14}/> 왼쪽으로 밀면 새 페이지</p>}
           <div className="daylo-thought-controls">
-            <OrganizeButton enabled={canSubmit} busy={state.isBusy} retryMode={state.draft.mode} submit={submit} />
+            {capture && <>
+              <ThoughtInputTools disabled={state.isBusy || retry} onInsert={text => {
+                if (composing.current || !state.appendText(text)) return false;
+                setClearedText("");
+                return true;
+              }}/>
+              <button type="button" className="daylo-thought-secondary daylo-save-only"
+                disabled={!canSubmit} onClick={() => {
+                  if (composing.current) return;
+                  editorRef.current?.blur();
+                  void state.saveOnly();
+                }}>{state.phase === "storing" ? "저장 중…" : "원문만 저장"}</button>
+            </>}
+            <OrganizeButton enabled={canSubmit} busy={state.isBusy && state.phase !== "storing"} retryMode={state.draft.mode}
+              savedOnly={fromArchive || state.draft.saveOnly} submit={submit} />
             {canAddManually && <button className="daylo-thought-secondary" onClick={() => setManual(true)}>직접 추가</button>}
-            {state.isBusy && state.phase!=="flow" && <button className="daylo-thought-secondary" onClick={state.cancel} disabled={state.phase==="cancelling"}><FiX size={17} aria-hidden="true"/> 정리 취소</button>}
-            {!state.isBusy&&state.draft.recordId&&state.record?.state!=="processing"&&<button className="daylo-thought-secondary" onClick={state.startNew}>새 생각 작성</button>}
+            {state.isBusy && state.phase!=="flow" && state.phase!=="storing" && state.phase!=="checking" && <button className="daylo-thought-secondary" onClick={state.cancel} disabled={state.phase==="cancelling"}><FiX size={17} aria-hidden="true"/> 정리 취소</button>}
+            {!archiveId&&!state.isBusy&&state.draft.recordId&&state.record?.state!=="processing"&&<button className="daylo-thought-secondary" onClick={state.startNew}>새 생각 작성</button>}
           </div>
         </>}
       </div>

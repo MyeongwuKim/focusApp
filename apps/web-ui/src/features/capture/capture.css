@@ -1,0 +1,24 @@
+.incoming-thought, .capture-problem {
+  flex-basis:100%;
+  min-width:0;
+  color:var(--daylo-muted);
+  font:var(--daylo-type-label);
+}
+.incoming-thought {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  border-block:1px solid var(--daylo-stroke);
+}
+.incoming-thought span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.incoming-thought button, .dictation-control, .dictation-cancel {
+  min-width:44px;
+  min-height:44px;
+  color:var(--daylo-primary-ink);
+  font:var(--daylo-type-menu);
+  display:grid;
+  place-items:center;
+}
+.dictation-control { font-size:20px; border-radius:var(--style-input-radius); }
+.dictation-control[aria-pressed=true] { background:var(--daylo-accent); }
+.capture-problem { color:var(--daylo-error); }

@@ -12,7 +12,11 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { handleSecureSession } from "../src/features/auth/secureSession";
+import type { ParsedBridgeMessage, SendBridgeResult } from "../src/features/bridge/types";
 import { createAuthDocument } from "../src/features/auth/authDocument";
+import { createCaptureBridge } from "../src/features/bridge/handlers/captureBridge";
+import { nativeCapture, observeCapture } from "../src/features/bridge/nativeCapture";
 import { createNativeAuthBridgeDeps, supportsGoogleLogin } from "../src/features/auth/nativeAuthBridge";
 import { createNativeLocationBridgeDeps } from "../src/features/location/nativeLocationBridge";
 import {
@@ -62,7 +66,7 @@ import {
   resolveNativeAppScheme,
   resolveNativePlatform,
   resolveNativeRoutePathFromUrl,
-  shouldOpenUrlOutsideWebView,
+  webViewDestination,
   type NativeTodoViewSnapshot,
 } from "../src/features/webview/nativeWebViewNavigation";
 import {
@@ -95,6 +99,7 @@ export default function WebViewScreen() {
   const isWebViewReadyRef = useRef(false);
   const webViewRef = useRef<WebView>(null);
   const [authDocument] = useState(() => createAuthDocument(() => webViewRef.current));
+  const [capture] = useState(() => createCaptureBridge(nativeCapture));
   const [canGoBack, setCanGoBack] = useState(false);
   const [isExternalNavigation, setIsExternalNavigation] = useState(false);
   const [webViewGeneration, setWebViewGeneration] = useState(0);
@@ -120,14 +125,12 @@ export default function WebViewScreen() {
   const pendingFocusLiveActivityControlEventRef = useRef<Record<string, unknown> | null>(null);
   const focusAuthIdentityRef = useRef<{ token: string; origin: string } | null>(null);
   const focusAuthReadyRef = useRef(false);
-  const pendingDocumentAuth = useRef<AuthStateSyncPayload | null>(null);
   const focusAuthGenerationRef = useRef(0);
   const pendingFocusRollbackRef = useRef<Record<string, unknown> | null>(null);
   const lastFocusLiveActivitySnapshotKeyRef = useRef<string | null>(null);
   const focusLiveActivitySnapshotRefreshUntilRef = useRef(0);
   const hasShownFatalStartupAlertRef = useRef(false);
   const hasPreparedEmbeddedWebUiRef = useRef(false);
-  const [localFileUri, setLocalFileUri] = useState<string | null>(null);
   const [webUiEntryUri, setWebUiEntryUri] = useState<string | null>(null);
   const [webViewUri, setWebViewUri] = useState<string | null>(null);
   const nativeAppScheme = useMemo(() => resolveNativeAppScheme(), []);
@@ -166,7 +169,7 @@ export default function WebViewScreen() {
       if (!webViewRef.current) return false;
 
       // 실행 정보는 인증을 요청할 수 있는 최상위 번들의 현재 로드 세대에만 보낸다.
-      if (message.type.startsWith("RN_FOCUS_LIVE_ACTIVITY_") || message.type === "RN_FLOW_LIVE_ACTIVITY_READY") {
+      if (message.type.startsWith("RN_FOCUS_LIVE_ACTIVITY_") || message.type === "RN_FLOW_LIVE_ACTIVITY_READY" || message.type === "RN_CAPTURE_READY") {
         const send = webUiEntryUri && authDocument.capture(webUiEntryUri);
         if (!send) return false;
         send(message);
@@ -382,7 +385,7 @@ export default function WebViewScreen() {
     invalidate() {
       // 문서에 연결된 응답만 폐기한다. 로그인과 ACK 대기 이벤트는 새 문서에서 다시 동기화한다.
       authDocument.invalidate();
-      pendingDocumentAuth.current = null;
+      capture.reset();
       pendingFocusRollbackRef.current = null;
       focusAuthGenerationRef.current++;
       focusAuthReadyRef.current = false;
@@ -539,6 +542,7 @@ export default function WebViewScreen() {
       window.addEventListener('unhandledrejection', () => post('unhandledrejection'));
       window.__HYBRID_API_ORIGIN__ = ${JSON.stringify(hybridApiOrigin)};
       window.__HYBRID_APP_SCHEME__ = ${JSON.stringify(nativeAppScheme)};
+      window.__DAYLO_SECURE_SESSION__ = true;
       window.__HYBRID_GOOGLE_LOGIN__ = ${JSON.stringify(supportsGoogleLogin)};
       window.__HYBRID_NATIVE_PLATFORM__ = ${JSON.stringify(nativePlatform)};
       post('bridge-ready');
@@ -658,14 +662,13 @@ export default function WebViewScreen() {
         console.log("Prepared local web-ui file:", prepared.localIndexUri);
         const shouldReloadWebView = hasPreparedEmbeddedWebUiRef.current;
         hasPreparedEmbeddedWebUiRef.current = true;
-        setLocalFileUri(prepared.localIndexUri);
         setWebUiEntryUri(prepared.entryUri);
         setWebViewUri(prepared.entryUri);
         if (shouldReloadWebView) {
           requestAnimationFrame(() => webViewRef.current?.reload());
         }
       } catch (error) {
-        console.log("Failed to prepare local web-ui file:", error);
+        console.log("Failed to prepare local web-ui file:", resolveLaunchFailure(error));
         if (!cancelled && !hasShownFatalStartupAlertRef.current) {
           hasShownFatalStartupAlertRef.current = true;
           if (hasPreparedEmbeddedWebUiRef.current) showWebUiStartupErrorAlert(error);
@@ -751,6 +754,16 @@ export default function WebViewScreen() {
     dispatchNativeBridgeEvent,
   ]);
 
+  useEffect(() => {
+    const unsubscribe = observeCapture(() => {
+      if (focusAuthReadyRef.current) dispatchNativeBridgeEvent({ type: "RN_CAPTURE_READY" });
+    });
+    return () => {
+      capture.reset();
+      unsubscribe?.();
+    };
+  }, [capture, dispatchNativeBridgeEvent]);
+
   useEffect(() => observeFocusControl(() => {
     void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
     void consumeAndDispatchPendingFocusLiveActivityControlEvent();
@@ -825,6 +838,7 @@ export default function WebViewScreen() {
       ? { token, origin } : null;
     const previous = focusAuthIdentityRef.current;
     if (previous?.token !== next?.token || previous?.origin !== next?.origin) {
+      capture.reset();
       focusAuthGenerationRef.current++;
       focusAuthReadyRef.current = false;
       pendingFocusLiveActivityControlEventRef.current = null;
@@ -837,6 +851,11 @@ export default function WebViewScreen() {
     const result = await callFocusLiveActivityModule("configure", next ? payload : { loggedIn: false });
     if (generation !== focusAuthGenerationRef.current) return result;
     focusAuthReadyRef.current = Boolean(next && readUnknownRecord(result)?.configured);
+    const owner = readUnknownString(payload.ownerId);
+    if (nativeCapture && owner && focusAuthReadyRef.current && readUnknownRecord(result)?.captureConfigured === true) {
+      capture.authorize(owner);
+      dispatchNativeBridgeEvent({ type: "RN_CAPTURE_READY" });
+    } else capture.reset();
     if (focusAuthReadyRef.current) {
       if (supportsNativeFlow()) dispatchNativeBridgeEvent({
         type: "RN_FLOW_LIVE_ACTIVITY_READY", payload: { ownerId: payload.ownerId, homeWidget: supportsHomeWidget() },
@@ -845,20 +864,14 @@ export default function WebViewScreen() {
       void dispatchCurrentFocusLiveActivitySnapshot({ force: true });
     }
     return result;
-  }, [consumeAndDispatchPendingFocusLiveActivityControlEvent, dispatchCurrentFocusLiveActivitySnapshot, dispatchNativeBridgeEvent, hybridApiOrigin]);
+  }, [capture, consumeAndDispatchPendingFocusLiveActivityControlEvent, dispatchCurrentFocusLiveActivitySnapshot, dispatchNativeBridgeEvent, hybridApiOrigin]);
 
-  const sendBridgeResult = useCallback(
-    (message: { type: string; requestId?: string | null; payload?: unknown }) => {
-      if (!recovery.isCurrent(webViewGeneration)) return;
-      webViewRef.current?.injectJavaScript(
-        `window.dispatchEvent(new CustomEvent('focus-hybrid-native-bridge', { detail: ${JSON.stringify(message)} })); true;`
-      );
-    },
-    [recovery, webViewGeneration]
-  );
-
-  const bridgeDeps = useMemo<RouteWebViewBridgeDeps>(
-    () => ({
+  // 위치·푸시 토큰을 포함한 모든 비동기 응답은 요청을 받은 문서의 송신자를 사용한다.
+  const createBridgeDeps = useCallback(
+    (sendBridgeResult: SendBridgeResult): RouteWebViewBridgeDeps => ({
+      auth: createNativeAuthBridgeDeps({ sendBridgeResult, hybridApiOrigin }),
+      secureSession: message => handleSecureSession(message, hybridApiOrigin, sendBridgeResult),
+      capture: message => capture.handle(message, sendBridgeResult),
       sync: {
         handleTodoViewSync,
         applyWeatherSettingsSync,
@@ -893,6 +906,7 @@ export default function WebViewScreen() {
     }),
     [
       ackPendingFocusLiveActivityControlEvent,
+      capture,
       applyWeatherSettingsSync,
       getRestExpoPushTokenSnapshot,
       getRestNotificationPermissionSnapshot,
@@ -904,12 +918,21 @@ export default function WebViewScreen() {
       dispatchCurrentWeatherVisualState,
       syncFocusLiveActivityAuth,
       requestRestNotificationPermission,
-      sendBridgeResult,
+      hybridApiOrigin,
       webUiReleaseChannel,
     ]
   );
 
-  const handleMessage = async (event: WebViewMessageEvent) => {
+  const dispatchMessage = async (message: ParsedBridgeMessage, send: SendBridgeResult) => {
+    try {
+      if (await routeWebViewBridgeMessage(message, createBridgeDeps(send))) return;
+      await handleRestNotificationBridgeMessage(message);
+    } catch {
+      console.log("Failed to handle web bridge message");
+    }
+  };
+
+  const handleMessage = (event: WebViewMessageEvent) => {
     if (!recovery.isCurrent(webViewGeneration)) return;
     const { data } = event.nativeEvent;
 
@@ -929,38 +952,9 @@ export default function WebViewScreen() {
         }
         return;
       }
-      const type = readUnknownString(parsedData?.type);
-      if (type === "REST_AUTH_STATE_SYNC" || type === "REST_FLOW_LIVE_ACTIVITY_SYNC" ||
-          type === "REST_HOME_WIDGET_SYNC" ||
-          type.startsWith("REST_FOCUS_LIVE_ACTIVITY_")) {
-        const sender = event.nativeEvent.url;
-        if (!authDocument.capture(sender)) {
-          // 첫 로드가 확정되기 전에 도착한 인증은 동일 엔트리의 onLoad까지 보류한다.
-          if (type === "REST_AUTH_STATE_SYNC" && !isWebViewReadyRef.current && webUiEntryUri &&
-              sender.split("#", 1)[0] === webUiEntryUri.split("#", 1)[0]) {
-            pendingDocumentAuth.current = readUnknownRecord(parsedData.payload);
-          }
-          return;
-        }
-        if (type === "REST_AUTH_STATE_SYNC") pendingDocumentAuth.current = null;
-      }
-      // 인증 전용 송신자는 요청을 받은 시점에만 만들고 다른 브릿지 동작에는 적용하지 않는다.
-      const isLogin = parsedData?.type === "REST_AUTH_GOOGLE_LOGIN_REQUEST" ||
-        parsedData?.type === "REST_AUTH_APPLE_LOGIN_REQUEST";
-      const sendAuthResult = isLogin ? authDocument.capture(event.nativeEvent.url) : null;
-      if (isLogin && !sendAuthResult) return;
-      const isHandledBridgeMessage = await routeWebViewBridgeMessage(parsedData, sendAuthResult
-        ? { ...bridgeDeps, auth: createNativeAuthBridgeDeps({ sendBridgeResult: sendAuthResult, hybridApiOrigin }) }
-        : bridgeDeps);
-      if (isHandledBridgeMessage) {
-        return;
-      }
-
-      const isHandledNotificationBridgeMessage = await handleRestNotificationBridgeMessage(parsedData);
-      if (isHandledNotificationBridgeMessage) {
-        return;
-      }
-      // 처리하지 않는 새 메시지는 구 브릿지와 호환되도록 무시한다.
+      authDocument.dispatch(event.nativeEvent.url, webUiEntryUri, send => {
+        void dispatchMessage(parsedData, send);
+      });
     } catch {
       console.log("Failed to handle web bridge message");
     }
@@ -1022,12 +1016,13 @@ export default function WebViewScreen() {
               bounces={false}
               overScrollMode="never"
               injectedJavaScriptBeforeContentLoaded={injectedBeforeContentLoaded}
-              allowingReadAccessToURL={`${FileSystem.cacheDirectory}web-ui/`}
+              allowingReadAccessToURL={`${FileSystem.cacheDirectory ?? FileSystem.documentDirectory}web-ui/active/`}
               allowFileAccess
               allowFileAccessFromFileURLs
               allowUniversalAccessFromFileURLs
               onShouldStartLoadWithRequest={(request) => {
                 if (!recovery.isCurrent(webViewGeneration)) return false;
+                if (!isMainFrameWebViewRequest(request)) return false;
                 if (hasNativeAppProtocol(request.url, nativeAppScheme)) {
                   const nativeRoutePath = resolveNativeRoutePathFromUrl(request.url, nativeAppScheme);
                   if (nativeRoutePath) {
@@ -1036,15 +1031,9 @@ export default function WebViewScreen() {
                   return false;
                 }
 
-                if (
-                  isMainFrameWebViewRequest(request) &&
-                  shouldOpenUrlOutsideWebView(request.url, [webUiEntryUri, localFileUri])
-                ) {
-                  void openUrlOutsideWebView(request.url);
-                  return false;
-                }
-
-                return true;
+                const destination = webViewDestination(request.url, webUiEntryUri);
+                if (destination === "external") void openUrlOutsideWebView(request.url);
+                return destination === "entry";
               }}
               onLoadStart={() => {
                 if (recovery.isCurrent(webViewGeneration)) recovery.loadStarted();
@@ -1055,11 +1044,6 @@ export default function WebViewScreen() {
                 recovery.loadSucceeded();
                 authDocument.loaded(event.nativeEvent.url, webUiEntryUri);
                 isWebViewReadyRef.current = true;
-                const pendingAuth = pendingDocumentAuth.current;
-                pendingDocumentAuth.current = null;
-                if (pendingAuth && webUiEntryUri && authDocument.capture(webUiEntryUri)) {
-                  void syncFocusLiveActivityAuth(pendingAuth).catch(() => {});
-                }
                 setHasInitialWebViewLoaded(true);
                 if (webViewRef.current) {
                   webViewRef.current.injectJavaScript(applyScaleScript);

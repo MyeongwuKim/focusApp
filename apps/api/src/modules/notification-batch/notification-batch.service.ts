@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { activeSessionFilter } from "../../common/auth/session-token.js";
 import type { PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import {
@@ -142,6 +143,11 @@ export async function runNotificationBatch(input: RunNotificationBatchInput): Pr
     },
   });
 
+  // 로그아웃·세션 만료 후 기기에 토큰이 남아 있어도 해당 사용자의 알림은 만들지 않는다.
+  const activeUsers = new Set((await input.prisma.session.findMany({
+    where: { ...activeSessionFilter(now), userId: { in: settingsList.map(item => item.userId) } },
+    select: { userId: true },
+  })).map(session => session.userId));
   const nowInTimezone = getZonedNow(now, timezone);
   const userCreatedAtById = new Map<string, Date>();
   if (!force && settingsList.length > 0) {
@@ -166,6 +172,7 @@ export async function runNotificationBatch(input: RunNotificationBatchInput): Pr
   let attemptedTokenCount = 0;
 
   for (const settings of settingsList) {
+    if (!activeUsers.has(settings.userId)) continue;
     let acquiredLockToken: string | null = null;
     const reminderScheduleSettings = {
       userId: settings.userId,
@@ -348,6 +355,7 @@ export async function runNotificationBatch(input: RunNotificationBatchInput): Pr
         attemptedTokenCount += tokens.length;
         if (tokens.length > 0) {
           await sendExpoPushMessages({
+            userId: settings.userId,
             entries: tokens.map((token) => ({
               pushToken: token.pushToken,
               title: emptyTodoMessage.title,
@@ -395,6 +403,7 @@ export async function runNotificationBatch(input: RunNotificationBatchInput): Pr
         attemptedTokenCount += tokens.length;
         if (tokens.length > 0) {
           await sendExpoPushMessages({
+            userId: settings.userId,
             entries: tokens.map((token) => ({
               pushToken: token.pushToken,
               title: INCOMPLETE_TODO_TITLE,
@@ -437,7 +446,6 @@ export async function runNotificationBatch(input: RunNotificationBatchInput): Pr
         attemptedTokenCount,
         dryRun,
         force,
-        deliveries,
       },
       "[notification-batch] run completed"
     );
@@ -461,7 +469,7 @@ type ExpoPushEntry = {
   data?: Record<string, unknown>;
 };
 
-async function sendExpoPushMessages(input: { entries: ExpoPushEntry[]; prisma: PrismaClient }) {
+async function sendExpoPushMessages(input: { userId: string; entries: ExpoPushEntry[]; prisma: PrismaClient }) {
   if (input.entries.length === 0) {
     return;
   }
@@ -470,6 +478,17 @@ async function sendExpoPushMessages(input: { entries: ExpoPushEntry[]; prisma: P
 
   for (const entry of input.entries) {
     try {
+      // 긴 배치에서 대기 중 만료되거나 다른 계정으로 옮겨간 기기에는 전송하지 않는다.
+      const active = await input.prisma.session.findFirst({
+        where: { userId: input.userId, ...activeSessionFilter(new Date()) },
+        select: { id: true },
+      });
+      if (!active) return;
+      const registered = await input.prisma.pushDeviceToken.findFirst({
+        where: { userId: input.userId, pushToken: entry.pushToken, isActive: true },
+        select: { id: true },
+      });
+      if (!registered) continue;
       const response = await fetch("https://exp.host/--/api/v2/push/send", {
         method: "POST",
         headers: {
@@ -488,8 +507,7 @@ async function sendExpoPushMessages(input: { entries: ExpoPushEntry[]; prisma: P
       });
 
       if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        console.warn(`[expo-push] send failed: ${response.status} ${detail}`);
+        console.warn("[expo-push] send failed:", response.status);
         continue;
       }
 
@@ -507,8 +525,7 @@ async function sendExpoPushMessages(input: { entries: ExpoPushEntry[]; prisma: P
         continue;
       }
       if (ticket.status === "error") {
-        const errorCode = ticket.details?.error ?? ticket.message ?? "unknown";
-        console.warn("[expo-push] ticket error:", errorCode);
+        console.warn("[expo-push] ticket error");
         if (ticket.details?.error === "DeviceNotRegistered") {
           invalidTokens.add(entry.pushToken);
         }
@@ -549,18 +566,18 @@ async function sendExpoPushMessages(input: { entries: ExpoPushEntry[]; prisma: P
         continue;
       }
       const errorCode = receipt.details?.error ?? "unknown";
-      console.warn("[expo-push] receipt error:", errorCode, receipt.message ?? "");
+      console.warn("[expo-push] receipt error");
       if (errorCode === "DeviceNotRegistered") {
         invalidTokens.add(entry.pushToken);
       }
-    } catch (error) {
-      console.warn("[expo-push] unexpected send error:", error);
+    } catch {
+      console.warn("[expo-push] unexpected send error");
     }
   }
 
   if (invalidTokens.size > 0) {
     await input.prisma.pushDeviceToken.updateMany({
-      where: { pushToken: { in: Array.from(invalidTokens) } },
+      where: { userId: input.userId, pushToken: { in: Array.from(invalidTokens) } },
       data: { isActive: false },
     });
   }

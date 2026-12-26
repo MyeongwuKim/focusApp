@@ -7,14 +7,15 @@ type Decision = LaterDecision | { kind: "suggest" };
 type Request = { item: LaterKey; decision: Decision; session: ThoughtSession };
 
 /** 계정별로 미정 항목과 작업 상태를 격리하고 실제 추가한 날짜 및 회고만 다시 읽는다. */
-export function useLater() {
+export function useLater(loadList = true) {
   const scope = useThoughtScope();
   const client = useQueryClient();
   const key = ["daylo-thought", scope, "later"];
   const query = useInfiniteQuery({
     queryKey: key,
     initialPageParam: null as string | null,
-    enabled: !!scope,
+    // 통합 검색에서 선택한 항목은 목록 첫 페이지를 추가로 가져올 필요가 없다.
+    enabled: !!scope && loadList,
     staleTime: 0,
     retry: false,
     meta: { skipGlobalErrorToast: true },

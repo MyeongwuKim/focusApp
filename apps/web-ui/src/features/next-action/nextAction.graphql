@@ -1,0 +1,11 @@
+query DayloHistory($through: String!, $timezone: String!) {
+  dayloHistory(through: $through, timezone: $timezone) {
+    todoId title dateKey done focusMinutes completedHour completedDateKey carryCount
+  }
+}
+query TodoResumeNote($todoId: ID!) {
+  todoResumeNote(todoId: $todoId)
+}
+mutation SaveTodoResumeNote($todoId: ID!, $text: String!, $expectedText: String!, $dateKey: String!) {
+  saveTodoResumeNote(todoId: $todoId, text: $text, expectedText: $expectedText, dateKey: $dateKey)
+}

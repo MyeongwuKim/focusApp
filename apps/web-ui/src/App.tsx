@@ -1,5 +1,6 @@
 import { settingsTitle } from "./features/settings/menu";
-import { FiChevronLeft } from "react-icons/fi";
+import { FiChevronLeft, FiSearch } from "react-icons/fi";
+import { CaptureProvider } from "./features/capture/CaptureProvider";
 import { DayloHomeRootPage } from "./pages/DayloHomeRootPage";
 import { ThinkingSpaceRoutePage } from "./pages/ThinkingSpaceRoutePage";
 import { DayloPopMenu } from "./features/daylo/DayloPopMenu";
@@ -474,10 +475,11 @@ function App() {
       case "later":
         return <LazyLaterPage />;
       case "memo":
-        return <LazyMemoArchiveRoutePage />;
+        return <LazyMemoArchiveRoutePage forcedSearch={options?.forcedSearch} />;
       case "thinking": {
         const params = new URLSearchParams(options?.forcedSearch);
-        return <ThinkingSpaceRoutePage key={params.toString()} dateKey={params.get("date") ?? formatDateKey(new Date())} pageId={params.get("page")} />;
+        return <ThinkingSpaceRoutePage key={params.toString()} dateKey={params.get("date") ?? formatDateKey(new Date())}
+          pageId={params.get("page")} recordId={params.get("recordId")} />;
       }
       case "calendar": {
         const params = new URLSearchParams(options?.forcedSearch);
@@ -540,7 +542,8 @@ function App() {
           onRetry={retryBackendBoot}
         />
 
-        <section key={getAuthSessionGeneration()} className="app-shell daylo-shell">
+        <CaptureProvider key={getAuthSessionGeneration()} thinking={activeRoute === "thinking"}>
+        <section className="app-shell daylo-shell">
           <div className="daylo-home-wrap" inert={Boolean(overlayRoute) || isDrawerOpen}>
             <DayloHomeRootPage isActive={!overlayRoute && !isDrawerOpen} search={locationSearch} />
           </div>
@@ -575,7 +578,10 @@ function App() {
                           <FiChevronLeft />
                         </button>
                         <h1>{entry.route === "memo" ? "생각 보관함" : entry.route === "stats" ? "활동 기록" : entry.route === "settings" ? settingsTitle(entry.pathname) : ROUTE_LABEL[entry.route]}</h1>
-                        <span />
+                        {entry.route === "stats" ? <button type="button" className="daylo-icon-button" aria-label="통합 검색"
+                          onClick={() => navigationActions.goPage("/memo", { query: { mode: "search" } })}>
+                          <FiSearch aria-hidden="true" />
+                        </button> : <span />}
                       </header>
                     )}
                     <div className="daylo-overlay-body">
@@ -600,6 +606,7 @@ function App() {
           ) : null}
           {!overlayRoute && <DayloPopMenu open={isDrawerOpen} dateSearch={locationSearch}/> }
         </section>
+        </CaptureProvider>
 
         <Toast />
         <ConfirmModal />

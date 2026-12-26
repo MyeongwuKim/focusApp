@@ -4,10 +4,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { prisma } from "../../common/prisma.js";
 import { env } from "../../config/env.js";
 import { getBearerToken, resolveUserIdFromSessionToken } from "../../common/auth/session.js";
+import { sessionDigest, sessionExpiry } from "../../common/auth/session-token.js";
+import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
 import { InvalidIdentity, KeyServiceUnavailable, verifyNativeIdentity, type OAuthProvider } from "./native-identity.js";
 
 class AccountLinkRequired extends Error {}
-class LoginBusy extends Error {}
+class AuthWriteBusy extends Error {}
 
 const nativeAuthBody = z.object({
   identityToken: z.string().trim().min(1).max(16384),
@@ -19,7 +21,8 @@ const nativeAuthBody = z.object({
 async function signInWithProvider(provider: OAuthProvider, profile: Awaited<ReturnType<typeof verifyNativeIdentity>>) {
   const { providerUserId, email, name } = profile;
   const token = randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + env.AUTH_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
+  const now = new Date();
+  const expiresAt = sessionExpiry(now, now.getTime(), env.AUTH_SESSION_TTL_DAYS);
 
   const saveSession = () => prisma.$transaction(async tx => {
     const account = await tx.account.findUnique({
@@ -47,19 +50,25 @@ async function signInWithProvider(provider: OAuthProvider, profile: Awaited<Retu
 
     // 최신 세션만 남기는 기존 정책을 계정 등록과 같은 트랜잭션에서 처리한다.
     await tx.session.deleteMany({ where: { userId } });
-    await tx.session.create({ data: { token, userId, expiresAt } });
+    // 새 기기가 직접 등록하기 전까지 이전 기기의 푸시 권한을 유지하지 않는다.
+    await tx.pushDeviceToken.updateMany({ where: { userId, isActive: true }, data: { isActive: false } });
+    await tx.session.create({ data: { token: sessionDigest(token)!, userId, expiresAt } });
     return { token, userId };
   });
 
-  // 이미 소비한 nonce를 다시 검사하지 않고 충돌로 롤백된 트랜잭션만 재시도한다.
+  return retryAuthWrite(saveSession);
+}
+
+/** 이미 소비한 nonce를 다시 검사하지 않고 충돌로 롤백된 트랜잭션만 재시도한다. */
+async function retryAuthWrite<T>(write: () => Promise<T>) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await saveSession();
+      return await write();
     } catch (error) {
       if ((error as { code?: string } | null)?.code !== "P2034") throw error;
     }
   }
-  throw new LoginBusy();
+  throw new AuthWriteBusy();
 }
 
 async function resolveAuthorizedUserId(
@@ -117,7 +126,7 @@ export async function registerAuthRoute(app: FastifyInstance) {
         if (error instanceof AccountLinkRequired) {
           return reply.code(409).send({ code: "ACCOUNT_LINK_REQUIRED", message: "같은 이메일로 가입한 계정이 있어요. 계정 연결이 필요해요." });
         }
-        if (error instanceof LoginBusy) {
+        if (error instanceof AuthWriteBusy) {
           return reply.code(503).send({ message: "로그인이 겹쳤어요. 잠시 후 다시 로그인해 주세요." });
         }
         if (error instanceof KeyServiceUnavailable) {
@@ -130,30 +139,23 @@ export async function registerAuthRoute(app: FastifyInstance) {
   }
 
   app.post("/auth/logout", async (request, reply) => {
-    const authHeader = request.headers.authorization;
-    const token = authHeader?.startsWith("Bearer ") ? authHeader.replace("Bearer ", "") : null;
+    const token = getBearerToken(request);
+    const digest = token && sessionDigest(token);
 
-    if (token) {
-      const currentSession = await prisma.session.findUnique({
-        where: { token },
-        select: { userId: true },
-      });
-
-      await prisma.session.deleteMany({
-        where: { token },
-      });
-
-      if (currentSession?.userId) {
-        await prisma.pushDeviceToken.updateMany({
-          where: {
-            userId: currentSession.userId,
-            isActive: true,
-          },
-          data: {
-            isActive: false,
-          },
+    // 늦게 도착한 이전 세션의 로그아웃이 새 기기 등록을 지우지 않도록 삭제와 해제를 묶는다.
+    if (token && digest) {
+      await retryAuthWrite(() => prisma.$transaction(async tx => {
+        const session = await tx.session.findFirst({
+          where: { token: { in: [digest, token] } },
+          select: { id: true, userId: true },
         });
-      }
+        if (!session) return;
+        await tx.session.delete({ where: { id: session.id } });
+        await tx.pushDeviceToken.updateMany({
+          where: { userId: session.userId, isActive: true },
+          data: { isActive: false },
+        });
+      }));
     }
 
     return reply.send({ ok: true });
@@ -167,28 +169,37 @@ export async function registerAuthRoute(app: FastifyInstance) {
 
     const { userId } = auth;
 
-    await prisma.$transaction(async (tx) => {
-      await tx.achievementEvent.deleteMany({ where: { userId } });
-      await tx.achievementProgress.deleteMany({ where: { userId } });
-      await tx.pushDeviceToken.deleteMany({ where: { userId } });
-      await tx.notificationSettings.deleteMany({ where: { userId } });
-      await tx.routineTemplate.deleteMany({ where: { userId } });
-      await tx.dailyRecap.deleteMany({ where: { userId } });
-      await tx.activeFlow.deleteMany({ where: { userId } });
-      await tx.executionRequest.deleteMany({ where: { userId } });
-      await tx.breakdownRequest.deleteMany({ where: { userId } });
-      await tx.todoCarry.deleteMany({ where: { userId } });
-      await tx.thoughtRecord.deleteMany({ where: { userId } });
-      await tx.thoughtQuota.deleteMany({ where: { userId } });
-      await tx.pageCompletionEvent.deleteMany({ where: { userId } });
-      await tx.dailyLog.deleteMany({ where: { userId } });
-      await tx.taskSuggestionCandidate.deleteMany({ where: { userId } });
-      await tx.task.deleteMany({ where: { userId } });
-      await tx.taskCollection.deleteMany({ where: { userId } });
-      await tx.session.deleteMany({ where: { userId } });
-      await tx.account.deleteMany({ where: { userId } });
-      await tx.user.deleteMany({ where: { id: userId } });
-    });
+    try {
+      await retryAuthWrite(() => prisma.$transaction(async tx => {
+        await assertAuthenticatedWrite(tx, { userId, sessionToken: auth.token });
+        await tx.achievementEvent.deleteMany({ where: { userId } });
+        await tx.achievementProgress.deleteMany({ where: { userId } });
+        await tx.pushDeviceToken.deleteMany({ where: { userId } });
+        await tx.notificationSettings.deleteMany({ where: { userId } });
+        await tx.routineTemplateWeekdayAssignment.deleteMany({ where: { userId } });
+        await tx.routineTemplate.deleteMany({ where: { userId } });
+        await tx.dailyRecap.deleteMany({ where: { userId } });
+        await tx.activeFlow.deleteMany({ where: { userId } });
+        await tx.executionRequest.deleteMany({ where: { userId } });
+        await tx.breakdownRequest.deleteMany({ where: { userId } });
+        await tx.todoCarry.deleteMany({ where: { userId } });
+        await tx.thoughtRecord.deleteMany({ where: { userId } });
+        await tx.thoughtQuota.deleteMany({ where: { userId } });
+        await tx.pageCompletionEvent.deleteMany({ where: { userId } });
+        await tx.dailyLog.deleteMany({ where: { userId } });
+        await tx.taskSuggestionCandidate.deleteMany({ where: { userId } });
+        await tx.task.deleteMany({ where: { userId } });
+        await tx.taskCollection.deleteMany({ where: { userId } });
+        await tx.session.deleteMany({ where: { userId } });
+        await tx.account.deleteMany({ where: { userId } });
+        await tx.user.deleteMany({ where: { id: userId } });
+      }));
+    } catch (error) {
+      if (error instanceof Error && error.message === "UNAUTHORIZED") {
+        return reply.code(401).send({ message: "세션이 만료되었어요. 다시 로그인해 주세요." });
+      }
+      throw error;
+    }
 
     return reply.send({ ok: true });
   });

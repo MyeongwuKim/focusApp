@@ -21,3 +21,51 @@
 .daylo-archive-empty h2{font:var(--daylo-type-heading);color:var(--daylo-text);margin:5px 0 0}
 .daylo-archive-empty p{font:var(--daylo-type-label);margin:0}
 @media(max-width:360px){.daylo-thought-archive{padding-inline:16px}}
+
+/* 기존 보관함의 날짜와 구분선을 유지하고 탐색 범위만 바꾼다. */
+.daylo-archive-navigation {
+  display:flex;align-items:center;gap:18px;border-bottom:1px solid var(--daylo-stroke);margin-bottom:10px;flex-wrap:wrap;
+}
+.daylo-archive-navigation button {
+  min-width:44px;min-height:46px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  color:var(--daylo-muted);font:var(--daylo-type-menu);cursor:pointer;border-bottom:2px solid transparent;
+}
+.daylo-archive-navigation button:last-child {margin-left:auto}
+.daylo-archive-navigation button[aria-pressed="true"] {
+  color:var(--daylo-primary-ink);font-weight:var(--daylo-weight-action);border-bottom-color:var(--daylo-primary);
+}
+.daylo-archive-navigation button:focus-visible,.daylo-archive-search form:focus-within {
+  outline:2px solid var(--daylo-primary);outline-offset:2px;
+}
+.daylo-archive-search form {
+  display:flex;align-items:center;gap:10px;min-height:48px;margin:18px 0 8px;padding:0 6px 0 14px;
+  background:var(--daylo-surface);border-radius:12px;color:var(--daylo-muted);border:1px solid var(--daylo-stroke);
+}
+.daylo-archive-search input {
+  flex:1;min-width:0;min-height:44px;background:transparent;border:0;outline:none!important;
+  color:var(--daylo-text);font:var(--daylo-type-body);caret-color:var(--daylo-primary);
+}
+.daylo-archive-search input::placeholder {color:var(--daylo-muted);opacity:1}
+.daylo-archive-search input::-webkit-search-cancel-button {display:none}
+.daylo-archive-search p {font:var(--daylo-type-label);color:var(--daylo-muted);margin:19px 0}
+.daylo-archive-search mark {background:var(--daylo-accent);color:var(--daylo-primary-ink);border-radius:3px}
+.daylo-archive-preview-text {overflow-wrap:anywhere}
+.daylo-archive-preview svg {flex:none}
+.daylo-archive-resume {margin:0 0 18px}
+
+.daylo-search-controls {
+  display:flex;align-items:center;flex-wrap:wrap;column-gap:16px;
+  border-bottom:1px solid var(--daylo-stroke);font:var(--daylo-type-label);
+}
+.daylo-search-controls label,.daylo-search-controls button {
+  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  min-width:44px;min-height:44px;color:var(--daylo-muted);cursor:pointer;
+}
+.daylo-search-controls label[data-selected="true"] {
+  color:var(--daylo-primary-ink);font-weight:var(--daylo-weight-action);
+}
+.daylo-search-controls select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.daylo-search-controls label:focus-within,.daylo-search-controls button:focus-visible {
+  outline:2px solid var(--daylo-primary);outline-offset:1px;border-radius:5px;
+}
+.daylo-search-controls button {margin-left:auto}

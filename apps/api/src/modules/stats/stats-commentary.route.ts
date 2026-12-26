@@ -1,13 +1,15 @@
-import type { FastifyInstance } from "fastify";
+import { getBearerToken } from "../../common/auth/session.js";
+import { withAiQuota } from "../../common/ai-quota.js";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { captureServerError, resolveErrorCode } from "../../common/observability/sentry.js";
 import { env } from "../../config/env.js";
 
 const requestSchema = z.object({
   period: z.object({
-    preset: z.string(),
-    start: z.string(),
-    end: z.string(),
+    preset: z.string().max(64),
+    start: z.string().max(64),
+    end: z.string().max(64),
     days: z.number().int().positive(),
   }),
   totals: z.object({
@@ -22,17 +24,17 @@ const requestSchema = z.object({
   }),
   frequentIncompleteTasks: z.array(
     z.object({
-      label: z.string().min(1),
+      label: z.string().min(1).max(512),
       count: z.number().int().positive(),
     })
-  ),
+  ).max(50),
   meta: z.object({
     activeDays: z.number().int().nonnegative(),
     daysWithTodos: z.number().int().nonnegative(),
     daysWithFocus: z.number().int().nonnegative(),
     daysWithIncomplete: z.number().int().nonnegative(),
-    firstActiveDate: z.string().nullable(),
-    lastActiveDate: z.string().nullable(),
+    firstActiveDate: z.string().max(64).nullable(),
+    lastActiveDate: z.string().max(64).nullable(),
     dataCoverageRate: z.number().min(0).max(100),
     avgDonePerActiveDay: z.number().nonnegative(),
     avgIncompletePerActiveDay: z.number().nonnegative(),
@@ -434,12 +436,15 @@ async function requestCommentary(payload: StatsCommentaryRequest) {
 
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${env.OPENAI_API_KEY}`,
     },
     body: JSON.stringify({
       model: env.OPENAI_MODEL,
+      store: false,
       input: buildPrompt(payload),
       temperature: 0.25,
       max_output_tokens: 360,
@@ -450,8 +455,7 @@ async function requestCommentary(payload: StatsCommentaryRequest) {
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    const error = new Error(`OpenAI request failed: ${response.status} ${detail}`);
+    const error = new Error(`OpenAI request failed: ${response.status}`);
     (error as Error & { code?: ServiceErrorCode }).code = "OPENAI_REQUEST_FAILED";
     throw error;
   }
@@ -480,8 +484,12 @@ async function requestCommentary(payload: StatsCommentaryRequest) {
   return structured ? finalizeStructuredCommentary(structured, payload) : finalizeCommentary(text, payload);
 }
 
-export async function registerStatsCommentaryRoute(app: FastifyInstance) {
-  app.post("/api/stats/commentary", async (request, reply) => {
+export async function registerStatsCommentaryRoute(app: FastifyInstance, authenticatedUser: (request: FastifyRequest) => string | undefined) {
+  app.post("/api/stats/commentary", { bodyLimit: 65_536 }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const token = getBearerToken(request);
+    const userId = authenticatedUser(request);
+    if (!userId || !token) return reply.code(401).send({ message: "로그인이 필요해요." });
     const parsed = requestSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({
@@ -491,21 +499,25 @@ export async function registerStatsCommentaryRoute(app: FastifyInstance) {
     }
 
     try {
-      const commentary = await requestCommentary(parsed.data);
+      const commentary = await withAiQuota(userId, token, "stats", () => requestCommentary(parsed.data));
       return reply.send({ commentary });
     } catch (error) {
-      request.log.error(error);
+      if (error instanceof Error && error.message === "AI_LIMIT") {
+        return reply.code(429).send({ message: "AI 요청이 진행 중이거나 오늘 사용 한도에 도달했어요." });
+      }
+      if (error instanceof Error && error.message === "UNAUTHORIZED") {
+        return reply.code(401).send({ message: "다시 로그인해 주세요." });
+      }
+      request.log.error({ errorCode: resolveErrorCode(error) }, "AI request failed");
       const code = (error as { code?: ServiceErrorCode })?.code;
-      const route = request.url.split("?")[0] ?? request.url;
+      const route = request.routeOptions.url ?? "unmatched";
       if (code === "OPENAI_KEY_MISSING") {
         captureServerError(error, {
           requestId: request.id,
           method: request.method,
           route,
-          userId: null,
           statusCode: 503,
           errorCode: resolveErrorCode(error),
-          requestInput: parsed.data,
         });
         return reply.code(503).send({
           message: "서버 OpenAI API 키가 설정되지 않았어요.",
@@ -516,10 +528,8 @@ export async function registerStatsCommentaryRoute(app: FastifyInstance) {
           requestId: request.id,
           method: request.method,
           route,
-          userId: null,
           statusCode: 502,
           errorCode: resolveErrorCode(error),
-          requestInput: parsed.data,
         });
         return reply.code(502).send({
           message: "통계 코멘트 생성 요청에 실패했어요.",
@@ -530,10 +540,8 @@ export async function registerStatsCommentaryRoute(app: FastifyInstance) {
           requestId: request.id,
           method: request.method,
           route,
-          userId: null,
           statusCode: 502,
           errorCode: resolveErrorCode(error),
-          requestInput: parsed.data,
         });
         return reply.code(502).send({
           message: "통계 코멘트 응답이 비어 있어요.",
@@ -543,10 +551,8 @@ export async function registerStatsCommentaryRoute(app: FastifyInstance) {
         requestId: request.id,
         method: request.method,
         route,
-        userId: null,
         statusCode: 500,
         errorCode: resolveErrorCode(error),
-        requestInput: parsed.data,
       });
       return reply.code(500).send({
         message: "통계 코멘트 생성 중 오류가 발생했어요.",

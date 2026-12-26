@@ -2,7 +2,7 @@ import { ApolloServer } from "@apollo/server";
 import type { ApolloServerPlugin, GraphQLRequestContextDidEncounterErrors } from "@apollo/server";
 import fastifyApollo, { fastifyApolloDrainPlugin } from "@as-integrations/fastify";
 import cors from "@fastify/cors";
-import Fastify from "fastify";
+import Fastify, { LogController } from "fastify";
 import { env } from "./config/env.js";
 import { buildContext, type GraphQLContext } from "./graphql/context.js";
 import { resolvers, typeDefs } from "./graphql/schema.js";
@@ -44,15 +44,11 @@ function shouldProtectRequest(url: string, method: string) {
     return false;
   }
 
-  if (AUTH_EXEMPT_ROUTES.some((prefix) => url.startsWith(prefix))) {
+  if (AUTH_EXEMPT_ROUTES.some((route) => url === route)) {
     return false;
   }
 
   return true;
-}
-
-function getRouteLabel(url: string) {
-  return url.split("?")[0] ?? url;
 }
 
 function createGraphqlSentryPlugin(): ApolloServerPlugin<GraphQLContext> {
@@ -61,19 +57,12 @@ function createGraphqlSentryPlugin(): ApolloServerPlugin<GraphQLContext> {
       return {
         async didEncounterErrors(context: GraphQLRequestContextDidEncounterErrors<GraphQLContext>) {
           const requestId = context.contextValue?.request.id ?? "unknown";
-          const route = context.contextValue?.request.url
-            ? getRouteLabel(context.contextValue.request.url)
-            : "/graphql";
-          const userId = context.contextValue?.userId ?? null;
-          const operationName = context.request.operationName ?? null;
+          const route = context.contextValue?.request.routeOptions.url ?? "/graphql";
 
           for (const error of context.errors) {
             captureGraphQLError(error, {
               requestId,
               route,
-              operationName,
-              userId,
-              variables: context.request.variables,
             });
           }
         },
@@ -84,6 +73,8 @@ function createGraphqlSentryPlugin(): ApolloServerPlugin<GraphQLContext> {
 
 export async function createApp() {
   const app = Fastify({
+    // 쿼리 문자열과 경로에 포함된 개인 정보가 남지 않도록 등록된 경로만 훅에서 기록한다.
+    logController: new LogController({ disableRequestLogging: true }),
     logger: {
       transport:
         process.env.NODE_ENV === "production"
@@ -129,12 +120,12 @@ export async function createApp() {
     request.log.info({
       requestId: request.id,
       method: request.method,
-      route: getRouteLabel(request.url),
+      route: request.routeOptions.url ?? "unmatched",
     }, "request_start");
   });
 
   app.addHook("preHandler", async (request, reply) => {
-    if (!shouldProtectRequest(request.url, request.method)) {
+    if (!shouldProtectRequest(request.routeOptions.url ?? request.url, request.method)) {
       return;
     }
 
@@ -143,8 +134,7 @@ export async function createApp() {
       request.log.warn({
         requestId: request.id,
         method: request.method,
-        route: getRouteLabel(request.url),
-        userId: null,
+        route: request.routeOptions.url ?? "unmatched",
         statusCode: 401,
         errorCode: "UNAUTHORIZED_MISSING_TOKEN",
       }, "request_unauthorized");
@@ -161,8 +151,7 @@ export async function createApp() {
       request.log.warn({
         requestId: request.id,
         method: request.method,
-        route: getRouteLabel(request.url),
-        userId: null,
+        route: request.routeOptions.url ?? "unmatched",
         statusCode: 401,
         errorCode: "UNAUTHORIZED_SESSION_EXPIRED",
       }, "request_unauthorized");
@@ -178,35 +167,29 @@ export async function createApp() {
     const statusCode = typeof (error as { statusCode?: unknown }).statusCode === "number"
       ? (error as { statusCode: number }).statusCode
       : 500;
-    const route = getRouteLabel(request.url);
-    const userId = authenticatedUserIdMap.get(request) ?? null;
+    const route = request.routeOptions.url ?? "unmatched";
     const errorCode = resolveErrorCode(error);
 
     request.log.error({
       requestId: request.id,
       method: request.method,
       route,
-      userId,
       statusCode,
       errorCode,
-      err: error,
     }, "request_error");
 
     captureServerError(error, {
       requestId: request.id,
       method: request.method,
       route,
-      userId,
       statusCode,
       errorCode,
-      requestInput: {
-        body: request.body,
-        query: request.query,
-        params: request.params,
-      },
     });
 
-    reply.status(statusCode).send(error);
+    if (statusCode >= 500) {
+      return reply.status(statusCode).send({ message: "요청 처리 중 오류가 발생했어요." });
+    }
+    return reply.status(statusCode).send(error);
   });
 
   app.addHook("onResponse", async (request, reply) => {
@@ -216,8 +199,7 @@ export async function createApp() {
     request.log.info({
       requestId: request.id,
       method: request.method,
-      route: getRouteLabel(request.url),
-      userId: authenticatedUserIdMap.get(request) ?? null,
+      route: request.routeOptions.url ?? "unmatched",
       statusCode: reply.statusCode,
       latencyMs,
     }, "request_complete");
@@ -228,7 +210,7 @@ export async function createApp() {
     context: async (request, reply) => buildContext(request, reply),
   });
 
-  await registerStatsCommentaryRoute(app);
+  await registerStatsCommentaryRoute(app, request => authenticatedUserIdMap.get(request));
   registerReplayRoute(app, request => authenticatedUserIdMap.get(request));
   await registerMotivationMessageRoute(app);
   await registerHandwritingRecognitionRoute(app);

@@ -11,6 +11,7 @@ import { refreshReminderScheduleForUser } from "../notification-batch/notificati
 import { extractThought, isDateKey, isTimezone, MAX_THOUGHT_LENGTH } from "./thought-extraction.js";
 import { ThoughtRepository, recordView } from "./thought.repository.js";
 import { ThoughtService } from "./thought.service.js";
+import { dayloHistory, dayloSearch, type DayloSearchOptions } from "./daylo-discovery.js";
 
 export const thoughtTypeDefs = gql`
   type ThoughtResult {
@@ -70,6 +71,34 @@ export const thoughtTypeDefs = gql`
     items: [ThoughtRecord!]!
     nextCursor: String
   }
+  enum DayloSearchFilter {
+    THOUGHT
+    TODO
+    OPEN
+    DONE
+    LATER
+  }
+  type DayloSearchItem {
+    kind: String!
+    id: ID!
+    dateKey: String!
+    text: String!
+    done: Boolean
+  }
+  type DayloSearchPage {
+    items: [DayloSearchItem!]!
+    nextCursor: String
+  }
+  type DayloHistoryEntry {
+    todoId: ID!
+    title: String!
+    dateKey: String!
+    focusMinutes: Int
+    completedHour: Int
+    completedDateKey: String
+    carryCount: Int!
+    done: Boolean!
+  }
   type PageCompletionDay {
     dateKey: String!
     completedPageCount: Int!
@@ -87,13 +116,18 @@ export const thoughtTypeDefs = gql`
     dayloRenewalEnabled: Boolean!
     thoughtConversionStatus(id: ID!): ThoughtRecord!
     laterThoughts(cursor: String): LaterPage!
-    thoughtArchive(limit: Int, cursor: String, dateKey: String): ThoughtArchivePage!
+    thoughtArchive(limit: Int, cursor: String, dateKey: String, pendingOnly: Boolean): ThoughtArchivePage!
+    dayloSearch(text: String!, cursor: String, filter: DayloSearchFilter, from: String, through: String): DayloSearchPage!
+    dayloHistory(through: String!, timezone: String!): [DayloHistoryEntry!]!
+    todoSource(todoId: ID!): ThoughtRecord
+    todoResumeNote(todoId: ID!): String
     thoughtRecord(id: ID!): ThoughtRecord!
     linkedThoughtTodos(id: ID!): [ThoughtLinkedTodo!]!
     pageCompletionActivity(fromDateKey: String!, toDateKey: String!): [PageCompletionDay!]!
     pageCompletionTotal(fromDateKey: String!, toDateKey: String!): Int!
   }
   extend type Mutation {
+    saveTodoResumeNote(todoId: ID!, text: String!, expectedText: String!, dateKey: String!): String!
     suggestLater(recordId: ID!, start: Int!): String!
     resolveLater(recordId: ID!, start: Int!, dateKey: String, useSuggestion: Boolean, remove: Boolean): LaterResolution!
     createThought(input: CreateThoughtInput!): ThoughtRecord!
@@ -125,6 +159,10 @@ const publicErrors: Record<string, string> = {
   THOUGHT_NOT_COMMITTED: "되돌릴 변환 결과가 없어요.", THOUGHT_UNDO_CONFLICT: "이미 수정하거나 실행한 할 일이 있어요. 직접 편집해 주세요.",
   INVALID_ARCHIVE_CURSOR: "기록 조회 위치를 확인해 주세요.", INVALID_DATE_RANGE: "조회할 날짜 범위를 확인해 주세요.",
   DAILY_LOG_CONFLICT: "할 일이 동시에 변경되었어요. 다시 시도해 주세요.",
+  INVALID_SEARCH: "검색어를 1~80자로 입력해 주세요.",
+  INVALID_RESUME_NOTE: "이어서 할 일은 160자까지 남길 수 있어요.",
+  RESUME_NOTE_CONFLICT: "할 일의 날짜나 메모가 바뀌었어요. 다시 열어 확인해 주세요.",
+  TODO_NOT_FOUND: "할 일을 찾을 수 없어요.",
 };
 
 function repo(context: GraphQLContext) {
@@ -167,11 +205,20 @@ export const thoughtResolvers = {
     // 기존 클라이언트의 기능 지원 여부 조회를 유지한다.
     dayloRenewalEnabled: () => true,
     thoughtConversionStatus: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(async () => recordView(await repo(ctx).get(requireUserId(ctx), args.id)), ctx),
-    thoughtRecord: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(async () => recordView(await repo(ctx).get(requireUserId(ctx), args.id), "archive"), ctx),
+    thoughtRecord: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(() => repo(ctx).archiveRecord(requireUserId(ctx), args.id), ctx),
     linkedThoughtTodos: (_: unknown, args: { id: string }, ctx: GraphQLContext) => safe(() => repo(ctx).linkedTodos(requireUserId(ctx), args.id), ctx),
     laterThoughts: (_: unknown, args: { cursor?: string | null }, ctx: GraphQLContext) =>
       safe(() => repo(ctx).listLater(requireUserId(ctx), args.cursor), ctx),
-    thoughtArchive: (_: unknown, args: { limit?: number; cursor?: string; dateKey?: string }, ctx: GraphQLContext) => safe(() => repo(ctx).archive(requireUserId(ctx), Math.min(50, Math.max(1, args.limit ?? 20)), args.cursor, args.dateKey), ctx),
+    thoughtArchive: (_: unknown, args: { limit?: number; cursor?: string; dateKey?: string; pendingOnly?: boolean }, ctx: GraphQLContext) =>
+      safe(() => repo(ctx).archive(requireUserId(ctx), Math.min(50, Math.max(1, args.limit ?? 20)), args.cursor, args.dateKey, args.pendingOnly === true), ctx),
+    dayloSearch: (_: unknown, args: DayloSearchOptions & { text: string; cursor?: string | null }, ctx: GraphQLContext) =>
+      safe(() => dayloSearch(ctx.prisma, requireUserId(ctx), args.text, args.cursor, args), ctx),
+    dayloHistory: (_: unknown, args: { through: string; timezone: string }, ctx: GraphQLContext) =>
+      safe(() => dayloHistory(ctx.prisma, requireUserId(ctx), args.through, args.timezone), ctx),
+    todoSource: (_: unknown, args: { todoId: string }, ctx: GraphQLContext) =>
+      safe(() => repo(ctx).todoSource(requireUserId(ctx), args.todoId), ctx),
+    todoResumeNote: (_: unknown, args: { todoId: string }, ctx: GraphQLContext) =>
+      safe(() => repo(ctx).resumeNote(requireUserId(ctx), args.todoId), ctx),
     pageCompletionActivity: (_: unknown, args: { fromDateKey: string; toDateKey: string }, ctx: GraphQLContext) => safe(async () => {
       const rows = await pageCompletionRows(args, ctx);
       const grouped = new Map<string, Set<string>>();
@@ -184,6 +231,8 @@ export const thoughtResolvers = {
     pageCompletionTotal: (_: unknown, args: { fromDateKey: string; toDateKey: string }, ctx: GraphQLContext) => safe(async () => new Set((await pageCompletionRows(args, ctx)).map(row => row.pageId)).size, ctx),
   },
   Mutation: {
+    saveTodoResumeNote: (_: unknown, args: { todoId: string; text: string; expectedText: string; dateKey: string }, ctx: GraphQLContext) =>
+      safe(() => repo(ctx).saveResumeNote(owner(ctx), args.todoId, args.text, args.expectedText, args.dateKey), ctx),
     suggestLater: (_: unknown, args: { recordId: string; start: number }, ctx: GraphQLContext) => safe(async () => {
       const authenticated = owner(ctx);
       if (!env.OPENAI_API_KEY) throw new Error("AI_NOT_CONFIGURED");

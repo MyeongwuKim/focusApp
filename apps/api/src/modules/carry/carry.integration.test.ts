@@ -226,11 +226,11 @@ describe.runIf(local)("TodoCarry isolated Mongo integration", () => {
     expect(result.titles).toEqual(["A", "C"]);
   });
 
-  it("원문이 추가되어 회고가 오래된 경우 추천과 원본을 모두 저장하지 않는다", async () => {
+  it("정리된 원문이 추가되어 회고가 오래된 경우 추천과 원본을 모두 저장하지 않는다", async () => {
     const { owner, input, logs, source, picks } = await planFixture();
     await db.thoughtRecord.create({ data: {
       userId: owner.userId, clientRecordId: randomUUID(), recordedDateKey: dateKey, targetDateKey: dateKey,
-      timezone: "Asia/Seoul", sourceText: "새 기록", mode: "new", fingerprint: "fixture",
+      timezone: "Asia/Seoul", sourceText: "새 기록", mode: "new", state: "no_tasks", fingerprint: "fixture",
     } });
     await expect(repo.carry(owner, { ...input, todoIds: [source.todos[2].id], suggestions: picks })).rejects.toThrow("CARRY_CONFLICT");
     expect(await logs()).toHaveLength(1);

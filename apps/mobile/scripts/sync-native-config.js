@@ -200,9 +200,8 @@ function replaceIosBundleIdentifiers(projectContent, bundleIdentifier) {
     /PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);/g,
     (_match, currentValue) => {
       const normalizedValue = String(currentValue).trim().replace(/^"|"$/g, "");
-      const nextIdentifier = normalizedValue.endsWith(".FocusLiveActivityWidget")
-        ? `${bundleIdentifier}.FocusLiveActivityWidget`
-        : bundleIdentifier;
+      const suffix = normalizedValue.match(/\.(FocusLiveActivityWidget|DayloShare)$/)?.[0] ?? "";
+      const nextIdentifier = bundleIdentifier + suffix;
       return `PRODUCT_BUNDLE_IDENTIFIER = ${nextIdentifier};`;
     },
     "iOS PRODUCT_BUNDLE_IDENTIFIER"
@@ -480,6 +479,8 @@ async function syncIos(input) {
   const didUpdateWidgetTargetMembership = syncFocusLiveActivityTargetMembership(
     iosProjectFiles.projectPath
   );
+  const { syncIosCapture } = require("./sync-ios-capture");
+  const didUpdateCapture = await syncIosCapture(appRoot, iosProjectFiles, input);
 
   const escapedAppName = escapeXml(input.appName);
   const escapedAppScheme = escapeXml(input.appScheme);
@@ -540,6 +541,7 @@ async function syncIos(input) {
       didUpdateProject ||
       didUpdateBuildEnv ||
       didUpdateWidgetTargetMembership ||
+      didUpdateCapture ||
       didUpdatePlist ||
       didUpdateAppDelegate ||
       didUpdateAppEntitlements ||
@@ -668,7 +670,7 @@ async function main() {
 }
 
 // 빌드 명령 실행기에서도 같은 환경 로딩 순서를 사용하며, 모듈을 읽을 때 설정 동기화는 실행하지 않는다.
-module.exports = { loadMobileEnvFiles, cleanLegacyLogin };
+module.exports = { loadMobileEnvFiles, cleanLegacyLogin, replaceIosBundleIdentifiers };
 
 if (require.main === module) {
   main().catch((error) => {

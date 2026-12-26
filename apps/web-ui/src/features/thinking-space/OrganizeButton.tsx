@@ -7,6 +7,7 @@ type Props = {
   enabled: boolean;
   busy: boolean;
   retryMode?: ThoughtMode | null;
+  savedOnly?: boolean;
   submit: (mode: ThoughtMode) => void;
 };
 
@@ -22,12 +23,12 @@ function distance(start: Drag, event: PointerEvent<HTMLButtonElement>) {
 }
 
 /** 취소한 드래그 뒤에 브라우저가 생성하는 클릭은 무시하고 다음 탭은 즉시 허용한다. */
-export function OrganizeButton({ enabled, busy, retryMode, submit }: Props) {
+export function OrganizeButton({ enabled, busy, retryMode, savedOnly, submit }: Props) {
   const gesture = useRef<Drag | null>(null);
   const skipClick = useRef(false);
   const [offset, setOffset] = useState(0);
   const ready = offset > threshold;
-  const label = busy ? "정리 중" : retryMode ? "다시 시도" : ready ? "새 페이지" : "정리하기";
+  const label = busy ? "정리 중" : retryMode && !savedOnly ? "다시 시도" : ready ? "새 페이지" : "정리하기";
 
   function finish(event: PointerEvent<HTMLButtonElement>) {
     const start = gesture.current;

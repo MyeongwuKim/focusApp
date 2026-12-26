@@ -1,5 +1,6 @@
 import { findHistory, historySchema, validateHistory } from "./thought-history.js";
 import { laterRefs, listLaterItems, resolveLaterItem, withLater, type LaterChoice } from "./later-plan.js";
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Prisma, PrismaClient, ThoughtRecord } from "@prisma/client";
@@ -63,6 +64,19 @@ function affectedDates(record: Pick<ThoughtRecord, "result">) {
   return [...new Set(readThoughtResults(record).filter(ref => ref.todoId).map(ref => ref.dateKey))];
 }
 
+/** 검색과 보관함이 같은 기존 메모를 가리키도록 날짜 문서 ID에 구분자를 붙인다. */
+function legacyMemo(log: { id: string; dateKey: string; memo: string | null; createdAt: Date }) {
+  return {
+    id: `legacy:${log.id}`, clientRecordId: null, sourceText: log.memo!, recordedDateKey: log.dateKey,
+    targetDateKey: log.dateKey, targetPageId: null, mode: "current", state: "legacy", errorCode: null,
+    createdAt: log.createdAt.toISOString(), results: [], historySuggestions: [], affectedDates: [],
+  };
+}
+
+function validateTodoId(todoId: string) {
+  if (!todoId.trim() || todoId.length > 200) throw new Error("TODO_NOT_FOUND");
+}
+
 function isRetryable(error: unknown) {
   return isDailyLogConflict(error) || ["P2002", "P2034"].includes((error as { code?: string } | null)?.code ?? "");
 }
@@ -72,11 +86,14 @@ export class ThoughtRepository {
   constructor(private readonly prisma: PrismaClient, private readonly dailyLimit: number, private readonly recordDailyLimit = 120) {}
 
   private async transaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; ; attempt++) {
       try { return await this.prisma.$transaction(work, { timeout: 12_000 }); }
-      catch (error) { if (attempt === 3 || !isRetryable(error)) throw error; }
+      catch (error) {
+        if (attempt >= 5 || !isRetryable(error)) throw error;
+        // 같은 계정의 선행 기록이 세션 검증과 저장을 마칠 시간을 두고 다시 읽는다.
+        await delay(20 * 2 ** attempt);
+      }
     }
-    throw new Error("DAILY_LOG_CONFLICT");
   }
 
   async create(owner: ThoughtOwner, input: CreateThoughtInput) {
@@ -358,7 +375,18 @@ export class ThoughtRepository {
     });
   }
 
-  async archive(userId: string, limit: number, cursor?: string | null, dateKey?: string | null) {
+  /** 기록 화면에서만 기존 메모 읽기를 허용한다. 변환과 취소는 실제 생각 ID만 받는다. */
+  async archiveRecord(userId: string, id: string) {
+    if (!/^legacy:[a-f\d]{24}$/i.test(id)) return recordView(await this.get(userId, id), "archive");
+    const log = await this.prisma.dailyLog.findFirst({
+      where: { userId, id: id.slice(7) }, select: { id: true, dateKey: true, memo: true, createdAt: true },
+    });
+    if (!log?.memo?.trim()) throw new Error("THOUGHT_NOT_FOUND");
+    return legacyMemo(log);
+  }
+
+  /** 바로 저장한 원문만 요청할 때는 날짜 메모와 변환 중이거나 확정한 기록을 제외한다. */
+  async archive(userId: string, limit: number, cursor?: string | null, dateKey?: string | null, pendingOnly = false) {
     if (dateKey != null && !isDateKey(dateKey)) throw new Error("INVALID_ARCHIVE_CURSOR");
     let before: { date: string; time: string; id: string } | null = null;
     if (cursor) {
@@ -376,21 +404,73 @@ export class ThoughtRepository {
       ],
     } : {};
     const [records, memos] = await Promise.all([
-      this.prisma.thoughtRecord.findMany({ where: { userId, ...(dateKey ? { recordedDateKey: dateKey } : {}), ...recordCursor }, orderBy: [{ recordedDateKey: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: limit + 1 }),
-      this.prisma.dailyLog.findMany({ where: { userId, memo: { not: null }, ...(dateKey ? { dateKey } : before ? { dateKey: { lte: before.date } } : {}) }, orderBy: { dateKey: "desc" }, take: limit + 2 }),
+      this.prisma.thoughtRecord.findMany({ where: { userId, ...(pendingOnly ? { state: "saved" } : {}), ...(dateKey ? { recordedDateKey: dateKey } : {}), ...recordCursor }, orderBy: [{ recordedDateKey: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: limit + 1 }),
+      pendingOnly ? [] : this.prisma.dailyLog.findMany({
+        where: { userId, memo: { not: null }, ...(dateKey ? { dateKey } : before ? { dateKey: { lte: before.date } } : {}) },
+        select: { id: true, dateKey: true, memo: true, createdAt: true }, orderBy: { dateKey: "desc" }, take: limit + 2,
+      }),
     ]);
     const items = [
       ...records.map(record => ({ ...recordView(record, "archive"), keyDate: record.recordedDateKey, keyTime: record.createdAt.toISOString() })),
       ...memos.filter(log => log.memo?.trim()).map(log => ({
-        id: `legacy:${log.id}`, clientRecordId: null, sourceText: log.memo!, recordedDateKey: log.dateKey,
-        targetDateKey: log.dateKey, targetPageId: null, mode: "current", state: "legacy", errorCode: null,
-        createdAt: log.createdAt.toISOString(), results: [], historySuggestions: [], affectedDates: [], keyDate: log.dateKey, keyTime: log.createdAt.toISOString(),
+        ...legacyMemo(log), keyDate: log.dateKey, keyTime: log.createdAt.toISOString(),
       })),
     ].sort((a, b) => b.keyDate.localeCompare(a.keyDate) || b.keyTime.localeCompare(a.keyTime) || b.id.localeCompare(a.id));
     const filtered = before ? items.filter(item => item.keyDate < before!.date || (item.keyDate === before!.date && (item.keyTime < before!.time || (item.keyTime === before!.time && item.id < before!.id)))) : items;
     const page = filtered.slice(0, limit);
     const last = page.at(-1);
     return { items: page, nextCursor: filtered.length > limit && last ? Buffer.from(JSON.stringify({ date: last.keyDate, time: last.keyTime, id: last.id })).toString("base64url") : null };
+  }
+
+  /** 할 일이 이월되거나 이름을 바꿔도 최초 생성 영수증의 UUID를 사용한다. */
+  async todoSource(userId: string, todoId: string) {
+    validateTodoId(todoId);
+    const exists = await this.prisma.dailyLog.findFirst({
+      where: { userId, todos: { some: { id: todoId } } }, select: { id: true },
+    });
+    if (!exists) return null;
+    // 구버전 배열, 현재의 직접 생성 및 나중에 배치한 항목에서 생성에 성공한 참조만 찾는다.
+    const match = { $elemMatch: { todoId, status: "created" } };
+    const rows = await this.prisma.thoughtRecord.aggregateRaw({
+      pipeline: [
+        { $match: { userId, $or: [{ result: match }, { "result.refs": match }, { "result.laterRefs": match }] } },
+        { $limit: 1 }, { $project: { _id: 0, id: { $toString: "$_id" } } },
+      ],
+      options: { maxTimeMS: 3000 },
+    });
+    const [source] = z.array(z.object({ id: z.string() })).parse(rows);
+    return source ? this.archiveRecord(userId, source.id) : null;
+  }
+
+  /** 다음 행동 메모는 사용자가 열 때만 읽고 일반 일지나 위젯의 공개 항목에는 넣지 않는다. */
+  async resumeNote(userId: string, todoId: string) {
+    validateTodoId(todoId);
+    const log = await this.prisma.dailyLog.findFirst({
+      where: { userId, todos: { some: { id: todoId } } }, select: { todos: { select: { id: true, resumeNote: true } } },
+    });
+    return log?.todos.find(todo => todo.id === todoId)?.resumeNote ?? null;
+  }
+
+  /** 메모를 열었을 때와 같은 날짜·내용일 때만 교체한다. 같은 날짜에 반영을 마친 재전송은 그대로 돌려준다. */
+  async saveResumeNote(owner: ThoughtOwner, todoId: string, raw: string, expectedText: string, dateKey: string) {
+    validateTodoId(todoId);
+    const text = raw.trim();
+    if (text.length > 160 || expectedText.length > 160) throw new Error("INVALID_RESUME_NOTE");
+    if (!isDateKey(dateKey)) throw new Error("INVALID_DATE_RANGE");
+    return this.transaction(async tx => {
+      await assertAuthenticatedWrite(tx, owner);
+      const { userId } = owner;
+      const log = await tx.dailyLog.findFirst({ where: { userId, todos: { some: { id: todoId } } } });
+      const todo = log?.todos.find(item => item.id === todoId);
+      if (!log || !todo) throw new Error("TODO_NOT_FOUND");
+      if (log.dateKey !== dateKey) throw new Error("RESUME_NOTE_CONFLICT");
+      const current = todo.resumeNote ?? "";
+      if (current === text) return text;
+      if (current !== expectedText) throw new Error("RESUME_NOTE_CONFLICT");
+      const todos = log.todos.map(item => item.id === todoId ? { ...item, resumeNote: text || null } : item);
+      await new DailyLogRepository(tx).replaceTodos(userId, log.dateKey, todos, log);
+      return text;
+    });
   }
 
   /** 원문 참조와 현재 항목을 비교해 편집/삭제/취소 이후의 상태도 표시한다. */

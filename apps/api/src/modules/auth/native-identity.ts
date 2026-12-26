@@ -59,7 +59,7 @@ const headerSchema = z.object({ kid: z.string().min(1), alg: z.literal("RS256") 
 const claimsSchema = z.object({
   iss: z.string(), sub: z.string().min(1).max(255).regex(/^\S+$/),
   aud: z.union([z.string(), z.array(z.string())]),
-  azp: z.string().optional(), iat: z.number().int().optional(), exp: z.number().int(),
+  azp: z.string().optional(), iat: z.number().int(), exp: z.number().int(),
   nonce: z.string().optional(), email: z.string().optional(),
   email_verified: z.union([z.string(), z.boolean()]).optional(), name: z.string().optional(),
 });
@@ -72,8 +72,11 @@ function parseSegment(value: string): unknown {
   }
 }
 
-/** Apple의 기존 대상 목록과 별도로 Google은 현재 환경의 iOS 클라이언트 하나에만 발급된 토큰을 받는다. */
-export async function verifyNativeIdentity(provider: OAuthProvider, token: string, nonce?: string) {
+/** Google 및 Apple ID 토큰의 발급자, 유효 기간, 대상별 조건과 공급자 서명을 확인한다. */
+async function verifiedClaims(
+  provider: OAuthProvider, token: string,
+  checkAudience: (claims: z.infer<typeof claimsSchema>) => void,
+) {
   const parts = token.split(".");
   if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) throw new InvalidIdentity();
   const [rawHeader, rawPayload, rawSignature] = parts;
@@ -83,34 +86,57 @@ export async function verifyNativeIdentity(provider: OAuthProvider, token: strin
 
   const claims = payload.data;
   const now = Math.floor(Date.now() / 1000);
-  if (!issuers[provider].urls.includes(claims.iss) || claims.exp <= now) throw new InvalidIdentity();
-  if (provider === "google") {
-    if (!env.GOOGLE_CLIENT_ID || claims.aud !== env.GOOGLE_CLIENT_ID ||
-        (claims.azp !== undefined && claims.azp !== env.GOOGLE_CLIENT_ID) ||
-        !nonce || claims.nonce !== nonce || !claims.iat || claims.iat < now - 300 || claims.iat > now + 60) {
-      throw new InvalidIdentity();
-    }
-  } else {
-    const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (!audiences.some(id => env.APPLE_CLIENT_IDS.includes(id))) throw new InvalidIdentity();
-  }
-
+  if (!issuers[provider].urls.includes(claims.iss) || claims.exp <= now ||
+      !claims.iat || claims.iat > now + 60) throw new InvalidIdentity();
+  checkAudience(claims);
   const key = await signingKey(provider, header.data.kid);
   if (!verify("RSA-SHA256", Buffer.from(rawHeader + "." + rawPayload), key, Buffer.from(rawSignature, "base64url"))) {
     throw new InvalidIdentity();
   }
 
-  if (provider === "google" && nonce) {
-    // 서명이 유효한 로그인만 MongoDB _id를 한 번 점유한다. 재전송은 기존 세션을 폐기하기 전에 거부한다.
-    const id = createHash("sha256").update(nonce).digest("hex");
-    try {
-      await prisma.oAuthNonce.create({ data: { id, expiresAt: new Date(claims.exp * 1000) } });
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "P2002") throw new InvalidIdentity();
-      throw error;
+  return { claims, rawHeader, rawPayload };
+}
+
+/** 스케줄러의 서비스 계정 고유 ID와 호출 대상은 앱 로그인용 클라이언트와 분리한다. */
+export async function verifySchedulerIdentity(token: string, subject: string, audience: string) {
+  await verifiedClaims("google", token, claims => {
+    if (claims.aud !== audience || claims.sub !== subject ||
+        claims.iss !== "https://accounts.google.com" || claims.iat < Date.now() / 1000 - 3660) {
+      throw new InvalidIdentity();
     }
-    await prisma.oAuthNonce.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+  });
+}
+
+/** Apple의 기존 대상 목록과 별도로 Google은 현재 환경의 iOS 클라이언트 하나에만 발급된 토큰을 받는다. */
+export async function verifyNativeIdentity(provider: OAuthProvider, token: string, nonce?: string) {
+  const { claims, rawHeader, rawPayload } = await verifiedClaims(provider, token, identity => {
+    if (identity.iat < Math.floor(Date.now() / 1000) - 300 || identity.nonce !== nonce) {
+      throw new InvalidIdentity();
+    }
+    if (provider === "google") {
+      if (!env.GOOGLE_CLIENT_ID || identity.aud !== env.GOOGLE_CLIENT_ID ||
+          (identity.azp !== undefined && identity.azp !== env.GOOGLE_CLIENT_ID) || !nonce) {
+        throw new InvalidIdentity();
+      }
+    } else {
+      const audiences = Array.isArray(identity.aud) ? identity.aud : [identity.aud];
+      if (!audiences.some(id => env.APPLE_CLIENT_IDS.includes(id))) throw new InvalidIdentity();
+    }
+  });
+
+  // 구 Apple 앱은 nonce가 없어 서명으로 검증한 입력 전체를 한 번만 허용한다.
+  // Google은 배포 전의 소비 기록도 계속 인식하도록 기존 식별값을 유지한다.
+  const replayKey = provider === "apple"
+    ? nonce ? `apple:nonce:${nonce}` : `apple:legacy:${rawHeader}.${rawPayload}`
+    : nonce!;
+  const id = createHash("sha256").update(replayKey).digest("hex");
+  try {
+    await prisma.oAuthNonce.create({ data: { id, expiresAt: new Date(claims.exp * 1000) } });
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") throw new InvalidIdentity();
+    throw error;
   }
+  await prisma.oAuthNonce.deleteMany({ where: { expiresAt: { lte: new Date() } } });
   return {
     providerUserId: claims.sub,
     email: claims.email_verified === true || claims.email_verified === "true" ? claims.email?.trim().toLowerCase() || null : null,

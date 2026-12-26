@@ -21,6 +21,8 @@ export type RouteWebViewBridgeDeps = {
   location: LocationBridgeHandlerDeps;
   version: VersionBridgeHandlerDeps;
   auth?: AuthBridgeHandlerDeps;
+  secureSession?: (message: ParsedBridgeMessage) => Promise<boolean>;
+  capture?: (message: ParsedBridgeMessage) => Promise<boolean>;
   focusLiveActivity: FocusLiveActivityBridgeHandlerDeps;
   syncStyle?: (payload: unknown) => void;
   haptics?: (message: ParsedBridgeMessage) => Promise<boolean>;
@@ -30,6 +32,9 @@ export async function routeWebViewBridgeMessage(
   parsedData: ParsedBridgeMessage,
   deps: RouteWebViewBridgeDeps
 ): Promise<boolean> {
+  if (await deps.secureSession?.(parsedData)) return true;
+  if (await deps.capture?.(parsedData)) return true;
+
   if (parsedData.type === "REST_STYLE_SYNC" && deps.syncStyle) {
     deps.syncStyle(parsedData.payload);
     return true;

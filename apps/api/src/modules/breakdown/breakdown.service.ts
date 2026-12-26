@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -63,7 +64,9 @@ export class BreakdownService {
         });
       } catch (error) {
         if (!isDailyLogConflict(error) && (error as { code?: string })?.code !== "P2002") throw error;
-        if (attempt >= 3) throw new Error("CONFLICT");
+        if (attempt >= 5) throw new Error("CONFLICT");
+        // 세션 쓰기 충돌 시 선행 요청이 끝난 뒤 저장된 결과를 다시 확인한다.
+        await delay(20 * 2 ** attempt);
       }
     }
   }

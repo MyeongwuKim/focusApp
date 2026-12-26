@@ -130,7 +130,7 @@ export function ActivityDay({ dateKey, openMonth }: Props) {
       {canGenerate && <>
         <details>
           <summary>AI에 보내는 기록 확인</summary>
-          <p>선택한 날의 생각 원문, 할 일 제목과 완료 여부, 확정된 집중 시간, 완료 페이지 수와 이월 건수를 OpenAI에 보내요. 첫 행동을 제안할 때는 이전 30일 동안 하고 싶다고 쓴 문구도 일부 보내요.</p>
+          <p>선택한 날의 정리한 생각 원문, 할 일 제목과 완료 여부, 확정된 집중 시간, 완료 페이지 수와 이월 건수를 OpenAI에 보내요. 미정리 생각과 다음 행동 메모는 제외해요. 첫 행동을 제안할 때는 이전 30일 동안 하고 싶다고 쓴 문구도 일부 보내요.</p>
         </details>
         <button className="daylo-primary-button" disabled={pending || recap.isFetching} onClick={generate}>
           {processing === "generate" ? "생성 중…" : recap.data ? "다시 생성" : "회고 만들기"}

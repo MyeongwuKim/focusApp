@@ -23,12 +23,11 @@ export function startNotificationBatchScheduler(logger: FastifyBaseLogger) {
         logger,
       });
     } catch (error) {
-      logger.error(error, "[notification-batch] scheduled run failed");
+      logger.error("[notification-batch] scheduled run failed");
       captureServerError(error, {
         requestId: "notification-batch-scheduler",
         method: "SCHEDULED_TASK",
         route: "/internal/notification-batch/scheduler",
-        userId: null,
         statusCode: 500,
         errorCode: resolveErrorCode(error),
       });

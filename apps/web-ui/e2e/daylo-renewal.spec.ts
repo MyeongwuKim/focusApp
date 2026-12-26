@@ -456,14 +456,46 @@ test("새 페이지 저장 중 날짜를 이동해도 뒤늦은 성공 응답이
 
 test("홈 Pop의 별도 설정에서 기존 계정의 로그인 정보와 로그아웃 경로를 사용할 수 있음", async ({page}) => {
   const today=await installFixture(page);
-  await page.route("**/auth/logout",route=>route.fulfill({status:200,contentType:"application/json",body:"{}"}));
+  let attempts = 0;
+  await page.route("**/auth/logout", route => route.fulfill({
+    status: ++attempts === 1 ? 500 : 200, json: { ok: attempts > 1 },
+  }));
+  await page.addInitScript(() => {
+    let stored: string | null = null;
+    Object.assign(window, {
+      __DAYLO_SECURE_SESSION__: true,
+      ReactNativeWebView: {
+        postMessage(raw: string) {
+          const { type, requestId, payload } = JSON.parse(raw);
+          if (!type.startsWith("REST_SECURE_SESSION_")) return;
+          if (type === "REST_SECURE_SESSION_SET_REQUEST") stored = payload.value;
+          if (type === "REST_SECURE_SESSION_DELETE_REQUEST") stored = null;
+          document.documentElement.dataset.hasSecureSession = String(Boolean(stored));
+          setTimeout(() => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+            detail: { requestId, type: type.replace("_REQUEST", "_RESULT"), payload: { ok: true, value: stored } },
+          })), 10);
+        },
+      },
+    });
+  });
   await page.goto(`/#/date-tasks?date=${today}`);
   await expect(page.locator('[data-daylo-page-id="page-a"]')).toBeVisible();
   await page.getByRole("button",{name:"메뉴 열기"}).click();
   await page.getByRole("button",{name:"설정",exact:true}).click();
   await page.getByRole("button",{name:/계정 관리/}).click();
   await expect(page.getByText("daylo@example.test",{exact:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:"로그아웃",exact:true})).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-has-secure-session", "true");
+  expect(await page.evaluate(() => localStorage.getItem("focus-web-auth") ?? sessionStorage.getItem("focus-web-auth"))).toBeNull();
+  const logout = async () => {
+    await page.getByRole("button", { name: "로그아웃", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "로그아웃", exact: true }).click();
+  };
+  await logout();
+  await expect(page.getByText(/서버에서 로그아웃을 확인하지 못했어요/)).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-has-secure-session", "true");
+  await logout();
+  await expect(page).toHaveURL(/#\/login$/);
+  await expect(page.locator("html")).toHaveAttribute("data-has-secure-session", "false");
 });
 
 for (const [width, height] of [[390, 844], [320, 700], [1440, 900]]) {
@@ -1684,6 +1716,15 @@ test("페이지 실행 · 개별 집중을 일시정지·재개·종료한 뒤 �
   await button("읽던 책 마저 읽기 메뉴").click();
   await button("집중 시작").click();
   await expect(face).toHaveAttribute("data-expression", "focus");
+  // 버튼 중앙만 누르면 오른쪽 끝이 Pop에 가려져도 통과하므로 두 터치 영역을 대조한다.
+  for (const [width, height] of [[320, 640], [375, 812], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await expect(button("다음 행동 메모")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath(`pip-focus-${width}.png`), animations: "disabled" });
+    const pop = (await button("메뉴 열기").boundingBox())!;
+    const note = (await button("다음 행동 메모").boundingBox())!;
+    expect(note.x + note.width <= pop.x || note.y + note.height <= pop.y).toBe(true);
+  }
   await page.getByRole("button", { name: /집중 일시정지/ }).click();
   await expect(face).toHaveAttribute("data-expression", "idle");
   await page.getByRole("button", { name: /집중 재개/ }).click();
@@ -1973,4 +2014,149 @@ test("시간 설정에서 연타와 길게 누르기를 처리하고 동작 줄�
   await expect(button("휴식 10분")).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("desktop.png") });
   expect(errors).toEqual([]);
+});
+
+test("지금 뭐 하지 · 동의 전에는 조회하지 않고 추천에서 실제 할 일 집중을 한 번 시작한다", async ({ page }, info) => {
+  let log!: DailyLogPayload;
+  const today = await installFixture(page, { onReady: day => {
+    log = day;
+    day.todos[1].targetFocusMinutes = 30;
+    day.todos[2].targetFocusMinutes = 60;
+  } });
+  const calls: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", err => errors.push(err.name));
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON();
+    const send = (data: object) => route.fulfill({ json:{ data }});
+    if (query.includes("query DayloHistory")) {
+      calls.push("history");
+      return send({dayloHistory:[2,3].map(offset => ({
+        todoId:"past-" + offset, title:log.todos[0].content, dateKey:dateKey(new Date(Date.now()-offset*86400000)),
+        completedDateKey:dateKey(new Date(Date.now()-offset*86400000)), completedHour:10, focusMinutes:12, carryCount:0, done:true,
+      }))});
+    }
+    if (query.includes("query TodoResumeNote")) return send({todoResumeNote:null});
+    if (!query.includes("mutation StartTodo(")) return route.fallback();
+    calls.push(variables.input.todoId);
+    log.todos[0].startedAt = new Date().toISOString();
+    log.revision!++;
+    return send({ startTodo:log });
+  });
+  const button = (name:string) => page.getByRole("button", { name, exact:true });
+  await page.goto("/#/date-tasks?date=" + today);
+  await button("페이지 관리").click();
+  await button("지금 뭐 하지?").click();
+  await expect(page.getByText("소요 시간을 아직 알 수 없어요.")).toBeVisible();
+  expect(calls).toEqual([]);
+  await button("맞춤 제안 켜기").click();
+  await expect(page.getByText("이전 기록 기준 약 12분")).toBeVisible();
+  await button("5분").click();
+  await expect(page.getByText(/그 시간에 맞는 일이 없어요/)).toBeVisible();
+  await button("15분").click();
+  for (const width of [390,1440,320]) {
+    await page.setViewportSize({ width, height:width===390 ? 844 : width===320 ? 568 : 900 });
+    const panel = page.getByRole("dialog", { name:"지금 뭐 하지?" });
+    await expect(panel).toBeVisible();
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath("now-" + width + ".png"), animations:"disabled"});
+  }
+  await button("바로 집중하기").click();
+  await expect(button("떠오른 생각 남기기")).toBeVisible();
+  expect(calls).toEqual(["history","a1"]);
+  expect(errors).toEqual([]);
+});
+
+test("집중 중 저장과 다음 행동 메모가 타이머·완료 상태를 변경하지 않는다", async ({page},info) => {
+  const { daily, actions, button, today } = await installExecution(page);
+  let note = "", captured = 0;
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON();
+    const send = (data: object) => route.fulfill({ json:{ data }});
+    if (query.includes("query TodoResumeNote")) return send({todoResumeNote:note});
+    if (query.includes("mutation SaveTodoResumeNote")) {
+      expect(variables).toMatchObject({todoId:"a1",expectedText:"",dateKey:today});
+      note = variables.text;
+      daily.revision!++;
+      return send({saveTodoResumeNote:note});
+    }
+    if (query.includes("mutation CreateThought")) {
+      captured++;
+      return send({createThought:{...variables.input, id:"held",state:"saved",results:[],affectedDates:[]}});
+    }
+    if (query.includes("query ThoughtArchive")) return send({thoughtArchive:{items:[],nextCursor:null}});
+    if (query.includes("mutation ConvertThought")) throw new Error("unexpected AI conversion");
+    return route.fallback();
+  });
+  await button("읽던 책 마저 읽기 메뉴").click();
+  await button("집중 시작").click();
+  await button("떠오른 생각 남기기").click();
+  await page.getByRole("textbox",{ name:"떠오른 생각 남기기" }).fill("주말에 그림책 반납하기");
+  await button("원문만 저장").click();
+  await expect(button("읽던 책 마저 읽기 집중 일시정지")).toBeVisible();
+  expect(captured).toBe(1);
+  await button("읽던 책 마저 읽기 집중 일시정지").click();
+  await button("다음 행동 메모").click();
+  const input = page.getByRole("textbox",{name:"다음 행동 메모"});
+  await input.fill("3장부터 읽기");
+  await page.screenshot({path:info.outputPath("next-note.png"),animations:"disabled"});
+  await button("메모 저장").click();
+  await expect(page.getByText("3장부터 읽기")).toBeVisible();
+  await button("읽던 책 마저 읽기 집중 재개").click();
+  await button("읽던 책 마저 읽기 메뉴").click();
+  await button("집중 종료").click();
+  await button("집중 중 남긴 생각 1개 정리하기").click();
+  await expect(button("미정리")).toHaveAttribute("aria-pressed","true");
+  expect(actions).toEqual(["START","StartTodo","PauseTodo","ResumeTodo","StopTodoFocus"]);
+  expect(daily.todos[0].done).toBe(false);
+});
+
+test("주간 회고는 이월 기록과 근거가 있는 다음 행동을 제안하고 일정은 자동 등록하지 않는다", async ({page},info) => {
+  const today = await installFixture(page);
+  await page.route("**/graphql", async route => {
+    const {query} = route.request().postDataJSON();
+    if (query.includes("query ActivityDates")) return route.fulfill({json: {data:{activityDates:[today]}}});
+    if (query.includes("query RecapDates")) return route.fulfill({json: {data:{recapDates:[]}}});
+    if (!query.includes("query DayloHistory")) return route.fallback();
+    return route.fulfill({json:{data:{dayloHistory:[{
+      todoId:"a1",title:"읽던 책 마저 읽기",dateKey:today,done:false,focusMinutes:null,completedHour:null,carryCount:3,
+    }]}}});
+  });
+  await page.goto("/#/stats");
+  const button = (name:string) => page.getByRole("button",{name,exact:true});
+  await button("주간 회고").click();
+  await button("맞춤 제안 켜기").click();
+  await expect(page.getByText(/최근 8주 동안 3번/)).toBeVisible();
+  await page.screenshot({path:info.outputPath("week.png"),animations:"disabled"});
+  await button("이전 주").click();
+  await expect(button("해당 할 일 보기")).toHaveCount(0);
+  await button("다음 주").click();
+  await button("해당 할 일 보기").click();
+  await expect(button("읽던 책 마저 읽기 메뉴")).toBeVisible();
+});
+
+test("다음 행동 메모 · 다른 기기와 저장이 겹치면 초안을 남기고 덮어쓰지 않는다", async ({page}) => {
+  const today = await installFixture(page);
+  let stored = "3장 읽기", attempts = 0;
+  await page.route("**/graphql", async route => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes("query TodoResumeNote")) return route.fulfill({json:{data:{todoResumeNote:stored}}});
+    if (!query.includes("mutation SaveTodoResumeNote")) return route.fallback();
+    expect(variables).toMatchObject({todoId:"a1",dateKey:today,expectedText:"3장 읽기",text:"내 메모"});
+    attempts++;
+    stored = "먼저 저장한 메모";
+    return route.fulfill({json:{errors:[{message:"메모 충돌",extensions:{code:"RESUME_NOTE_CONFLICT"}}]}});
+  });
+  const button = (name:string) => page.getByRole("button",{name,exact:true});
+  await page.goto("/#/date-tasks?date=" + today);
+  await button("읽던 책 마저 읽기 메뉴").click();
+  await button("다음 행동 메모").click();
+  const field = page.getByRole("textbox", {name:"다음 행동 메모"});
+  await expect(field).toHaveValue("3장 읽기");
+  await field.fill("내 메모");
+  await button("메모 저장").click();
+  await expect(page.getByRole("alert")).toContainText("날짜나 메모가 바뀌었어요");
+  await expect(field).toHaveValue("내 메모");
+  await expect(button("메모 저장")).toBeDisabled();
+  expect(attempts).toBe(1);
 });

@@ -1,3 +1,4 @@
+import { withAiQuota } from "../../common/ai-quota.js";
 import type { FastifyInstance } from "fastify";
 import { getBearerToken, resolveUserIdFromSessionToken } from "../../common/auth/session.js";
 import { captureServerError, resolveErrorCode } from "../../common/observability/sentry.js";
@@ -64,6 +65,8 @@ async function requestHandwritingRecognition(imageDataUrl: string) {
 
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${env.OPENAI_API_KEY}`,
@@ -109,10 +112,9 @@ async function requestHandwritingRecognition(imageDataUrl: string) {
   });
 
   if (!response.ok) {
-    const detail = await response.text();
     throw createServiceError(
       "OPENAI_REQUEST_FAILED",
-      `OpenAI handwriting request failed: ${response.status} ${detail}`
+      `OpenAI handwriting request failed: ${response.status}`
     );
   }
 
@@ -140,7 +142,8 @@ async function requestHandwritingRecognition(imageDataUrl: string) {
 /** 로그인한 사용자의 손글씨 이미지를 할 일 제목 한 줄로 인식하며 이미지는 별도로 보관하지 않는다. */
 export async function registerHandwritingRecognitionRoute(app: FastifyInstance) {
   app.post("/api/handwriting/recognize", async (request, reply) => {
-    const route = request.url.split("?")[0] ?? request.url;
+    reply.header("Cache-Control", "no-store");
+    const route = request.routeOptions.url ?? "unmatched";
     let userId: string | null = null;
 
     try {
@@ -151,15 +154,21 @@ export async function registerHandwritingRecognitionRoute(app: FastifyInstance) 
           })
         : null;
 
-      if (!userId) {
+      if (!userId || !token) {
         return reply.code(401).send({ message: "로그인이 필요해요." });
       }
 
       const body = request.body as { imageDataUrl?: unknown } | undefined;
       const imageDataUrl = parseHandwritingImageDataUrl(body?.imageDataUrl);
-      const text = await requestHandwritingRecognition(imageDataUrl);
+      const text = await withAiQuota(userId, token, "handwriting", () => requestHandwritingRecognition(imageDataUrl));
       return reply.send({ text });
     } catch (error) {
+      if (error instanceof Error && error.message === "AI_LIMIT") {
+        return reply.code(429).send({ message: "AI 요청이 진행 중이거나 오늘 사용 한도에 도달했어요." });
+      }
+      if (error instanceof Error && error.message === "UNAUTHORIZED") {
+        return reply.code(401).send({ message: "다시 로그인해 주세요." });
+      }
       const code = (error as { code?: HandwritingServiceErrorCode })?.code;
 
       if (code === "INVALID_IMAGE") {
@@ -171,15 +180,13 @@ export async function registerHandwritingRecognitionRoute(app: FastifyInstance) 
       }
 
       const statusCode = code === "OPENAI_KEY_MISSING" ? 503 : code === "OPENAI_REQUEST_FAILED" ? 502 : 500;
-      request.log.error(error);
+      request.log.error({ errorCode: resolveErrorCode(error) }, "AI request failed");
       captureServerError(error, {
         requestId: request.id,
         method: request.method,
         route,
-        userId,
         statusCode,
         errorCode: resolveErrorCode(error),
-        requestInput: { hasImage: true },
       });
 
       if (code === "OPENAI_KEY_MISSING") {

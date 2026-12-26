@@ -10,6 +10,7 @@ export interface UpsertDailyLogInput {
 }
 
 export interface TodoItemRecord {
+  resumeNote?: string | null;
   suggestBreakdown?: boolean | null;
   subtasks?: TodoSubtask[];
   id: string;

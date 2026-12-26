@@ -86,6 +86,7 @@ echo "$APP_VARIANT $APP_PLATFORM $*" >> pod-attempts.txt
 if [ ! -f allow-pods ]; then exit 1; fi
 mkdir -p 'Pods/Target Support Files/Pods-dailo'
 touch 'Pods/Target Support Files/Pods-dailo/Pods-dailo.debug.xcconfig'
+printf '%s\\n' 'PODS:' '  - ExpoCrypto (15.0.8):' '  - ExpoSecureStore (15.0.8):' > Pods/Manifest.lock
 `, { mode: 0o755 });
       const previousPath = process.env.PATH;
       process.env.PATH = `${bin}:${previousPath}`;
@@ -98,6 +99,13 @@ touch 'Pods/Target Support Files/Pods-dailo/Pods-dailo.debug.xcconfig'
         syncIosProjectPods(root, "dailo", "prod");
         assert.equal(fs.existsSync(path.join(root, ".native-project-name-pods-pending")), false);
         assert.equal(read("pod-attempts.txt"), "prod ios install --no-repo-update\nprod ios install --no-repo-update\n");
+        // 프로젝트 이름과 xcconfig가 그대로여도 보안 모듈 중 하나가 빠지면 다시 설치한다.
+        for (const remaining of ["ExpoCrypto", "ExpoSecureStore"]) {
+          fs.writeFileSync(path.join(root, "Pods/Manifest.lock"), `PODS:\n  - ${remaining} (15.0.8):\n`);
+          syncIosProjectPods(root, "dailo", "prod");
+          syncIosProjectPods(root, "dailo", "prod");
+        }
+        assert.equal(read("pod-attempts.txt").trim().split("\n").length, 4);
       } finally { process.env.PATH = previousPath; }
     });
   });

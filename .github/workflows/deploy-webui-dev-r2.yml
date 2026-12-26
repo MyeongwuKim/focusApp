@@ -7,6 +7,7 @@ on:
     paths:
       - "apps/web-ui/**"
       - "scripts/next-webui-version.mjs"
+      - "scripts/create-webui-manifest.mjs"
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-webui-dev-r2.yml"
@@ -23,16 +24,13 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID_DEV }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY_DEV }}
-      AWS_DEFAULT_REGION: auto
-      R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME_DEV }}
       R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL_DEV }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -40,7 +38,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -51,6 +49,12 @@ jobs:
 
       - name: Resolve next version
         id: version
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID_DEV }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY_DEV }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME_DEV }}
         shell: bash
         run: |
           set -euo pipefail
@@ -67,6 +71,8 @@ jobs:
 
       - name: Package build artifacts
         id: package
+        env:
+          WEB_UI_SIGNING_PRIVATE_KEY: ${{ secrets.WEB_UI_SIGNING_PRIVATE_KEY_DEV }}
         shell: bash
         run: |
           set -euo pipefail
@@ -79,22 +85,8 @@ jobs:
           (cd apps/web-ui/dist && zip -qr "$ZIP_PATH" .)
 
           SHA256="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
-          CREATED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          BUNDLE_URL="${R2_PUBLIC_BASE_URL}/releases/${VERSION}/web-ui.zip"
-          ENTRY_URL="${R2_PUBLIC_BASE_URL}/releases/${VERSION}/index.html"
-
           MANIFEST_PATH="$RELEASE_DIR/manifest.json"
-          node - <<NODE
-          const fs = require("node:fs");
-          const manifest = {
-            version: "${VERSION}",
-            bundleUrl: "${BUNDLE_URL}",
-            entryUrl: "${ENTRY_URL}",
-            sha256: "${SHA256}",
-            createdAt: "${CREATED_AT}"
-          };
-          fs.writeFileSync("${MANIFEST_PATH}", JSON.stringify(manifest, null, 2));
-          NODE
+          node scripts/create-webui-manifest.mjs "$VERSION" "$SHA256" "$MANIFEST_PATH"
 
           echo "release_dir=$RELEASE_DIR" >> "$GITHUB_OUTPUT"
           echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
@@ -102,6 +94,12 @@ jobs:
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID_DEV }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY_DEV }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME_DEV }}
         shell: bash
         run: |
           set -euo pipefail
@@ -135,6 +133,11 @@ jobs:
 
       - name: Cleanup old R2 releases
         env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID_DEV }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY_DEV }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME_DEV }}
           WEBUI_RELEASES_TO_KEEP: 5
         run: node scripts/prune-r2-webui-releases.mjs
 

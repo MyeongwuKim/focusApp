@@ -4,6 +4,7 @@ import { Linking, Platform } from "react-native";
 import type { VersionBridgeHandlerDeps } from "../bridge/handlers/versionBridgeHandlers";
 import type { SendBridgeResult } from "../bridge/types";
 import { hasNativeHapticsCapability } from "../bridge/nativeHapticBridge";
+import { nativeCapture } from "../bridge/nativeCapture";
 import {
   readStoredWebUiReleaseSnapshot,
   type WebUiReleaseChannel,
@@ -63,6 +64,7 @@ export function createNativeVersionBridgeDeps(input: {
     ...input,
     capabilities: [
       "style-v1",
+      ...(nativeCapture ? ["capture-v1", "dictation-v1"] : []),
       ...(hasNativeHapticsCapability() ? ["haptics"] : []),
       ...(supportsNativeFlow() ? ["flow-live-activity"] : []),
     ],

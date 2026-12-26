@@ -10,6 +10,7 @@ function readSourceFile(fileName) {
 
 module.exports = function withFocusLiveActivity(config) {
   const sourceFiles = [
+    { fileName: "DayloCapture.swift", contents: readSourceFile("DayloCapture.swift") },
     { fileName: "FocusLiveActivityModule.swift", contents: readSourceFile("FocusLiveActivityModule.swift") },
     { fileName: "FocusLiveActivityModule.m", contents: readSourceFile("FocusLiveActivityModule.m") },
   ];

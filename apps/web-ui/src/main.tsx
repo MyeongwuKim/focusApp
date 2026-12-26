@@ -5,6 +5,7 @@ import "./index.css";
 import App from "./App.tsx";
 import { AppErrorFallback } from "./components/AppErrorFallback";
 import { queryClient } from "./queryClient";
+import { useAuthStore } from "./stores/useAuthStore";
 import { initWebSentry, Sentry } from "./sentry";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 
@@ -25,7 +26,7 @@ const root = createRoot(
     : undefined
 );
 
-root.render(
+const app = (
   <QueryClientProvider client={queryClient}>
     <Sentry.ErrorBoundary fallback={<AppErrorFallback />}>
       <HashRouter>
@@ -36,3 +37,13 @@ root.render(
     {import.meta.env.DEV && import.meta.env.VITE_QUERY_DEVTOOLS === "true" && <ReactQueryDevtools initialIsOpen={false} />}
   </QueryClientProvider>
 );
+
+// 네이티브 저장소 복원 중 로그인 화면을 열거나 기존 Live Activity의 자격을 해제하지 않는다.
+if (useAuthStore.persist.hasHydrated()) {
+  root.render(app);
+} else {
+  const unsubscribe = useAuthStore.persist.onFinishHydration(() => {
+    unsubscribe();
+    root.render(app);
+  });
+}

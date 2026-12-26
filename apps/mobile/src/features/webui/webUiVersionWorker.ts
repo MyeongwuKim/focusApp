@@ -1,5 +1,8 @@
 import * as FileSystem from "expo-file-system/legacy";
+import { CryptoDigestAlgorithm, digest } from "expo-crypto";
+import { toByteArray } from "base64-js";
 import JSZip from "jszip";
+import nacl from "tweetnacl";
 import type { EmbeddedWebUiFile } from "./embeddedWebUiBundle";
 
 const WEB_UI_ROOT_DIR = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ""}web-ui/`;
@@ -19,16 +22,20 @@ export type WebUiVersionProgress =
   | { phase: "verify" | "extract" }
   | "앱 시작중...";
 
+class WebUiVerificationError extends Error {}
+
 type WebUiManifest = {
   version: string;
   bundleUrl?: string;
   entryUrl?: string;
   sha256?: string;
+  signature?: string;
   createdAt?: string;
 };
 
 type StoredWebUiReleaseState = {
   version: string;
+  verifiedWith: string;
   channel?: WebUiReleaseChannel;
   updatedAt: string;
 };
@@ -70,12 +77,14 @@ export async function prepareWebUiBundleVersion(input: {
   input.onProgress?.("초기 번들 준비중...");
   await FileSystem.makeDirectoryAsync(WEB_UI_ROOT_DIR, { intermediates: true });
 
-  const manifestUrl = input.forceEmbeddedRefresh ? null : input.manifestUrl;
-  const shouldRefreshFromEmbedded =
-    input.forceEmbeddedRefresh || input.releaseChannel === "none" || !manifestUrl;
+  const publicKey = process.env.EXPO_PUBLIC_WEB_UI_SIGNING_PUBLIC_KEY?.trim() || "";
+  // 운영 앱에 검증 키가 없으면 이전 원격 캐시도 신뢰하지 않고 앱 내장본만 실행한다.
+  const embeddedOnly = input.forceEmbeddedRefresh || input.releaseChannel === "none" ||
+    (input.releaseChannel === "prod" && !publicKey);
+  const manifestUrl = embeddedOnly ? null : input.manifestUrl;
   const activeIndexUri = `${WEB_UI_ACTIVE_DIR}index.html`;
   const activeIndexInfo = await FileSystem.getInfoAsync(activeIndexUri);
-  if (!activeIndexInfo.exists || shouldRefreshFromEmbedded) {
+  if (!activeIndexInfo.exists || !manifestUrl) {
     await writeEmbeddedWebUiToDirectory(input.embeddedFiles, WEB_UI_ACTIVE_DIR);
   }
 
@@ -84,10 +93,16 @@ export async function prepareWebUiBundleVersion(input: {
     throw new Error(`WEB_UI_INDEX_MISSING:${activeIndexUri}`);
   }
 
-  let nextEntryUri = activeIndexUri;
+  let canReuseActive = false;
 
   try {
     if (manifestUrl) {
+      const origin = requireReleaseOrigin(manifestUrl);
+      const verifiedWith = JSON.stringify([origin, publicKey]);
+      const previousRelease = await readStoredWebUiReleaseState();
+      const currentVersion =
+        previousRelease?.channel === input.releaseChannel ? previousRelease.version : null;
+      canReuseActive = currentVersion !== null && previousRelease?.verifiedWith === verifiedWith;
       input.onProgress?.("버전 체크중...");
       const manifestResponse = await withTimeout(
         fetch(manifestUrl),
@@ -98,33 +113,32 @@ export async function prepareWebUiBundleVersion(input: {
       if (!manifestResponse.ok) {
         throw new Error(`WEB_UI_MANIFEST_HTTP_${manifestResponse.status}`);
       }
+      if (manifestResponse.url) requireReleaseOrigin(manifestResponse.url, origin);
 
       let manifest: WebUiManifest;
       try {
         manifest = (await manifestResponse.json()) as WebUiManifest;
       } catch {
-        throw new Error("WEB_UI_MANIFEST_PARSE_FAILED");
+        throw new WebUiVerificationError("WEB_UI_MANIFEST_PARSE_FAILED");
       }
 
       const remoteVersion =
-        typeof manifest.version === "string" ? manifest.version.trim() : "";
+        typeof manifest?.version === "string" ? manifest.version.trim() : "";
       if (!parseSemver(remoteVersion)) {
-        throw new Error("WEB_UI_MANIFEST_VERSION_INVALID");
+        throw new WebUiVerificationError("WEB_UI_MANIFEST_VERSION_INVALID");
       }
 
-      const remoteBundleUrl = resolveWebUiBundleUrl(manifest);
-      const previousRelease = await readStoredWebUiReleaseState();
-      // 같은 채널에서 실제 설치한 웹 버전이 없으면 첫 릴리스를 받는다.
-      const currentVersion =
-        previousRelease?.channel === input.releaseChannel ? previousRelease.version : null;
       const compared = currentVersion ? compareSemver(remoteVersion, currentVersion) : null;
-      if (compared === null || compared > 0) {
-        if (!remoteBundleUrl) {
-          throw new Error("WEB_UI_BUNDLE_URL_MISSING");
-        }
+      // 검증 도입 전 캐시와 서명 키 변경 후 캐시는 버전이 같아도 다시 검증한다.
+      if (compared === null || compared > 0 || (compared === 0 && !canReuseActive)) {
+        const { bundleUrl, sha256 } = validateManifest(manifest, origin, publicKey);
 
         input.onProgress?.("앱 번들 설치중...");
-        const zipArrayBuffer = await downloadWebUiZip(remoteBundleUrl, input.onProgress);
+        const zipArrayBuffer = await downloadWebUiZip(bundleUrl, origin, input.onProgress);
+        input.onProgress?.({ phase: "verify" });
+        const hash = await digest(CryptoDigestAlgorithm.SHA256, new Uint8Array(zipArrayBuffer));
+        const actual = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+        if (actual !== sha256.toLowerCase()) throw new WebUiVerificationError("WEB_UI_BUNDLE_HASH_MISMATCH");
         try {
           await extractWebUiZipToDirectory({
             zipArrayBuffer,
@@ -132,7 +146,7 @@ export async function prepareWebUiBundleVersion(input: {
             onProgress: input.onProgress,
           });
         } catch {
-          throw new Error("WEB_UI_BUNDLE_EXTRACT_FAILED");
+          throw new WebUiVerificationError("WEB_UI_BUNDLE_EXTRACT_FAILED");
         }
 
         await FileSystem.deleteAsync(WEB_UI_ACTIVE_DIR, { idempotent: true });
@@ -140,21 +154,20 @@ export async function prepareWebUiBundleVersion(input: {
           from: WEB_UI_STAGING_DIR,
           to: WEB_UI_ACTIVE_DIR,
         });
-        nextEntryUri = activeIndexUri;
 
         await writeStoredWebUiReleaseState({
           version: remoteVersion,
           channel: input.releaseChannel,
+          verifiedWith,
         });
 
         console.log("Upgraded web-ui release from R2:", {
           channel: input.releaseChannel,
           from: currentVersion,
           to: remoteVersion,
-          manifestUrl,
-          bundleUrl: remoteBundleUrl,
         });
       } else if (compared < 0) {
+        if (!canReuseActive) throw new WebUiVerificationError("WEB_UI_BUNDLE_VERIFICATION_REQUIRED");
         console.log("Skipped downgrade web-ui release:", {
           channel: input.releaseChannel,
           current: currentVersion,
@@ -163,8 +176,13 @@ export async function prepareWebUiBundleVersion(input: {
       }
     }
   } catch (error) {
-    console.log("Failed to load/update remote web-ui manifest:", error);
-    throw error;
+    if (!(error instanceof WebUiVerificationError)) throw error;
+    // 새 배포 검증에 실패하면 현재 키·채널로 검증한 기존본만 유지한다.
+    // 이전 정책의 캐시를 포함해 검증 이력을 신뢰할 수 없으면 앱 내장본으로 복원한다.
+    if (!canReuseActive && activeIndexInfo.exists) {
+      await writeEmbeddedWebUiToDirectory(input.embeddedFiles, WEB_UI_ACTIVE_DIR);
+    }
+    console.warn("Skipped unverified web-ui release:", error.message);
   } finally {
     await FileSystem.deleteAsync(WEB_UI_STAGING_DIR, { idempotent: true }).catch(
       () => undefined
@@ -174,7 +192,7 @@ export async function prepareWebUiBundleVersion(input: {
 
   return {
     localIndexUri: activeIndexUri,
-    entryUri: nextEntryUri,
+    entryUri: activeIndexUri,
   };
 }
 
@@ -199,8 +217,37 @@ function normalizeOptionalUrl(value: string | undefined) {
   return normalized.replace(/\/+$/, "");
 }
 
-function resolveWebUiBundleUrl(manifest: WebUiManifest) {
-  return normalizeOptionalUrl(manifest.bundleUrl);
+/** 최초 URL과 리디렉션된 최종 응답이 모두 같은 HTTPS 배포 출처인지 확인한다. */
+function requireReleaseOrigin(raw: string, expected?: string) {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new WebUiVerificationError("WEB_UI_MANIFEST_ORIGIN_INVALID");
+  }
+  if (url.protocol !== "https:" || url.username || url.password || (expected && url.origin !== expected)) {
+    throw new WebUiVerificationError("WEB_UI_MANIFEST_ORIGIN_INVALID");
+  }
+  return url.origin;
+}
+
+/** 배포 키가 설정된 앱에서는 버전·ZIP 주소·해시의 Ed25519 서명이 일치해야 다운로드한다. */
+function validateManifest(manifest: WebUiManifest, origin: string, publicKey: string) {
+  const { version, bundleUrl, sha256, signature } = manifest;
+  if (typeof bundleUrl !== "string" || !bundleUrl) throw new WebUiVerificationError("WEB_UI_BUNDLE_URL_MISSING");
+  requireReleaseOrigin(bundleUrl, origin);
+  if (typeof sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(sha256)) {
+    throw new WebUiVerificationError("WEB_UI_MANIFEST_HASH_INVALID");
+  }
+  if (publicKey) {
+    const message = new TextEncoder().encode(JSON.stringify([version, bundleUrl, sha256]));
+    if (!/^[A-Za-z0-9+/]{43}=$/.test(publicKey) ||
+        typeof signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(signature) ||
+        !nacl.sign.detached.verify(message, toByteArray(signature), toByteArray(publicKey))) {
+      throw new WebUiVerificationError("WEB_UI_MANIFEST_SIGNATURE_INVALID");
+    }
+  }
+  return { bundleUrl, sha256 };
 }
 
 function parseSemver(version: string) {
@@ -269,6 +316,7 @@ async function readStoredWebUiReleaseState() {
     return {
       version: parsed.version.trim(),
       channel,
+      verifiedWith: parsed.verifiedWith,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
     };
   } catch {
@@ -279,6 +327,7 @@ async function readStoredWebUiReleaseState() {
 async function writeStoredWebUiReleaseState(input: {
   version: string;
   channel: WebUiReleaseChannel;
+  verifiedWith: string;
 }) {
   try {
     await FileSystem.writeAsStringAsync(
@@ -287,6 +336,7 @@ async function writeStoredWebUiReleaseState(input: {
         {
           version: input.version,
           channel: input.channel,
+          verifiedWith: input.verifiedWith,
           updatedAt: new Date().toISOString(),
         } satisfies StoredWebUiReleaseState,
         null,
@@ -351,7 +401,7 @@ async function writeEmbeddedWebUiToDirectory(
 }
 
 /** React Native의 실제 수신 바이트만 전달하며 길이가 없는 응답은 백분율을 계산하지 않는다. */
-async function downloadWebUiZip(url: string, onProgress?: (event: WebUiVersionProgress) => void) {
+async function downloadWebUiZip(url: string, origin: string, onProgress?: (event: WebUiVersionProgress) => void) {
   const request = new XMLHttpRequest();
   const download = new Promise<ArrayBuffer>((resolve, reject) => {
     request.open("GET", url);
@@ -366,7 +416,12 @@ async function downloadWebUiZip(url: string, onProgress?: (event: WebUiVersionPr
         reject(new Error(`WEB_UI_BUNDLE_HTTP_${request.status}`));
         return;
       }
-      resolve(request.response);
+      try {
+        if (request.responseURL) requireReleaseOrigin(request.responseURL, origin);
+        resolve(request.response);
+      } catch (error) {
+        reject(error);
+      }
     };
     request.ontimeout = () => reject(new Error("WEB_UI_BUNDLE_FETCH_TIMEOUT"));
     request.onabort = request.onerror = () => reject(new Error("WEB_UI_BUNDLE_FETCH_FAILED"));
@@ -389,7 +444,6 @@ async function extractWebUiZipToDirectory(input: {
   onProgress?: (event: WebUiVersionProgress) => void;
 }) {
   // JSZip이 ZIP 구조를 읽은 뒤에 각 파일의 압축 해제와 저장을 시작한다.
-  input.onProgress?.({ phase: "verify" });
   await ensureCleanDirectory(input.directoryUri);
 
   const zip = await JSZip.loadAsync(input.zipArrayBuffer);

@@ -14,7 +14,9 @@ async function snapshot(tx: Prisma.TransactionClient, userId: string, dateKey: s
   const [log, thoughts, events, carries, ideas] = await Promise.all([
     tx.dailyLog.findUnique({ where: { userId_dateKey: { userId, dateKey } }, select: { todos: true, stoppedFocusSeconds: true, restAccumulatedSeconds: true } }),
     tx.thoughtRecord.findMany({
-      where: { userId, recordedDateKey: dateKey }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      // 빠른 저장과 집중 중 보관한 미정리 원문은 회고의 근거와 AI 입력 모두에서 제외한다.
+      where: { userId, recordedDateKey: dateKey, state: { in: ["committed", "no_tasks", "undone"] } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { sourceText: true },
     }),
     tx.pageCompletionEvent.findMany({ where: { userId, occurrenceDateKey: dateKey }, select: { pageId: true } }),

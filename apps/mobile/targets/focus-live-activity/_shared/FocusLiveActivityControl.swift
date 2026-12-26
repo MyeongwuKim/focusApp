@@ -715,6 +715,21 @@ private func cancelCompletedNotifications(dateKey: String, todoId: String, scope
 // 홈 제목 공개 여부는 잠금화면과 별개로 관리한다. 현재 표시 세대에만 완료와 갱신을 허용한다.
 enum DayloWidgetStore {
   static let kind = "DayloHomeWidget"
+  static let captureKind = "DayloQuickCapture"
+
+  /** 잠금화면에는 로그인 정보나 원문 없이 채널별 기록 화면 주소만 남긴다. */
+  static var captureURL: URL? {
+    let defaults = FocusLiveActivitySharedDefaults.read()
+    let isTest = FocusLiveActivitySharedDefaults.group?.hasSuffix(".t.focus-live-activity") == true
+    let scheme = defaults?.string(forKey: captureKind) ?? (isTest ? "mobile-test" : "mobile")
+    return URL(string: "\(scheme):///?focusPath=%2Fthinking-space")
+  }
+
+  static func configureCapture(scheme: String) {
+    guard let defaults = FocusLiveActivitySharedDefaults.read(), defaults.string(forKey: captureKind) != scheme else { return }
+    defaults.set(scheme, forKey: captureKind)
+    WidgetCenter.shared.reloadTimelines(ofKind: captureKind)
+  }
 
   private struct State: Codable, Equatable {
     let owner: String

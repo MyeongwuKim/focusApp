@@ -1,0 +1,40 @@
+.next-panel {
+  display:flex; flex-direction:column; gap:12px;
+  margin-bottom:var(--keyboard-inset,0px); max-height:min(85dvh,var(--sheet-limit,42rem));
+}
+.next-panel > * { flex-shrink:0; }
+.next-panel header, .next-week, .next-actions { display:flex; align-items:center; gap:12px; justify-content:space-between; }
+.next-panel header button { margin-right:-8px; }
+.next-panel h2 { font:var(--daylo-type-section); }
+.next-panel p { font:var(--daylo-type-label); color:var(--daylo-muted); text-wrap:pretty; word-break:keep-all; overflow-wrap:anywhere; }
+.next-panel [role=alert] { color:var(--daylo-error); }
+.next-week { font:var(--daylo-type-menu); font-variant-numeric:tabular-nums; }
+.next-panel button:disabled { opacity:.48; }
+.next-choices { display:flex; gap:6px; }
+.next-choices button {
+  min-height:44px; flex:1; font:var(--daylo-type-menu);
+  border:1px solid var(--daylo-stroke); border-radius:var(--style-button-radius);
+}
+.next-choices button[aria-pressed=true] {
+  background-color:var(--daylo-accent); color:var(--daylo-primary-ink); border-color:currentColor;
+}
+.next-result { display:grid; gap:6px; padding-block:12px; }
+.next-result h3 { font:var(--daylo-type-heading); overflow-wrap:anywhere; }
+.next-actions { gap:20px; }
+.next-actions .daylo-primary-button { flex:1; padding-inline:10px; }
+.next-consent { padding:16px 0 0; border-top:1px solid var(--daylo-stroke); }
+.next-consent p { font:var(--daylo-type-note); }
+.next-panel input {
+  border-bottom:1px solid var(--daylo-control); font:var(--daylo-type-editor);
+  padding:12px 2px; width:100%; min-width:0; background:transparent; color:inherit; caret-color:var(--daylo-primary-ink);
+}
+.next-panel input::placeholder { color:var(--daylo-muted); }
+.next-panel .next-actions { padding-bottom:3px; }
+.month-log .log-label:has(button) { align-items:center; margin-top:clamp(4px,1.5vh,12px); padding-bottom:2px; }
+.next-focus-tools { display:flex; flex-wrap:wrap; gap:0 18px; align-items:center; justify-content:center; border-top:1px solid var(--daylo-stroke); margin-inline:var(--style-pad); flex:none; }
+.next-focus-tools button { display:flex; align-items:center; gap:5px; }
+.next-focus-tools > p { font:var(--daylo-type-label); color:var(--daylo-muted); width:100%; overflow-wrap:anywhere; padding-top:8px; max-height:5em; overflow:auto; }
+@media (max-width:350px) {
+  .next-focus-tools { gap:0 10px; margin-inline:8px; }
+  .next-panel .next-actions { gap:10px; }
+}

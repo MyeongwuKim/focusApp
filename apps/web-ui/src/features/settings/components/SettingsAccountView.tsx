@@ -11,6 +11,7 @@ import { getUserFacingErrorMessage } from "../../../utils/errorMessage";
 export function SettingsAccountView() {
   const { goPage } = useAppNavigation();
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const user = useAuthStore(state => state.user);
 
   const handleDeleteAccount = async () => {
@@ -49,19 +50,25 @@ export function SettingsAccountView() {
     <>
       <section className="pref-group">
         {user?.email && <div className="pref-row">이메일<span className="pref-value">{user.email}</span></div>}
-        <button type="button" className="pref-row pref-action" disabled={isDeleting} onClick={async () => {
+        <button type="button" className="pref-row pref-action" disabled={isDeleting || isLoggingOut} onClick={async () => {
           const session = captureAuthSession();
           const accepted = await confirm({
             title: "로그아웃할까요?",
             buttons: [{ label: "취소", value: "cancel" }, { label: "로그아웃", value: "logout", tone: "primary" }],
           });
           if (accepted !== "logout" || !isCurrentAuthSession(session)) return;
-          await logout();
-          goPage("/login", { replace: true });
-        }}>로그아웃<FiChevronRight /></button>
+          setIsLoggingOut(true);
+          const result = await logout();
+          setIsLoggingOut(false);
+          if (result === "retry") {
+            toast.error("서버에서 로그아웃을 확인하지 못했어요. 연결을 확인하고 다시 시도해 주세요.");
+          } else if (result === "complete") {
+            goPage("/login", { replace: true });
+          }
+        }}>{isLoggingOut ? "로그아웃 중…" : "로그아웃"}<FiChevronRight /></button>
       </section>
       <section className="pref-group">
-        <button type="button" className="pref-row pref-danger" disabled={isDeleting} onClick={handleDeleteAccount}>
+        <button type="button" className="pref-row pref-danger" disabled={isDeleting || isLoggingOut} onClick={handleDeleteAccount}>
           {isDeleting ? "계정 및 데이터 삭제 중…" : "계정 및 데이터 삭제"}
           <FiChevronRight />
         </button>

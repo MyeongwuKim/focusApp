@@ -1,8 +1,11 @@
+import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import { prisma } from "../../common/prisma.js";
 import { captureServerError, resolveErrorCode } from "../../common/observability/sentry.js";
+import { getBearerToken } from "../../common/auth/session.js";
+import { verifySchedulerIdentity } from "../auth/native-identity.js";
 import { runNotificationBatch } from "./notification-batch.service.js";
 
 const requestSchema = z.object({
@@ -10,21 +13,27 @@ const requestSchema = z.object({
   force: z.boolean().optional(),
 });
 
-function isAuthorized(request: FastifyRequest) {
-  if (!env.BATCH_API_SECRET) {
-    return true;
-  }
+async function isAuthorized(request: FastifyRequest) {
+  // 내부 타이머는 HTTP 인증과 무관하다. 외부 실행은 비밀값이 설정된 경우에만 허용한다.
+  if (!env.BATCH_API_SECRET) return false;
 
   const provided = request.headers["x-batch-secret"];
-  if (!provided) {
+  if (typeof provided !== "string") return false;
+  const secret = Buffer.from(env.BATCH_API_SECRET);
+  const candidate = Buffer.from(provided);
+  if (candidate.length !== secret.length || !timingSafeEqual(candidate, secret)) return false;
+
+  // 기존 헤더 인증을 유지하되 OIDC 설정이 하나라도 있으면 두 검사를 모두 통과해야 한다.
+  const { BATCH_SCHEDULER_SUBJECT: subject, BATCH_SCHEDULER_AUDIENCE: audience } = env;
+  if (!subject && !audience) return true;
+  const token = getBearerToken(request);
+  if (!subject || !audience || !token) return false;
+  try {
+    await verifySchedulerIdentity(token, subject, audience);
+    return true;
+  } catch {
     return false;
   }
-
-  if (Array.isArray(provided)) {
-    return provided.includes(env.BATCH_API_SECRET);
-  }
-
-  return provided === env.BATCH_API_SECRET;
 }
 
 function replyUnauthorized(reply: FastifyReply) {
@@ -35,7 +44,7 @@ function replyUnauthorized(reply: FastifyReply) {
 
 export async function registerNotificationBatchRoute(app: FastifyInstance) {
   app.post("/api/notifications/batch/run", async (request, reply) => {
-    if (!isAuthorized(request)) {
+    if (!await isAuthorized(request)) {
       return replyUnauthorized(reply);
     }
 
@@ -55,17 +64,16 @@ export async function registerNotificationBatchRoute(app: FastifyInstance) {
         logger: request.log,
       });
 
-      return reply.send(result);
+      const { checkedUsers, eligibleUsers, sentCount, attemptedTokenCount, dryRun, force } = result;
+      return reply.send({ checkedUsers, eligibleUsers, sentCount, attemptedTokenCount, dryRun, force });
     } catch (error) {
-      request.log.error(error, "[notification-batch] run failed");
+      request.log.error("[notification-batch] run failed");
       captureServerError(error, {
         requestId: request.id,
         method: request.method,
-        route: request.url.split("?")[0] ?? request.url,
-        userId: null,
+        route: request.routeOptions.url ?? "unmatched",
         statusCode: 500,
         errorCode: resolveErrorCode(error),
-        requestInput: request.body,
       });
       return reply.code(500).send({
         message: "알림 배치 실행 중 오류가 발생했어요.",

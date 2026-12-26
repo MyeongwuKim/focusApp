@@ -18,6 +18,9 @@ import { useDateTodosRouteContext } from "../todo/date-todos/DateTodosRouteProvi
 import { shouldCompletePageTurn } from "../todo/date-todos/utils/pageTurnMotion";
 import type { TaskItem } from "../todo/types";
 import { BreakdownSheet } from "./BreakdownSheet";
+import { FiFileText, FiEdit3 } from "react-icons/fi";
+import { FocusTools } from "../next-action/FocusTools";
+import { SuggestNow } from "../next-action/SuggestNow";
 import { requestId } from "./requestId";
 import { PageManager } from "./PageManager";
 import { DayloPageComplete, DayloPageHeading, DayloPageIndicator } from "./DayloPageChrome";
@@ -182,7 +185,13 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     navigatePage(undo.targetPageId, undo.todoIds[0]);
   }
   const [managing, setManaging] = useState(false);
-  useEffect(() => { setManaging(false); }, [dateKey, isActive]);
+  const [suggesting, setSuggesting] = useState(false);
+  const [memoId, setMemoId] = useState<string | null>(null);
+  useEffect(() => {
+    setManaging(false);
+    setSuggesting(false);
+    setMemoId(null);
+  }, [dateKey, isActive]);
   const canManage = isActive && !execution.pending && query.isSuccess && !isItemsHydrating && !working && !checking && !editing && !managing;
   const flip = useDayloFlip({
     pageIds: pages.map(p => p.id), index, dateKey, active: isActive, onNavigate: navigatePage,
@@ -217,6 +226,7 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
   const activeFocus = items.find(item => item.status === "in_progress" || item.status === "paused");
   const activePaused = focusPreview && focusPreview.todoId === activeFocus?.id ? focusPreview.isPaused : activeFocus?.status === "paused";
   const occupied = Boolean(timer || activeFocus || otherDateActive || session.active === "rest");
+  const canSuggest = dateKey === today && !occupied && !flow && items.some(item => item.status === "todo");
   const currentId = onFlowPage && !flow.paused && !occupied ? flow.currentTodoId : null;
 
   // 현재 행이 바뀌면 실행 중인 페이지에서만 드러낸다. 다른 페이지 탐색과 이동 모션은 유지한다.
@@ -298,11 +308,15 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
         { label: "할 일 선택", value: "select", icon: <FiLayers /> },
         { label: "제목 수정", value: "edit", icon: <FiEdit2 /> },
         { label: "집중·알림 설정", value: "focus", icon: <FiClock /> },
+        ...(!todo?.done ? [{ label: "다음 행동 메모", value: "note", icon: <FiEdit3 /> }] : []),
+        { label: "원문 보기", value: "source", icon: <FiFileText /> },
         { label: "삭제", value: "delete", icon: <FiTrash2 />, tone: "danger" },
       ],
     });
     if (!isOriginalRoute(origin)) return;
-    if (choice === "breakdown") setBreakdownId(item.id);
+    if (choice === "source") goPage("/memo", { query: { todoId: item.id } });
+    else if (choice === "note") setMemoId(item.id);
+    else if (choice === "breakdown") setBreakdownId(item.id);
     else if (choice === "select") move.toggle(item.id);
     else if (choice === "edit") {
       setEditing(item.id);
@@ -443,6 +457,8 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
 
         </div>
         {!editing && visibleItems.length > 0 && completeCount === visibleItems.length && <DayloPageComplete />}
+        {!editing && !selecting && <FocusTools dateKey={dateKey}
+          activeId={activeFocus?.id} repeatId={memoId} closeRepeat={() => setMemoId(null)} />}
         {editing && (
           <form className="daylo-composer" onSubmit={submit}>
             <FiEdit2 aria-hidden="true" />
@@ -488,6 +504,16 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
         });
       }}
     />}
+    {suggesting && canSuggest && log && isActive && <SuggestNow today={today}
+      todos={log.todos.filter(todo => itemMap.get(todo.id)?.status === "todo")}
+      close={() => setSuggesting(false)}
+      start={id => {
+        const target = pages.find(p => p.todoIds.includes(id));
+        if (!target || itemMap.get(id)?.status !== "todo" || !isOriginalRoute(selectionRef.current)) return;
+        setSuggesting(false);
+        if (target.id !== pageId) navigatePage(target.id, id);
+        context.handleDateTaskAction(id, "start");
+      }} />}
     {managing && isActive && <PageManager
       pages={pages.map(p => ({ id: p.id, todos: p.todoIds.flatMap(id => {
         const item = itemMap.get(id);
@@ -509,6 +535,7 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       onCreate={() => { setManaging(false); void createPage(); }}
       onReorder={ids => void reorderPages(ids)}
       onDelete={pageId !== VIRTUAL_PAGE_ID ? deletePage : undefined}
+      onSuggest={canSuggest ? () => { setManaging(false); setSuggesting(true); } : undefined}
       onRest={session.active === null && dateKey === today ? () => { setManaging(false); void startRest(); } : undefined}
     />}
     {!selecting && undo && undo.dateKey === dateKey && undo.sourcePageId === pageId && undo.expectedRevision === log?.revision &&

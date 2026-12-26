@@ -40,7 +40,7 @@ export function DrawerMenu({ isOpen }: DrawerMenuProps) {
   const setAuthUser = useAuthStore((state) => state.setAuthUser);
   const hasToken = Boolean(token);
   const meQuery = useQuery({
-    queryKey: ["me", token],
+    queryKey: ["me"],
     queryFn: fetchMe,
     enabled: hasToken,
     staleTime: 1000 * 60 * 5,
@@ -171,7 +171,9 @@ export function DrawerMenu({ isOpen }: DrawerMenuProps) {
               variant="ghost"
               className="sketchbook-drawer__menu-button justify-start gap-2.5 text-error"
               onClick={async () => {
-                await logout();
+                const result = await logout();
+                if (result === "retry") toast.error("서버에서 로그아웃을 확인하지 못했어요. 연결을 확인하고 다시 시도해 주세요.");
+                if (result !== "complete") return;
                 closeMenu();
                 goPage("/login", { replace: true });
                 toast.positive("로그아웃 되었어요.", "로그아웃");

@@ -66,7 +66,9 @@ const envSchema = z.object({
     .transform(model => model ?? (process.env.NODE_ENV === "development" ? "gpt-6-luna" : undefined)),
   THOUGHT_DAILY_LIMIT: z.coerce.number().int().min(1).max(500).default(30),
   THOUGHT_RECORD_DAILY_LIMIT: z.coerce.number().int().min(1).max(1000).default(120),
-  BATCH_API_SECRET: z.string().min(1).optional(),
+  BATCH_API_SECRET: z.string().trim().min(1).optional(),
+  BATCH_SCHEDULER_SUBJECT: z.string().trim().regex(/^\d{10,32}$/).optional(),
+  BATCH_SCHEDULER_AUDIENCE: z.url({ protocol: /^https$/ }).optional(),
   NOTIFICATION_BATCH_ENABLED: z
     .enum(["true", "false"])
     .default("false")

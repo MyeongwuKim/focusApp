@@ -64,7 +64,7 @@ export function planThoughtDate(
 
 /** 하위 체크를 적용했거나 이미 편집·완료·집중 시작된 할 일을 취소로 조용히 삭제하지 않는다. */
 export function isUndoableTodo(todo: TodoItemRecord, ref: ThoughtResultRef) {
-  return !todo.subtasks?.length && todo.content === ref.title && todo.pageId === ref.pageId && !todo.done &&
+  return !todo.resumeNote && !todo.subtasks?.length && todo.content === ref.title && todo.pageId === ref.pageId && !todo.done &&
     !todo.startedAt && !todo.pausedAt && !todo.completedAt && !todo.actualFocusSeconds &&
     !todo.targetFocusMinutes && !todo.muteReminderDateKey && !todo.resumeCount && !todo.deviationSeconds &&
     scheduleKey(todo.scheduledStartAt) === ref.initialScheduledStartAt;

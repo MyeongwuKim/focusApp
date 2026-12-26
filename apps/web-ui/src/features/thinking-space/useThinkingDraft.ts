@@ -6,9 +6,9 @@ import { isPlanDate, isPlanChoice, exceedsDateLimit } from "./thoughtPlanning";
 import { reconcileThoughtQueries } from "../../queries/thought/queries";
 import { isThoughtSessionCurrent, newThoughtDraft, persistThoughtDraft, readThoughtSession, removeThoughtDraft, restoreThoughtDraft, thoughtDraftKey, type ThoughtDraft, type ThoughtSession } from "./thoughtDraft";
 
-type Phase = "idle" | "saving" | "processing" | "checking" | "cancelling" | "confirming" | "flow";
+type Phase = "idle" | "saving" | "storing" | "processing" | "checking" | "cancelling" | "confirming" | "flow";
 type Operation = { session: ThoughtSession; cancelRequested: boolean; recordId: string | null; cancelStarted: boolean };
-type Feedback = { message: string; error?: boolean } | null;
+type Feedback = { message: string; error?: boolean; openPending?: boolean; retryRead?: boolean } | null;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const NOTICES: Record<string, string> = {
@@ -42,24 +42,43 @@ function reviewChoices(record: ThoughtRecord | null, draft: ThoughtDraft, consen
   });
 }
 
+/** 직접 입력하고 날짜가 없는 항목만 일괄 배치하거나 되돌릴 수 있다. */
+function canAssignTogether(item: ThoughtRecord["results"][number]) {
+  return item.status === "proposed" && item.classification !== "inferred" &&
+    !item.historyDateKey && !isPlanDate(item.explicitDate);
+}
+
+/** 저장된 인덱스가 현재 검토의 선택과 여전히 일치하는지 확인한다. */
+function reviewBulk(record: ThoughtRecord | null, draft: ThoughtDraft, choices: (ThoughtChoice | null)[]) {
+  const bulk = draft.bulk;
+  if (!record || !Array.isArray(bulk?.indices) || !isPlanChoice(bulk.choice)) return;
+  const indices = choices.flatMap((choice, index) =>
+    choice === bulk.choice && canAssignTogether(record.results[index]) && bulk.indices.includes(index) ? [index] : []);
+  return indices.length ? { choice: bulk.choice, indices } : undefined;
+}
+
 /** 초안·서버 영수증과 시각 효과의 생명주기를 독립적으로 관리한다. */
 export function useThinkingDraft({
-  scope, dateKey, pageId, onCommitted,
+  scope, dateKey, pageId, archiveId, onCommitted,
 }: {
   scope: string; dateKey: string; pageId: string | null;
+  archiveId?: string | null;
   onCommitted: (record: ThoughtRecord, session: ThoughtSession, animate: boolean) => Promise<void>;
 }) {
-  const storageKey = thoughtDraftKey(scope);
+  const storageKey = thoughtDraftKey(scope, archiveId);
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => {
-    const restored = restoreThoughtDraft(storageKey, newThoughtDraft(dateKey, pageId));
+    // 보관한 글을 다시 열어도 홈에서 작성하던 초안과 검토 중인 선택을 덮어쓰지 않는다.
+    const initial = newThoughtDraft(dateKey, pageId);
+    const restored = restoreThoughtDraft(storageKey, archiveId ? { ...initial, recordId: archiveId } : initial);
     // 보내지 않은 글은 다시 연 페이지에 정리한다. 이미 전송한 요청은 원래 대상으로만 재시도한다.
-    return restored.mode || restored.recordId
+    return restored.mode || restored.recordId || archiveId
       ? restored
       : { ...restored, targetDateKey: dateKey, targetPageId: pageId };
   });
   const draftRef = useRef(draft);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [readAttempt, setReadAttempt] = useState(0);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [receipt, setRecord] = useState<ThoughtRecord | null>(null);
   const { consent } = useHistoryPreference();
@@ -156,6 +175,47 @@ export function useThinkingDraft({
     await applyRecord(op, current, true);
   }, [applyRecord, isActive, finish, reconcileDetached]);
 
+  /** 원문 저장만 요청한다. 화면을 닫거나 응답을 잃었을 때에도 변환을 자동 실행하지 않는다. */
+  const saveOnly = useCallback(async () => {
+    const session = readThoughtSession();
+    const current = draftRef.current;
+    if (!session || session.scope !== scope || operationRef.current || current.recordId ||
+        (current.mode && !current.saveOnly) || !current.sourceText.trim() || current.sourceText.length > 8000) return;
+    const op: Operation = { session, recordId: null, cancelRequested: false, cancelStarted: false };
+    operationRef.current = op;
+    updateDraft({ ...current, mode: "current", saveOnly: true });
+    setPhase("storing");
+    setFeedback(null);
+    try {
+      const saved = await createThought({
+        clientRecordId: current.clientRecordId, sourceText: current.sourceText, recordedDateKey: current.recordedDateKey,
+        timezone: current.timezone, targetDateKey: current.targetDateKey, targetPageId: current.targetPageId, mode: "current",
+      });
+      if (!isThoughtSessionCurrent(session)) return;
+      void queryClient.invalidateQueries({ queryKey: ["daylo-thought", scope] });
+      void queryClient.invalidateQueries({ queryKey: ["daylo-activity", scope] });
+      if (!isActive(op)) {
+        const pending = restoreThoughtDraft(storageKey, current);
+        if (pending.saveOnly && pending.clientRecordId === current.clientRecordId) removeThoughtDraft(storageKey);
+        return;
+      }
+      if (saved.state !== "saved") {
+        updateDraft({ ...current, recordId: saved.id, mode: "current", saveOnly: false });
+        await observe(op, saved);
+        return;
+      }
+      removeThoughtDraft(storageKey);
+      draftRef.current = newThoughtDraft(dateKey, pageId);
+      setDraft(draftRef.current);
+      setRecord(null);
+      setFeedback({ message: "미정리 생각에 원문을 저장했어요.", openPending: true });
+    } catch {
+      if (isActive(op)) setFeedback({ message: "저장을 확인하지 못했어요. 원문만 저장을 다시 눌러 주세요.", error: true });
+    } finally {
+      finish(op);
+    }
+  }, [scope, updateDraft, isActive, queryClient, observe, storageKey, dateKey, pageId, finish]);
+
   const cancelKnown = useCallback(async (op: Operation) => {
     if (!op.recordId || op.cancelStarted || !isActive(op)) return;
     op.cancelStarted = true;
@@ -184,7 +244,7 @@ export function useThinkingDraft({
       timezone: previous.timezone,
     } : previous;
     if (!session || session.scope !== scope || operationRef.current || !current.sourceText.trim()) return;
-    const next = { ...current, mode: current.mode ?? requestedMode };
+    const next = { ...current, mode: current.mode ?? requestedMode, saveOnly: false };
     updateDraft(next);
     const op: Operation = { session, cancelRequested: false, cancelStarted: false, recordId: next.recordId };
     operationRef.current = op;
@@ -224,11 +284,30 @@ export function useThinkingDraft({
   const selectChoice = (index: number, choice: ThoughtChoice) => {
     if (operationRef.current || readThoughtSession()?.scope !== scope || record?.results[index]?.status !== "proposed") return;
     const current = draftRef.current;
-    const choices = [...reviewChoices(record, current, consent)];
-    if (!isPlanChoice(choice)) return;
+    if (record.id !== current.recordId || consent !== historyConsent(scope) || !isPlanChoice(choice)) return;
+    const choices = reviewChoices(record, current, consent);
+    const previous = reviewBulk(record, current, choices);
+    // 같은 값으로 다시 골라도 이제는 사용자가 직접 선택한 항목이다.
+    const indices = previous?.indices.filter(i => i !== index);
+    const bulk = previous && indices?.length ? { choice: previous.choice, indices } : undefined;
     choices[index] = choice;
     setFeedback(null);
-    updateDraft({ ...current, choices, historyConsent: consent ?? undefined });
+    updateDraft({ ...current, choices, bulk, historyConsent: consent ?? undefined });
+  };
+
+  /** 미배치 구절만 함께 지정한다. null이면 마지막 일괄 선택 중 개별 수정하지 않은 구절만 비운다. */
+  const selectRemaining = (choice: ThoughtChoice | null) => {
+    if (operationRef.current || readThoughtSession()?.scope !== scope || record?.state !== "review" || consent !== historyConsent(scope)) return;
+    const current = draftRef.current;
+    if (record.id !== current.recordId || (choice !== null && choice !== "later" && !isPlanDate(choice))) return;
+    const choices = reviewChoices(record, current, consent);
+    const indices = choice === null
+      ? reviewBulk(record, current, choices)?.indices
+      : choices.flatMap((value, i) => value === null && canAssignTogether(record.results[i]) ? [i] : []);
+    if (!indices?.length) return;
+    for (const index of indices) choices[index] = choice;
+    setFeedback(null);
+    updateDraft({ ...current, choices, bulk: choice ? { choice, indices } : undefined, historyConsent: consent ?? undefined });
   };
 
   // 사용자가 확인한 영수증만 확정한다. 응답 유실 시 변환이나 확정을 반복하지 않고 상태를 조회한다.
@@ -257,7 +336,9 @@ export function useThinkingDraft({
       });
       // 수정할 때는 서버가 취소를 확인한 뒤에만 이전 요청과 별개인 초안을 만든다.
       if (revise && result.state === "cancelled" && isActive(op)) {
-        updateDraft({ ...newThoughtDraft(dateKey, pageId), sourceText: draftRef.current.sourceText });
+        // 삭제된 페이지를 다시 지정하면 같은 실패가 반복된다. 사용자가 수정하기를 고른 뒤 첫 장을 대상으로 바꾼다.
+        const target = record.errorCode === "THOUGHT_TARGET_CHANGED" ? null : pageId;
+        updateDraft({ ...newThoughtDraft(dateKey, target), sourceText: draftRef.current.sourceText });
         setRecord(null);
         void queryClient.invalidateQueries({ queryKey: ["daylo-thought", scope] });
         finish(op);
@@ -293,12 +374,30 @@ export function useThinkingDraft({
     setFeedback(null);
   }, [dateKey,pageId,updateDraft]);
 
+  /** 음성·공유 결과가 늦게 도착해도 현재 편집 중인 초안 끝에만 삽입한다. */
+  const appendText = useCallback((text: string) => {
+    const current = draftRef.current;
+    if (!mountedRef.current || readThoughtSession()?.scope !== scope || operationRef.current ||
+        current.mode || current.recordId || !text.trim()) return false;
+    const next = current.sourceText ? current.sourceText + "\n" + text : text;
+    if (next.length > 8000) return false;
+    edit(next);
+    return true;
+  }, [scope, edit]);
+
   const startNew = useCallback(() => {
     if (operationRef.current) return;
     const next = newThoughtDraft(dateKey, pageId);
     updateDraft(next);
     setRecord(null);setFeedback(null);
   }, [dateKey,pageId,updateDraft]);
+
+  /** 원문 조회가 실패했을 때는 AI 작업을 요청하지 않고 같은 기록만 다시 읽는다. */
+  const retryRead = () => {
+    if (!draftRef.current.recordId || operationRef.current || readThoughtSession()?.scope !== scope) return;
+    setFeedback(null);
+    setReadAttempt(value => value + 1);
+  };
 
   // 복구한 영수증은 재진입 시 조회만 한다. 사용자가 다시 누르기 전까지 AI를 새로 실행하지 않는다.
   useEffect(() => {
@@ -312,27 +411,34 @@ export function useThinkingDraft({
     void fetchThoughtStatus(initial.recordId, undefined, !!historyConsent(scope)).then(async result => {
       if (!isActive(op)) { await reconcileDetached(op,result,true); return; }
       if (op.cancelRequested) return;
+      // 보관함 진입 URL에는 ID만 둔다. 원문과 원래 대상 날짜는 인증된 조회 결과에서 복원한다.
+      if (archiveId && initial.recordId === archiveId && result.id === archiveId) {
+        updateDraft({ ...initial, sourceText: result.sourceText, clientRecordId: result.clientRecordId ?? initial.clientRecordId,
+          recordedDateKey: result.recordedDateKey, targetDateKey: result.targetDateKey,
+          targetPageId: result.targetPageId, mode: result.mode });
+      }
       if (result.state === "processing") {
         setPhase("processing");
         await observe(op, result);
       } else await applyRecord(op, result, false);
     }).catch(() => {
       if (!isActive(op) || op.cancelStarted) return;
-      setFeedback({ message: "이전 정리 상태를 확인하지 못했어요. 원문은 유지됩니다.", error: true });
+      setFeedback({ message: "이전 정리 상태를 확인하지 못했어요. 원문은 유지됩니다.", error: true, retryRead: !!archiveId });
       finish(op);
     });
     return () => { if(operationRef.current===op) operationRef.current = null; };
-  }, [scope, applyRecord, finish, isActive, observe, reconcileDetached]);
+  }, [scope, archiveId, readAttempt, updateDraft, applyRecord, finish, isActive, observe, reconcileDetached]);
 
   const choices = reviewChoices(record, draft, consent);
   // 다른 날짜의 할 일과 나중에 보관할 구절은 사라진 원래 페이지를 사용하지 않는다.
   const missingPage = record?.state === "review" && record.errorCode === "THOUGHT_TARGET_CHANGED" &&
     choices.some(choice => choice === record.targetDateKey);
-  const pageFeedback = missingPage
-    ? { message: "처음 선택한 페이지가 없어졌어요. 수정하기를 눌러 현재 페이지에서 다시 정리해 주세요.", error: true }
+  const pageFeedback: Feedback = missingPage
+    ? { message: "처음 선택한 페이지가 없어졌어요. 수정하기를 누르면 첫 페이지에 다시 정리할 수 있어요.", error: true }
     : null;
   return {
-    draft, record, choices, selectChoice, missingPage, phase, feedback: feedback ?? pageFeedback,
+    draft, record, choices, selectChoice, selectRemaining, bulk: reviewBulk(record, draft, choices),
+    saveOnly, appendText, retryRead, missingPage, phase, feedback: feedback ?? pageFeedback,
     isBusy: phase !== "idle", edit, submit, confirm: () => resolveReview(false), revise: () => resolveReview(true), cancel, startNew,
   };
 }

@@ -492,5 +492,6 @@ struct DayloLiveActivities: WidgetBundle {
     FocusLiveActivityWidget()
     FlowLiveActivityWidget()
     DayloHomeWidget()
+    DayloQuickCaptureWidget()
   }
 }

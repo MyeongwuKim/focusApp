@@ -1,3 +1,4 @@
+import { getBearerToken } from "../../common/auth/session.js";
 import { gql } from "graphql-tag";
 import { rethrowMappedGraphQLError } from "../../common/utils/graphql-error.js";
 import { requireUserId } from "../../common/utils/require-user-id.js";
@@ -33,6 +34,7 @@ export const pushDeviceTokenTypeDefs = gql`
 `;
 
 const errorMapping = {
+  UNAUTHORIZED: { code: "UNAUTHORIZED", message: "로그인이 필요해요." },
   PUSH_TOKEN_REQUIRED: { message: "푸쉬 토큰이 필요해요." },
   PUSH_TOKEN_INVALID: { message: "푸쉬 토큰 형식이 올바르지 않아요." },
 };
@@ -47,7 +49,7 @@ export const pushDeviceTokenResolvers = {
       try {
         const service = createPushDeviceTokenService(context);
         return await service.registerPushDeviceToken({
-          userId: getUserId(context),
+          ...getSessionOwner(context),
           pushToken: args.input.pushToken,
           platform: args.input.platform,
         });
@@ -63,7 +65,7 @@ export const pushDeviceTokenResolvers = {
       try {
         const service = createPushDeviceTokenService(context);
         return await service.deactivatePushDeviceToken({
-          userId: getUserId(context),
+          ...getSessionOwner(context),
           pushToken: args.input.pushToken,
         });
       } catch (error) {
@@ -83,6 +85,9 @@ function createPushDeviceTokenService(context: GraphQLContext) {
   return new PushDeviceTokenService(repository);
 }
 
-function getUserId(context: GraphQLContext) {
-  return requireUserId(context);
+function getSessionOwner(context: GraphQLContext) {
+  const userId = requireUserId(context);
+  const sessionToken = getBearerToken(context.request);
+  if (!sessionToken) throw new Error("UNAUTHORIZED");
+  return { userId, sessionToken };
 }

@@ -1,4 +1,4 @@
-import { TypedDocumentString } from "../graphql/generated";
+import { TypedDocumentString, type DayloSearchFilter } from "../graphql/generated";
 import { requestGraphql } from "./graphqlClient";
 
 export type ThoughtMode = "current" | "new";
@@ -93,11 +93,52 @@ export const undoThoughtConversion = (id: string, signal?: AbortSignal) => execu
 
 export type ThoughtArchivePage = { items: ThoughtRecord[]; nextCursor: string | null };
 /** 신규 생각 기록과 구 메모를 함께 페이지 단위로 조회한다. */
-export async function fetchThoughtArchive(cursor: string | null, signal?: AbortSignal, dateKey?: string) {
+export async function fetchThoughtArchive(cursor: string | null, signal?: AbortSignal, dateKey?: string, pendingOnly = false) {
   const document = new TypedDocumentString<{ thoughtArchive: ThoughtArchivePage }, { cursor: string | null; dateKey?: string }>(
-    `query ThoughtArchive($cursor: String, $dateKey: String) { thoughtArchive(limit: 30, cursor: $cursor, dateKey: $dateKey) { nextCursor items { ${RECORD_FIELDS} } } }`
+    `query ThoughtArchive($cursor: String, $dateKey: String) { thoughtArchive(limit: 30, cursor: $cursor, dateKey: $dateKey${pendingOnly ? ", pendingOnly: true" : ""}) { nextCursor items { ${RECORD_FIELDS} } } }`
   );
   return (await requestGraphql(document, { cursor, dateKey }, { signal })).thoughtArchive;
+}
+
+export type DayloSearchItem = {
+  kind: "thought" | "todo" | "later";
+  id: string;
+  dateKey: string;
+  text: string;
+  done: boolean | null;
+};
+type SearchPage = { items: DayloSearchItem[]; nextCursor: string | null };
+export type SearchConditions = {
+  filter?: DayloSearchFilter;
+  from?: string;
+  through?: string;
+};
+
+/** 검색어는 URL에 넣지 않고 GraphQL 요청 본문으로만 전달한다. */
+export async function fetchDayloSearch(text: string, cursor: string | null, signal: AbortSignal, conditions: SearchConditions) {
+  const document = new TypedDocumentString<{ dayloSearch: SearchPage }, SearchConditions & { text: string; cursor: string | null }>(
+    `query DayloSearch($text: String!, $cursor: String, $filter: DayloSearchFilter, $from: String, $through: String) {
+      dayloSearch(text: $text, cursor: $cursor, filter: $filter, from: $from, through: $through) {
+        items { kind id dateKey text done }
+        nextCursor
+      }
+    }`
+  );
+  return (await requestGraphql(document, { ...conditions, text, cursor }, { signal })).dayloSearch;
+}
+
+/** 할 일에서 출발한 경우 현재 할 일을 만든 원문만, 검색에서는 선택한 기록만 요청한다. */
+export async function fetchArchiveDetail(kind: "todo" | "thought", id: string, signal: AbortSignal) {
+  if (kind === "todo") {
+    const source = new TypedDocumentString<{ todoSource: ThoughtRecord | null }, { todoId: string }>(
+      `query TodoSource($todoId: ID!) { todoSource(todoId: $todoId) { ${RECORD_FIELDS} } }`
+    );
+    return (await requestGraphql(source, { todoId: id }, { signal })).todoSource;
+  }
+  const document = new TypedDocumentString<{ thoughtRecord: ThoughtRecord | null }, { id: string }>(
+    `query ThoughtRecord($id: ID!) { thoughtRecord(id: $id) { ${RECORD_FIELDS} } }`
+  );
+  return (await requestGraphql(document, { id }, { signal })).thoughtRecord;
 }
 
 /** 현재 할 일의 삭제·수정·완료 상태를 원문 기록과 별도로 확인한다. */

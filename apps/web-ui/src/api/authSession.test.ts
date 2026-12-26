@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logout } from "./authApi";
 import { useAuthStore } from "../stores/useAuthStore";
 import { confirm, actionSheet, useConfirmStore, useActionSheetStore } from "../stores";
 import { queryClient } from "../queryClient";
@@ -68,5 +69,31 @@ describe("로그인 세대 격리", () => {
       expect(expired).not.toHaveBeenCalled();
       expect(useAuthStore.getState().token).toBe("test-b");
     } finally { unsubscribe(); }
+  });
+});
+
+describe("로그아웃 확인", () => {
+  it("서버에 도달하지 못하면 재시도를 요청하고 폐기를 확인한 뒤 로컬 세션을 닫는다", async () => {
+    useAuthStore.getState().setAuthToken("fixture");
+    vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+    expect(await logout()).toBe("retry");
+    expect(useAuthStore.getState().token).toBe("fixture");
+    vi.stubGlobal("fetch", async () => Response.json({ ok: false }));
+    expect(await logout()).toBe("retry");
+    expect(useAuthStore.getState().token).toBe("fixture");
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
+    expect(await logout()).toBe("complete");
+    expect(useAuthStore.getState().token).toBeNull();
+  });
+
+  it("이전 계정의 로그아웃 응답으로 새 로그인 상태를 지우지 않는다", async () => {
+    useAuthStore.getState().setAuthToken("first");
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", () => new Promise<Response>(done => { resolve = done; }));
+    const pending = logout();
+    useAuthStore.getState().setAuthToken("second");
+    resolve(Response.json({ ok: true }));
+    expect(await pending).toBe("changed");
+    expect(useAuthStore.getState().token).toBe("second");
   });
 });

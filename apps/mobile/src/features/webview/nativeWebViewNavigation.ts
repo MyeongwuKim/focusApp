@@ -120,58 +120,17 @@ export function isMainFrameWebViewRequest(request: {
   return true;
 }
 
-function shouldKeepUrlInWebView(
-  rawUrl: string,
-  knownEntryUris: (string | null | undefined)[]
-) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (
-      parsed.protocol === "file:" ||
-      parsed.protocol === "about:" ||
-      parsed.protocol === "data:" ||
-      parsed.protocol === "blob:"
-    ) {
-      return true;
-    }
-
-    return knownEntryUris.some((entryUri) => {
-      if (!entryUri) {
-        return false;
-      }
-
-      try {
-        const entryUrl = new URL(entryUri);
-        return parsed.origin === entryUrl.origin && parsed.pathname === entryUrl.pathname;
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return true;
-  }
-}
-
-export function shouldOpenUrlOutsideWebView(
-  rawUrl: string,
-  knownEntryUris: (string | null | undefined)[]
-) {
-  if (shouldKeepUrlInWebView(rawUrl, knownEntryUris)) {
-    return false;
-  }
-
-  try {
-    return Boolean(new URL(rawUrl).protocol);
-  } catch {
-    return false;
-  }
+/** 앱의 엔트리 한 곳에서만 문서 이동을 허용한다. 외부 링크는 OS로 넘긴다. */
+export function webViewDestination(rawUrl: string, entry: string | null) {
+  if (entry && rawUrl.split("#", 1)[0] === entry.split("#", 1)[0]) return "entry";
+  return /^(https?:|mailto:|tel:|sms:)/i.test(rawUrl) ? "external" : "blocked";
 }
 
 export async function openUrlOutsideWebView(rawUrl: string) {
   try {
     await Linking.openURL(rawUrl);
-  } catch (error) {
-    console.log("Failed to open external WebView navigation:", rawUrl, error);
+  } catch {
+    console.log("Failed to open external WebView navigation");
   }
 }
 

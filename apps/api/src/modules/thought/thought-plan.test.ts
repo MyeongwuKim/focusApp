@@ -20,6 +20,7 @@ describe("planThoughtDate", () => {
     expect(plan.todos.map(row => row.suggestBreakdown)).toEqual([true, false]);
     const [parent] = plan.todos;
     expect(isUndoableTodo(parent, plan.results[0])).toBe(true);
+    expect(isUndoableTodo({ ...parent, resumeNote: "공항편 확인" }, plan.results[0])).toBe(false);
     expect(isUndoableTodo({ ...parent, subtasks: [
       { id: "step", title: "숙소 예약하기", done: false, completedAt: null },
     ] }, plan.results[0])).toBe(false);

@@ -31,7 +31,7 @@ model Account {
   @@index([userId, provider])
 }
 
-// Google 서명을 검증한 nonce의 해시만 보관한다. MongoDB _id로 여러 서버에서 중복 사용을 차단한다.
+// Google·Apple 인증의 재사용을 차단할 식별자 해시만 보관한다. MongoDB _id로 여러 서버에서 중복 사용을 차단한다.
 model OAuthNonce {
   id        String   @id @map("_id")
   expiresAt DateTime
@@ -288,6 +288,7 @@ type TodoSubtask {
 }
 
 type DailyTaskEntry {
+  resumeNote       String?
   suggestBreakdown Boolean?
   subtasks         TodoSubtask[]
   id                 String

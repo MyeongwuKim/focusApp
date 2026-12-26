@@ -6,6 +6,7 @@ import { registerAuthRoute } from "./auth.route.js";
 const db = vi.hoisted(() => ({
   account: { findUnique: vi.fn(), create: vi.fn() },
   user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+  pushDeviceToken: { updateMany: vi.fn() },
   session: { deleteMany: vi.fn(), create: vi.fn() },
   oAuthNonce: { create: vi.fn(), deleteMany: vi.fn() },
 }));
@@ -62,6 +63,8 @@ describe("네이티브 로그인", () => {
     const result = await login(identityToken, nonce);
     expect(result.statusCode).toBe(200);
     expect(result.json()).toMatchObject({ userId: "new-user", token: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const stored = db.session.create.mock.calls[0][0].data.token;
+    expect(stored).toBe("sha256:" + createHash("sha256").update(result.json().token).digest("hex"));
     expect(db.account.create).toHaveBeenCalledWith({ data: { provider: "google", providerUserId: "12345", userId: "new-user" } });
     expect(db.oAuthNonce.create).toHaveBeenCalledWith({ data: {
       id: createHash("sha256").update(nonce).digest("hex"), expiresAt: expect.any(Date),
@@ -112,6 +115,33 @@ describe("네이티브 로그인", () => {
     }
     expect(db.oAuthNonce.create).not.toHaveBeenCalled();
     expect(db.account.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("Apple nonce가 서로 다르거나 한쪽에만 있으면 거부하고 검증된 로그인도 한 번만 허용한다", async () => {
+    const nonce = "N".repeat(43);
+    const claims = { iss: "https://appleid.apple.com", aud: "test-apple" };
+    const apple = (identityToken: string, code?: string) => app.inject({
+      method: "POST", url: "/auth/apple/native", payload: { identityToken, nonce: code },
+    });
+    const token = signed({ ...claims, nonce });
+    expect((await apple(token)).statusCode).toBe(401);
+    expect((await apple(token, "A".repeat(43))).statusCode).toBe(401);
+    expect((await apple(signed(claims), nonce)).statusCode).toBe(401);
+    expect(db.oAuthNonce.create).not.toHaveBeenCalled();
+    expect((await apple(token, nonce)).statusCode).toBe(200);
+    db.oAuthNonce.create.mockRejectedValueOnce({ code: "P2002" });
+    expect((await apple(token, nonce)).statusCode).toBe(401);
+    expect(db.session.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("기존 Apple 앱의 nonce 없는 토큰도 중복해서 사용할 수 없다", async () => {
+    const payload = { identityToken: signed({ iss: "https://appleid.apple.com", aud: "test-apple" }) };
+    const submit = () => app.inject({ method: "POST", url: "/auth/apple/native", payload });
+    expect((await submit()).statusCode).toBe(200);
+    db.oAuthNonce.create.mockRejectedValueOnce({ code: "P2002" });
+    expect((await submit()).statusCode).toBe(401);
+    expect(db.oAuthNonce.create.mock.calls[1][0]).toEqual(db.oAuthNonce.create.mock.calls[0][0]);
+    expect(db.session.create).toHaveBeenCalledTimes(1);
   });
 
   it("Apple 네이티브 로그인은 유지하고 이전 웹·네이티브 로그인 경로는 닫는다", async () => {

@@ -27,7 +27,7 @@ function isExpectedClientInputError(error: unknown) {
   return message.includes("400") || message.includes("bad_user_input");
 }
 
-function captureFrontendError(error: unknown, context: { source: "query" | "mutation"; key: unknown }) {
+function captureFrontendError(error: unknown, source: "query" | "mutation") {
   if (!getSentryEnabled()) {
     return;
   }
@@ -39,11 +39,8 @@ function captureFrontendError(error: unknown, context: { source: "query" | "muta
   }
 
   Sentry.withScope((scope) => {
-    scope.setTag("error_source", context.source);
-    scope.setContext("react_query", {
-      source: context.source,
-      key: context.key,
-    });
+    // 쿼리 키에는 사용자 ID·검색어·기록 식별자가 포함되므로 작업 종류만 집계한다.
+    scope.setTag("error_source", source);
     Sentry.captureException(error);
   });
 }
@@ -52,7 +49,7 @@ export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error, query) => {
       const meta = (query.meta ?? {}) as GlobalErrorMeta;
-      captureFrontendError(error, { source: "query", key: query.queryKey });
+      captureFrontendError(error, "query");
       if (meta.skipGlobalErrorToast) {
         return;
       }
@@ -72,7 +69,7 @@ export const queryClient = new QueryClient({
   mutationCache: new MutationCache({
     onError: (error, _variables, _context, mutation) => {
       const meta = (mutation.meta ?? {}) as GlobalErrorMeta & { useGlobalErrorToast?: boolean };
-      captureFrontendError(error, { source: "mutation", key: mutation.options.mutationKey ?? "unknown" });
+      captureFrontendError(error, "mutation");
       if (!meta.useGlobalErrorToast || meta.skipGlobalErrorToast) {
         return;
       }

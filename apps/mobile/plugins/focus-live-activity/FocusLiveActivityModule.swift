@@ -152,19 +152,37 @@ private struct FocusLiveActivityInput {
 
 @objc(FocusLiveActivityModule)
 class FocusLiveActivityModule: RCTEventEmitter {
-  override func supportedEvents() -> [String]! { [FocusControlOperation.changed.rawValue] }
+  override func supportedEvents() -> [String]! { [FocusControlOperation.changed.rawValue, DayloCapture.ready.rawValue] }
 
   override func startObserving() {
     NotificationCenter.default.addObserver(self, selector: #selector(controlChanged),
                                            name: FocusControlOperation.changed, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(captureReady),
+                                           name: DayloCapture.ready, object: nil)
   }
 
   override func stopObserving() {
     NotificationCenter.default.removeObserver(self, name: FocusControlOperation.changed, object: nil)
+    NotificationCenter.default.removeObserver(self, name: DayloCapture.ready, object: nil)
   }
 
   @objc private func controlChanged(_ notification: Notification) {
     sendEvent(withName: FocusControlOperation.changed.rawValue, body: nil)
+  }
+
+  @objc private func captureReady(_ notification: Notification) {
+    sendEvent(withName: DayloCapture.ready.rawValue, body: nil)
+  }
+
+  // 음성 권한과 마이크 시작·취소를 동일한 메인 큐에서 실행한다.
+  @objc func capture(
+    _ payload: NSDictionary,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.main.async {
+      DayloCapture.handle(payload) { result in resolve(result) }
+    }
   }
 
   @objc
@@ -198,10 +216,17 @@ class FocusLiveActivityModule: RCTEventEmitter {
     let token = FocusLiveActivityModule.readString(payload["token"])
     let apiOrigin = FocusLiveActivityModule.readString(payload["apiOrigin"])
     let ownerId = Self.readString(payload["ownerId"])
+    let captureStore = DayloCaptureStore.shared
+    captureStore?.suspend()
     let configured = FocusLiveActivityCredentials.update(
       loggedIn: loggedIn, token: token, apiOrigin: apiOrigin, ownerId: ownerId.isEmpty ? nil : ownerId
     )
     let nextScope = loggedIn ? FocusLiveActivityCredentials.configuredScope : nil
+    let captureScope = captureStore?.configure(
+      loggedIn: loggedIn, verifiedScope: configured && !ownerId.isEmpty ? nextScope : nil
+    )
+    DayloWidgetStore.configureCapture(scheme: FocusLiveActivityInput.resolvePrimaryAppScheme())
+    DispatchQueue.main.async { DayloDictation.shared.clear(except: captureScope) }
     FocusLiveActivityControlEvents.clear(except: nextScope)
     DayloWidgetStore.clear(except: ownerId.isEmpty ? nil : nextScope)
     if #available(iOS 16.1, *) {
@@ -211,11 +236,11 @@ class FocusLiveActivityModule: RCTEventEmitter {
       Task {
         for activity in focus { await Self.endActivity(activity, state: activity.contentState) }
         for activity in flows { await Self.endFlow(activity) }
-        resolve(["configured": configured && (!loggedIn || nextScope != nil)])
+        resolve(["configured": configured && (!loggedIn || nextScope != nil), "captureConfigured": captureScope != nil])
       }
       return
     }
-    resolve(["configured": configured])
+    resolve(["configured": configured, "captureConfigured": captureScope != nil])
   }
 
   // 확장 번들에는 앱 스킴이 없으므로 검증된 앱에서만 복귀 스킴을 설정한다.

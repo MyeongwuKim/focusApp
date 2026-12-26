@@ -59,3 +59,25 @@ test("a queued result dispatches only inside its original document", () => {
   runInNewContext(queued, original);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [result]);
 });
+
+test("초기 세션 조회는 동일한 문서 로드 후 한 번만 실행하고 문서 교체 시 결과를 버린다", () => {
+  const {guard, scripts} = setup();
+  guard.invalidate();
+  const calls = [];
+  const dispatch = url => guard.dispatch(url, entry, send => calls.push(send));
+  dispatch(entry);
+  guard.invalidate();
+  dispatch("file:///other/index.html");
+  dispatch(entry + "#/calendar");
+  assert.equal(calls.length, 0);
+  guard.loaded(entry, entry);
+  assert.equal(calls.length, 1);
+  guard.loaded(entry + "#/other", entry);
+  assert.equal(calls.length, 1);
+  dispatch("https://other.invalid/");
+  assert.equal(calls.length, 1);
+  const count = scripts.length;
+  guard.invalidate();
+  calls[0]({type:"REST_LOCATION_COORDINATES_RESULT",payload:{ok:true}});
+  assert.equal(scripts.length,count);
+});

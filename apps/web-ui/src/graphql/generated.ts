@@ -160,11 +160,6 @@ export type CreateTodoPageInput = {
   dateKey: Scalars['String']['input'];
 };
 
-export type CreateUserInput = {
-  email: Scalars['String']['input'];
-  name?: InputMaybe<Scalars['String']['input']>;
-};
-
 export type DailyLog = {
   __typename?: 'DailyLog';
   createdAt: Scalars['String']['output'];
@@ -209,6 +204,40 @@ export type DailyRecap = {
   stale: Scalars['Boolean']['output'];
   suggestions: Array<PlanSuggestion>;
   summary: Scalars['String']['output'];
+};
+
+export type DayloHistoryEntry = {
+  __typename?: 'DayloHistoryEntry';
+  carryCount: Scalars['Int']['output'];
+  completedDateKey?: Maybe<Scalars['String']['output']>;
+  completedHour?: Maybe<Scalars['Int']['output']>;
+  dateKey: Scalars['String']['output'];
+  done: Scalars['Boolean']['output'];
+  focusMinutes?: Maybe<Scalars['Int']['output']>;
+  title: Scalars['String']['output'];
+  todoId: Scalars['ID']['output'];
+};
+
+export type DayloSearchFilter =
+  | 'DONE'
+  | 'LATER'
+  | 'OPEN'
+  | 'THOUGHT'
+  | 'TODO';
+
+export type DayloSearchItem = {
+  __typename?: 'DayloSearchItem';
+  dateKey: Scalars['String']['output'];
+  done?: Maybe<Scalars['Boolean']['output']>;
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  text: Scalars['String']['output'];
+};
+
+export type DayloSearchPage = {
+  __typename?: 'DayloSearchPage';
+  items: Array<DayloSearchItem>;
+  nextCursor?: Maybe<Scalars['String']['output']>;
 };
 
 export type DeactivatePushDeviceTokenInput = {
@@ -319,7 +348,6 @@ export type Mutation = {
   createTaskCollection: TaskCollection;
   createThought: ThoughtRecord;
   createTodoPage: DailyLog;
-  createUser: User;
   deactivatePushDeviceToken: Scalars['Boolean']['output'];
   deleteRoutineTemplate: Scalars['Boolean']['output'];
   deleteTask: Scalars['Boolean']['output'];
@@ -344,6 +372,7 @@ export type Mutation = {
   resetTodo: DailyLog;
   resolveLater: LaterResolution;
   resumeTodo: DailyLog;
+  saveTodoResumeNote: Scalars['String']['output'];
   setTaskFavorite: Task;
   setTodoSubtaskDone: DailyLog;
   startFlow: FlowSession;
@@ -456,11 +485,6 @@ export type MutationCreateThoughtArgs = {
 
 export type MutationCreateTodoPageArgs = {
   input: CreateTodoPageInput;
-};
-
-
-export type MutationCreateUserArgs = {
-  input: CreateUserInput;
 };
 
 
@@ -586,6 +610,14 @@ export type MutationResolveLaterArgs = {
 
 export type MutationResumeTodoArgs = {
   input: TodoActionInput;
+};
+
+
+export type MutationSaveTodoResumeNoteArgs = {
+  dateKey: Scalars['String']['input'];
+  expectedText: Scalars['String']['input'];
+  text: Scalars['String']['input'];
+  todoId: Scalars['ID']['input'];
 };
 
 
@@ -752,7 +784,9 @@ export type Query = {
   dailyLogsByMonth: Array<DailyLog>;
   dailyLogsWithMemo: DailyLogMemoConnection;
   dailyRecap?: Maybe<DailyRecap>;
+  dayloHistory: Array<DayloHistoryEntry>;
   dayloRenewalEnabled: Scalars['Boolean']['output'];
+  dayloSearch: DayloSearchPage;
   laterThoughts: LaterPage;
   linkedThoughtTodos: Array<ThoughtLinkedTodo>;
   me?: Maybe<User>;
@@ -767,6 +801,8 @@ export type Query = {
   thoughtConversionStatus: ThoughtRecord;
   thoughtRecord: ThoughtRecord;
   todoCarries: Array<TodoCarry>;
+  todoResumeNote?: Maybe<Scalars['String']['output']>;
+  todoSource?: Maybe<ThoughtRecord>;
 };
 
 
@@ -805,6 +841,21 @@ export type QueryDailyRecapArgs = {
 };
 
 
+export type QueryDayloHistoryArgs = {
+  through: Scalars['String']['input'];
+  timezone: Scalars['String']['input'];
+};
+
+
+export type QueryDayloSearchArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  filter?: InputMaybe<DayloSearchFilter>;
+  from?: InputMaybe<Scalars['String']['input']>;
+  text: Scalars['String']['input'];
+  through?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type QueryLaterThoughtsArgs = {
   cursor?: InputMaybe<Scalars['String']['input']>;
 };
@@ -836,6 +887,7 @@ export type QueryThoughtArchiveArgs = {
   cursor?: InputMaybe<Scalars['String']['input']>;
   dateKey?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  pendingOnly?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -851,6 +903,16 @@ export type QueryThoughtRecordArgs = {
 
 export type QueryTodoCarriesArgs = {
   dateKey: Scalars['String']['input'];
+};
+
+
+export type QueryTodoResumeNoteArgs = {
+  todoId: Scalars['ID']['input'];
+};
+
+
+export type QueryTodoSourceArgs = {
+  todoId: Scalars['ID']['input'];
 };
 
 export type RecordTaskSuggestionUsageInput = {
@@ -1186,6 +1248,31 @@ export type User = {
   name?: Maybe<Scalars['String']['output']>;
   updatedAt: Scalars['String']['output'];
 };
+
+export type DayloHistoryQueryVariables = Exact<{
+  through: Scalars['String']['input'];
+  timezone: Scalars['String']['input'];
+}>;
+
+
+export type DayloHistoryQuery = { __typename?: 'Query', dayloHistory: Array<{ __typename?: 'DayloHistoryEntry', todoId: string, title: string, dateKey: string, done: boolean, focusMinutes?: number | null, completedHour?: number | null, completedDateKey?: string | null, carryCount: number }> };
+
+export type TodoResumeNoteQueryVariables = Exact<{
+  todoId: Scalars['ID']['input'];
+}>;
+
+
+export type TodoResumeNoteQuery = { __typename?: 'Query', todoResumeNote?: string | null };
+
+export type SaveTodoResumeNoteMutationVariables = Exact<{
+  todoId: Scalars['ID']['input'];
+  text: Scalars['String']['input'];
+  expectedText: Scalars['String']['input'];
+  dateKey: Scalars['String']['input'];
+}>;
+
+
+export type SaveTodoResumeNoteMutation = { __typename?: 'Mutation', saveTodoResumeNote: string };
 
 export type RecapDatesQueryVariables = Exact<{
   monthKey: Scalars['String']['input'];
@@ -1798,6 +1885,35 @@ export const RoutineTemplateWeekdayAssignmentFieldsFragmentDoc = new TypedDocume
   createdAt
   updatedAt
 }`, {"fragmentName":"RoutineTemplateWeekdayAssignmentFields"}) as unknown as TypedDocumentString<RoutineTemplateWeekdayAssignmentFieldsFragment, unknown>;
+export const DayloHistoryDocument = new TypedDocumentString(`
+    query DayloHistory($through: String!, $timezone: String!) {
+  dayloHistory(through: $through, timezone: $timezone) {
+    todoId
+    title
+    dateKey
+    done
+    focusMinutes
+    completedHour
+    completedDateKey
+    carryCount
+  }
+}
+    `) as unknown as TypedDocumentString<DayloHistoryQuery, DayloHistoryQueryVariables>;
+export const TodoResumeNoteDocument = new TypedDocumentString(`
+    query TodoResumeNote($todoId: ID!) {
+  todoResumeNote(todoId: $todoId)
+}
+    `) as unknown as TypedDocumentString<TodoResumeNoteQuery, TodoResumeNoteQueryVariables>;
+export const SaveTodoResumeNoteDocument = new TypedDocumentString(`
+    mutation SaveTodoResumeNote($todoId: ID!, $text: String!, $expectedText: String!, $dateKey: String!) {
+  saveTodoResumeNote(
+    todoId: $todoId
+    text: $text
+    expectedText: $expectedText
+    dateKey: $dateKey
+  )
+}
+    `) as unknown as TypedDocumentString<SaveTodoResumeNoteMutation, SaveTodoResumeNoteMutationVariables>;
 export const RecapDatesDocument = new TypedDocumentString(`
     query RecapDates($monthKey: String!) {
   recapDates(monthKey: $monthKey)

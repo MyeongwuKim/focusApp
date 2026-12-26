@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useHistoryPreference } from "../features/thinking-space/historyPreference";
 import { ActivityPrivacy } from "../features/settings/components/ActivityPrivacy";
+import { InsightsConsent } from "../features/next-action/InsightsConsent";
 import { useQuery } from "@tanstack/react-query";
 import { FiChevronRight } from "react-icons/fi";
 import { useLocation } from "react-router-dom";
@@ -90,12 +91,13 @@ function PrivacyInfo() {
   return <>
     <ActivityPrivacy />
     <HistoryPrivacy />
+    <InsightsConsent setting />
     <h2 className="pref-label">OpenAI에 보내는 정보</h2>
     <section className="pref-group">
       <div className="pref-block">Thinking Space<p>정리를 요청한 입력 원문</p></div>
       <div className="pref-block">AI로 나누기<p>선택한 할 일의 제목만 보내요.</p></div>
       <div className="pref-block">Replay AI 대본<p>동의하고 만들 때만 완료·집중 요약 통계와 연출 정보를 보내요. 할 일 제목과 메모는 제외해요. Daylo 서버는 생성된 대본을 최대 24시간 재사용해요.</p></div>
-      <div className="pref-block">하루 회고<p>선택한 날짜의 생각 원문, 할 일과 완료 상태, 집중 시간, 완료한 페이지 수와 이월 건수, 이전 30일 동안 하고 싶다고 쓴 문구 일부</p></div>
+      <div className="pref-block">하루 회고<p>정리한 생각 원문, 할 일과 완료 상태, 집중 시간, 완료한 페이지 수와 이월 건수, 이전 30일 동안 하고 싶다고 쓴 문구 일부를 보내요. 미정리 생각과 다음 행동 메모는 제외해요.</p></div>
     </section>
     <h2 className="pref-label">기록 관리</h2>
     <section className="pref-group">

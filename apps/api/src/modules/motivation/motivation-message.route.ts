@@ -1,3 +1,4 @@
+import { withAiQuota } from "../../common/ai-quota.js";
 import type { FastifyInstance } from "fastify";
 import { getBearerToken, resolveUserIdFromSessionToken } from "../../common/auth/session.js";
 import { captureServerError, resolveErrorCode } from "../../common/observability/sentry.js";
@@ -302,12 +303,15 @@ async function requestMotivationMessage(context: MotivationContext) {
 
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${env.OPENAI_API_KEY}`,
     },
     body: JSON.stringify({
       model: env.OPENAI_MODEL,
+      store: false,
       input: buildPrompt(context),
       temperature: 0.4,
       max_output_tokens: 120,
@@ -315,8 +319,7 @@ async function requestMotivationMessage(context: MotivationContext) {
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    const error = new Error(`OpenAI request failed: ${response.status} ${detail}`);
+    const error = new Error(`OpenAI request failed: ${response.status}`);
     (error as Error & { code?: ServiceErrorCode }).code = "OPENAI_REQUEST_FAILED";
     throw error;
   }
@@ -350,7 +353,8 @@ async function requestMotivationMessage(context: MotivationContext) {
 
 export async function registerMotivationMessageRoute(app: FastifyInstance) {
   app.get("/api/motivation/message", async (request, reply) => {
-    const route = request.url.split("?")[0] ?? request.url;
+    reply.header("Cache-Control", "no-store");
+    const route = request.routeOptions.url ?? "unmatched";
 
     try {
       const token = getBearerToken(request);
@@ -360,7 +364,7 @@ export async function registerMotivationMessageRoute(app: FastifyInstance) {
           })
         : null;
 
-      if (!userId) {
+      if (!userId || !token) {
         return reply.code(401).send({
           message: "로그인이 필요해요.",
         });
@@ -373,13 +377,19 @@ export async function registerMotivationMessageRoute(app: FastifyInstance) {
         dateKey: requestedDateKey ?? getZonedNow(now, DEFAULT_TIMEZONE).dateKey,
         now,
       });
-      const message = await requestMotivationMessage(context);
+      const message = await withAiQuota(userId, token, "motivation", () => requestMotivationMessage(context));
       return reply.send({
         message,
         ttlSeconds: 60,
       });
     } catch (error) {
-      request.log.error(error);
+      if (error instanceof Error && error.message === "AI_LIMIT") {
+        return reply.code(429).send({ message: "AI 요청이 진행 중이거나 오늘 사용 한도에 도달했어요." });
+      }
+      if (error instanceof Error && error.message === "UNAUTHORIZED") {
+        return reply.code(401).send({ message: "다시 로그인해 주세요." });
+      }
+      request.log.error({ errorCode: resolveErrorCode(error) }, "AI request failed");
       const code = (error as { code?: ServiceErrorCode })?.code;
 
       if (code === "OPENAI_KEY_MISSING") {
@@ -387,10 +397,8 @@ export async function registerMotivationMessageRoute(app: FastifyInstance) {
           requestId: request.id,
           method: request.method,
           route,
-          userId: null,
           statusCode: 503,
           errorCode: resolveErrorCode(error),
-          requestInput: null,
         });
         return reply.code(503).send({
           message: "서버 OpenAI API 키가 설정되지 않았어요.",
@@ -402,10 +410,8 @@ export async function registerMotivationMessageRoute(app: FastifyInstance) {
           requestId: request.id,
           method: request.method,
           route,
-          userId: null,
           statusCode: 502,
           errorCode: resolveErrorCode(error),
-          requestInput: null,
         });
         return reply.code(502).send({
           message: "동기부여 멘트 생성 요청에 실패했어요.",
@@ -417,10 +423,8 @@ export async function registerMotivationMessageRoute(app: FastifyInstance) {
           requestId: request.id,
           method: request.method,
           route,
-          userId: null,
           statusCode: 502,
           errorCode: resolveErrorCode(error),
-          requestInput: null,
         });
         return reply.code(502).send({
           message: "동기부여 멘트 응답이 비어 있어요.",
@@ -431,10 +435,8 @@ export async function registerMotivationMessageRoute(app: FastifyInstance) {
         requestId: request.id,
         method: request.method,
         route,
-        userId: null,
         statusCode: 500,
         errorCode: resolveErrorCode(error),
-        requestInput: null,
       });
       return reply.code(500).send({
         message: "동기부여 멘트 생성 중 오류가 발생했어요.",

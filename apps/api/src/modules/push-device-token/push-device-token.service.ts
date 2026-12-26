@@ -2,12 +2,14 @@ import { PushDeviceTokenRepository } from "./push-device-token.repository.js";
 
 interface RegisterPushDeviceTokenInput {
   userId: string;
+  sessionToken: string;
   pushToken: string;
   platform: string;
 }
 
 interface DeactivatePushDeviceTokenInput {
   userId: string;
+  sessionToken: string;
   pushToken: string;
 }
 
@@ -26,15 +28,7 @@ export class PushDeviceTokenService {
 
     const platform = normalizePlatform(input.platform);
 
-    return this.repository
-      .deactivateOtherTokensByUserId(input.userId, pushToken)
-      .then(() =>
-        this.repository.registerToken({
-          userId: input.userId,
-          pushToken,
-          platform,
-        })
-      );
+    return this.repository.registerToken({ ...input, pushToken, platform });
   }
 
   deactivatePushDeviceToken(input: DeactivatePushDeviceTokenInput) {
@@ -43,7 +37,7 @@ export class PushDeviceTokenService {
       throw new Error("PUSH_TOKEN_REQUIRED");
     }
 
-    return this.repository.deactivateToken(input.userId, pushToken);
+    return this.repository.deactivateToken({ ...input, pushToken });
   }
 }
 
