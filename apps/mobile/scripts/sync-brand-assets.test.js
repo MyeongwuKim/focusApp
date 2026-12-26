@@ -7,6 +7,28 @@ const { test } = require("node:test");
 const { syncIosBrandAssets } = require("./sync-brand-assets");
 const { test: dev, prod } = require("../native.config.json");
 
+test("핍의 배경색과 페이지, 눈은 홈과 런처에서 같은 원화를 쓰며 작은 아이콘은 투명 여백을 유지한다", () => {
+  const pip = require("../assets/images/pip.json");
+  const { expo } = require("../app.json");
+  const images = path.join(__dirname, "../assets/images");
+  const live = "../../targets/focus-live-activity/Assets.xcassets/AppIconLive.imageset/AppIconLive";
+  assert.equal(expo.android.adaptiveIcon.backgroundColor.toLowerCase(), pip.iris);
+  const launch = fs.readFileSync(path.join(images, "daylo-launch.svg"), "utf8");
+  for (const value of [pip.iris, pip.face, pip.back, pip.ink, pip.frontPage.transform, pip.backPage.transform,
+    pip.eyesTransform, ...pip.sparks.map(spark => spark.d)]) {
+    assert.ok(launch.includes(value), "원화와 다른 로그인 심볼: " + value);
+  }
+  const variants = [
+    ["android-icon-foreground", 1024], ["android-icon-monochrome", 1024], ["favicon", 48],
+    ["ios/daylo-launch@1x", 180], ["ios/daylo-launch@2x", 360], ["daylo-launch", 540],
+    [live, 32], [live + "@2x", 64], [live + "@3x", 96],
+  ];
+  for (const [name, size] of variants) {
+    const png = fs.readFileSync(path.join(images, name + ".png"));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20), png[25]], [size, size, 6], name);
+  }
+});
+
 for (const { projectName } of [dev, prod]) {
   test(`${projectName}은 아이콘 없는 Electric Iris 시작 화면과 동일한 운영 아이콘을 사용한다`, async t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "align-ios-"));
@@ -78,7 +100,10 @@ test("Expo prebuild도 로고와 잔여 제약 없이 시작 화면을 생성한
     plugin[0] === "expo-splash-screen" || plugin === "./plugins/with-iris-launch");
   const config = withPlugins({ name: dev.projectName, slug: expo.slug, _internal: { projectRoot } }, plugins);
   const result = await compileModsAsync(config, { projectRoot, platforms: ["ios"], introspect: true });
-  const storyboard = JSON.stringify(result._internal.modResults.ios.splashScreenStoryboard);
+  // 새 프로젝트의 Expo 템플릿에 남는 빈 imageView 배열은 실제 storyboard에 출력되지 않는다.
+  const prebuild = path.dirname(require.resolve("@expo/prebuild-config", { paths: [require.resolve("expo")] }));
+  const ib = require(path.join(prebuild, "plugins/unversioned/expo-splash-screen/InterfaceBuilder"));
+  const storyboard = ib.toString(result._internal.modResults.ios.splashScreenStoryboard);
   assert.match(storyboard, /SplashScreenBackground/);
   assert.doesNotMatch(storyboard, /imageView|SplashScreenLogo|EXPO-SplashScreen/);
 });

@@ -145,17 +145,18 @@
 .daylo-pop-trigger{pointer-events:auto;width:60px;height:60px;border-radius:18px;display:grid;place-items:center;background:var(--daylo-primary);color:var(--daylo-on-primary);box-shadow:0 3px 5px rgb(41 29 104 / 12%),0 8px 16px -5px rgb(73 48 195 / 36%);}
 .daylo-pop-trigger{transition:scale var(--style-duration) var(--style-spring);}
 .daylo-pop-trigger:active{scale:.94;transition:scale 75ms ease-out;}
-/* 같은 축에서 페이지를 접고 두 번째 획을 펼친다. 연타 시 현재 변형에서 역방향으로 이어진다. */
-.daylo-pop-trigger :is(.align-fold,.align-sheet,.align-stem){
-  transform-box:fill-box;transform-origin:center;transition:transform var(--style-duration) var(--style-spring);
+/* 페이지와 닫기 기호의 중심은 같은 뷰박스에 고정한다. 빠르게 눌러도 현재 각도에서 이어진다. */
+.daylo-pop-trigger > svg{display:block;width:100%;height:100%;pointer-events:none}
+.daylo-pop-trigger :is(.pip-fold,.pip-face,.pip-stem){
+  transform-box:view-box;transform-origin:center;transition:transform var(--style-duration) var(--style-spring);
 }
-.daylo-pop-trigger .align-sheet{transition:transform var(--style-duration) var(--daylo-ease),opacity 140ms ease-out;}
-.align-cross{opacity:0;transition:opacity 140ms ease-out;}
-.align-stem{transform:scaleY(.1);}
-.daylo-pop.is-open .align-fold{transform:rotate(45deg);}
-.daylo-pop.is-open .align-sheet{transform:scaleY(.1);opacity:0;transition-delay:0ms,90ms;}
-.daylo-pop.is-open .align-cross{opacity:1;}
-.daylo-pop.is-open .align-stem{transform:scaleY(1);}
+.daylo-pop-trigger .pip-face{transition:transform var(--style-duration) var(--daylo-ease),opacity 140ms ease-out}
+.pip-cross{opacity:0;transition:opacity 140ms ease-out}
+.pip-stem{transform:scaleY(.1)}
+.daylo-pop.is-open .pip-fold{transform:rotate(45deg)}
+.daylo-pop.is-open .pip-face{transform:scaleY(.1);opacity:0;transition-delay:0ms,90ms}
+.daylo-pop.is-open .pip-cross{opacity:1}
+.daylo-pop.is-open .pip-stem{transform:scaleY(1)}
 @media(prefers-reduced-motion:reduce){
   .daylo-pop-trigger:active{scale:1;}
   .daylo-pop-trigger,.daylo-pop-trigger *{transition:none!important;}
@@ -193,7 +194,6 @@
 @media(min-width:410px) and (min-height:740px) {
 
   .daylo-pop-trigger{width:64px;height:64px;border-radius:19px;}
-  .daylo-pop-trigger svg{width:37px;height:37px;}
 }
 @media(max-width:360px){
   .daylo-home{--header-inset:17px;--title-start:45px;}

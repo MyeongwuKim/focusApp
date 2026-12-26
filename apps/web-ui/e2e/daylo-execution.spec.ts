@@ -134,18 +134,33 @@ test("잠금 중 일시정지와 재개가 모두 끝난 경우 진행 상태가
   expect(errors).toEqual([]);
 });
 
-test("다른 날짜에서 잠금화면 일시정지를 받으면 집중 링크와 원래 페이지의 버튼이 함께 바뀐다", async ({ page }) => {
+test("다른 날짜에서 잠금화면 일시정지를 받으면 집중 링크와 핍, 원래 페이지의 버튼이 함께 바뀐다", async ({ page }) => {
   const { actions, errors, button, previous, target } = await openAfterMidnight(page, "running");
+  const face = button("메뉴 열기").locator(".pip-face");
   await expect(button("집중 중 · " + title)).toBeVisible();
+  await expect(face).toHaveAttribute("data-expression", "focus");
+  // 전날 일지에 대한 조작을 아직 서버에서 확정하지 않았을 때의 임시 표시도 대조한다.
+  await page.evaluate(payload => window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+    detail: { type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload },
+  })), {
+    ownerId: "qa-midnight", dateKey: yesterday, todoId: target.id, revision: 7,
+    operationId: "pause-previous-day", phase: "pending", occurredAtMs: Date.parse(now) - 500,
+    isPaused: true, startedAtMs: Date.parse(target.startedAt!), timerStartedAtMs: Date.parse(target.startedAt!),
+    pausedElapsedSeconds: 899,
+  });
+  await expect(button("일시정지 · " + title)).toBeVisible({ timeout: 3000 });
+  await expect(face).toHaveAttribute("data-expression", "idle", { timeout: 3000 });
   previous.revision = 8;
   target.pausedAt = "2026-12-31T23:55:00+09:00";
   await page.evaluate(payload => {
     window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
       detail: { type: "RN_FOCUS_LIVE_ACTIVITY_SNAPSHOT", payload },
     }));
-  }, { dateKey: yesterday, todoId: target.id, isPaused: true, revision: 8 });
+  }, { dateKey: yesterday, todoId: target.id, isPaused: true, revision: 8, phase: "confirmed",
+    ownerId: "qa-midnight", operationId: "pause-previous-day", occurredAtMs: Date.parse(now) - 500 });
   await button("일시정지 · " + title).click({timeout: 5000});
   await expect(button(title + " 집중 재개")).toBeVisible();
+  await expect(face).toHaveAttribute("data-expression", "idle");
   await expect(button(title + " 메뉴")).toContainText("05:00");
   expect(actions).toEqual([]);
   expect(errors).toEqual([]);

@@ -1,4 +1,6 @@
-import align from "../../../../mobile/assets/images/align.json";
+import { DayloPip } from "./DayloPip";
+import { usePipExpression } from "./usePipExpression";
+import type { DailyLogPayload } from "../../api/dailyLogApi";
 import { useEffect, useRef } from "react";
 import { FiActivity, FiBookmark, FiEdit3, FiSettings } from "react-icons/fi";
 import { useDailyLogQuery } from "../../queries";
@@ -29,23 +31,14 @@ export function DayloPopMenu({ open, dateSearch }: { open: boolean; dateSearch: 
         {menu.map((item, index) => <button key={item.path} ref={index === menu.length - 1 ? first : undefined} className="daylo-pop-item" style={{ "--pop-index": menu.length - 1 - index, "--pop-close-index": index } as React.CSSProperties} onClick={() => { requestDayloHaptic("selection"); goPage(item.path, { query: { date, ...(page ? { page } : {}) } }); }}><span>{item.title}</span><item.icon size={21} /></button>)}
       </nav>
       <button ref={trigger} className="daylo-pop-trigger" aria-expanded={open} aria-controls="daylo-pop-navigation" aria-label={open ? "메뉴 닫기" : "메뉴 열기"} onClick={toggle}>
-        <AlignToggle />
+        <PipToggle key={date} date={date} log={dailyLogByDateQuery.data} />
       </button>
     </div>
   </>;
 }
 
-/** 아이콘 원화에서 배경을 빼고 구멍을 투명하게 남겨 프리셋의 버튼색을 그대로 드러낸다. */
-function AlignToggle() {
-  return (
-    <svg viewBox="156 156 720 720" width="34" height="34" fill="currentColor" aria-hidden="true">
-      <g className="align-fold">
-        <path className="align-sheet" fillRule="evenodd" d={`${align.page} ${align.dot} ${align.line} ${align.curve}`} />
-        <g className="align-cross">
-          <rect x="206" y="484" width="620" height="64" rx="32" />
-          <rect className="align-stem" x="484" y="206" width="64" height="620" rx="32" />
-        </g>
-      </g>
-    </svg>
-  );
+/** 날짜가 바뀌면 이전 체크 표정을 지우되 메뉴 버튼의 키보드 포커스는 유지한다. */
+function PipToggle({ date, log }: { date: string; log?: DailyLogPayload | null }) {
+  const expression = usePipExpression(log, date);
+  return <DayloPip expression={expression} toggle />;
 }

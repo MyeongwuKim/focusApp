@@ -68,6 +68,7 @@ html[data-native-resize-host="ios"] .daylo-thinking-sheet {
 /* 처리 중에는 버튼을 잠그고 기존 강조색과 라벨 대비를 유지한다. */
 .daylo-capture .daylo-thought-submit:disabled { opacity:1; cursor:default; }
 .daylo-thought-submit:disabled[aria-busy=false] { background:var(--daylo-accent); color:var(--daylo-primary-ink); }
+.daylo-submit-pip { width:27px; height:27px; flex:none; }
 .daylo-submit-track,.daylo-submit-label { display:flex; align-items:center; gap:8px; pointer-events:none; }
 @media (prefers-reduced-motion:no-preference) {
   .daylo-thought-submit {
@@ -79,10 +80,10 @@ html[data-native-resize-host="ios"] .daylo-thinking-sheet {
   .daylo-submit-arrow { transition:transform 200ms var(--style-spring); }
   .daylo-thought-submit:active .daylo-submit-arrow { transform:translateX(4px); transition-duration:85ms; }
   .daylo-submit-label { animation:daylo-submit-in 150ms var(--daylo-ease); }
-  .daylo-submit-flower { animation:daylo-flower-turn 1.6s linear infinite; }
+  .daylo-submit-pip { animation:daylo-pip-think 1.5s ease-in-out infinite; }
 }
 @keyframes daylo-submit-in { from { opacity:0; transform:translateY(3px); } }
-@keyframes daylo-flower-turn { to { transform:rotate(360deg); } }
+@keyframes daylo-pip-think { 50% { transform:translateY(-1px) rotate(9deg); } }
 @media (prefers-reduced-motion:reduce) {
   .daylo-submit-track { transform:none!important; }
 }

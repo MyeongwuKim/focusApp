@@ -495,7 +495,12 @@ for (const [width, height] of [[390, 844], [320, 700], [1440, 900]]) {
     }
     await expect(page.locator(".daylo-dot[aria-current]")).toHaveCount(1);
     await capture("home");
-    await page.getByRole("button", { name: "메뉴 열기" }).click();
+    const trigger = page.getByRole("button", { name: "메뉴 열기" });
+    const buttonBox = (await trigger.boundingBox())!;
+    const character = (await trigger.locator("svg").boundingBox())!;
+    expect(Math.abs(character.width - buttonBox.width)).toBeLessThan(2);
+    expect(Math.abs(character.height - buttonBox.height)).toBeLessThan(2);
+    await trigger.click();
     await expect(page.getByRole("button", { name: "Thinking Space", exact: true })).toBeInViewport({ ratio: 1 });
     await capture("pop");
     await page.keyboard.press("Escape");
@@ -507,6 +512,8 @@ for (const [width, height] of [[390, 844], [320, 700], [1440, 900]]) {
     await expect(page.locator('[data-daylo-page-id="page-c"]')).toBeVisible();
     await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(2);
     await expect(page.getByText("이 페이지를 모두 완료했어요.")).toBeAttached();
+    // 세 번째 장은 끝났지만 첫째·둘째 장에는 아직 미완료 항목이 있다.
+    await expect(page.locator(".daylo-pop-trigger .pip-face")).toHaveAttribute("data-expression", "idle");
     await capture("complete");
     await page.getByRole("button", { name: "1페이지로 이동" }).click();
     await expect(page.locator('[data-daylo-page-id="page-a"]')).toBeVisible();
@@ -1292,14 +1299,14 @@ for (const [width, height, preset] of [[390,844,"original"],[320,640,"soft"],[14
 }
 
 for (const motion of ["no-preference", "reduce"] as const) {
-  test(`Align Pop · 심볼과 닫기 표시가 연타 후에도 메뉴 상태와 일치한다 · ${motion}`, async ({ page }, info) => {
+  test(`Pip Pop · 심볼과 닫기 표시가 연타 후에도 메뉴 상태와 일치한다 · ${motion}`, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: motion });
     const today = await installFixture(page);
     await page.goto(`/#/date-tasks?date=${today}`);
     const trigger = page.locator(".daylo-pop-trigger");
-    const symbol = trigger.locator("path.align-sheet");
-    const cross = trigger.locator("g.align-cross");
+    const symbol = trigger.locator("g.pip-face");
+    const cross = trigger.locator("g.pip-cross");
     const menu = page.getByRole("navigation", { name: "Daylo 메뉴" });
     async function checkState(open: boolean) {
       await expect(trigger).toHaveAccessibleName(open ? "메뉴 닫기" : "메뉴 열기");
@@ -1312,7 +1319,8 @@ for (const motion of ["no-preference", "reduce"] as const) {
         await expect(menu).toHaveCount(0);
       }
     }
-    await expect(symbol).toHaveAttribute("fill-rule", "evenodd");
+    await expect(symbol).toHaveAttribute("data-expression", "idle");
+    await expect(trigger.locator("svg")).toHaveAttribute("aria-hidden", "true");
     await checkState(false);
     if (motion === "reduce") {
       for (const part of [symbol, cross]) {
@@ -1320,10 +1328,10 @@ for (const motion of ["no-preference", "reduce"] as const) {
         expect(duration.split(",").every(value => parseFloat(value) <= 0.001)).toBe(true);
       }
     }
-    await page.screenshot({ path: info.outputPath("align-closed.png"), animations: "disabled" });
+    await page.screenshot({ path: info.outputPath("pip-closed.png"), animations: "disabled" });
     await trigger.click();
     await checkState(true);
-    await page.screenshot({ path: info.outputPath("align-open.png"), animations: "disabled" });
+    await page.screenshot({ path: info.outputPath("pip-open.png"), animations: "disabled" });
     const rect = (await trigger.boundingBox())!;
     const icon = (await cross.boundingBox())!;
     expect(Math.abs(icon.x + icon.width / 2 - (rect.x + rect.width / 2))).toBeLessThan(1);
@@ -1334,8 +1342,51 @@ for (const motion of ["no-preference", "reduce"] as const) {
     await checkState(true);
     await page.keyboard.press("Escape");
     await checkState(false);
+    await expect(trigger).toBeFocused();
+    await trigger.press("Enter");
+    await checkState(true);
+    await page.mouse.click(24, 80);
+    await checkState(false);
+    await expect(trigger).toBeFocused();
   });
 }
+
+test("Pip Pop · 개별 완료는 잠깐 윙크하고 하루 전체 완료만 웃는 표정을 유지한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const today = await installFixture(page, { counts: [0, 2] });
+  // 완료 응답을 보류해 탭만으로 성공 표정이 먼저 나타나지 않는지 확인한다.
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/graphql", async route => {
+    if (route.request().postDataJSON().query.includes("mutation CompleteTodo")) await pending;
+    return route.fallback();
+  });
+  await page.goto(`/#/date-tasks?date=${today}`);
+  const face = page.getByRole("button", { name: "메뉴 열기" }).locator(".pip-face");
+  const progress = page.getByRole("progressbar", { name: "하루 진행" });
+  await expect(face).toHaveAttribute("data-expression", "idle");
+  try {
+    const sent = page.waitForRequest(request => request.url().endsWith("/graphql") &&
+      request.postDataJSON().query.includes("mutation CompleteTodo"));
+    await page.getByRole("checkbox", { name: "할 일 1 완료", exact: true }).click();
+    await sent;
+    await expect(face).toHaveAttribute("data-expression", "idle");
+  } finally { release(); }
+  await expect(face).toHaveAttribute("data-expression", "wink");
+  await expect(progress).toHaveAttribute("aria-valuetext", "2개 중 1개 완료");
+  await page.screenshot({ path: info.outputPath("pip-wink.png"), animations: "disabled" });
+  await expect(face).toHaveAttribute("data-expression", "idle");
+  await page.getByRole("checkbox", { name: "할 일 2 완료", exact: true }).click();
+  await expect(face).toHaveAttribute("data-expression", "happy");
+  await expect(progress).toHaveAttribute("aria-valuetext", "2개 중 2개 완료");
+  await page.screenshot({ path: info.outputPath("pip-happy.png"), animations: "disabled" });
+  await page.getByRole("checkbox", { name: "할 일 2 완료 취소", exact: true }).click();
+  await expect(face).toHaveAttribute("data-expression", "idle");
+  await expect(progress).toHaveAttribute("aria-valuetext", "2개 중 1개 완료");
+  await swipe(page, ".daylo-date-header", -150, 2);
+  await expect(page.getByRole("heading", { name: "아직 할 일이 없어요" })).toBeVisible();
+  await expect(face).toHaveAttribute("data-expression", "idle");
+});
 
 test("Month Log 월 이동과 빈 날짜 상세 복귀 시 스크롤을 유지한다", async ({page}) => {
   await page.setViewportSize({width:390,height:844});
@@ -1629,15 +1680,20 @@ test("페이지 실행 · 다른 장에서 복귀하고 건너뛴 항목을 남�
 test("페이지 실행 · 개별 집중을 일시정지·재개·종료한 뒤 원래 항목부터 다시 실행한다", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { actions, daily, today, button } = await installExecution(page);
+  const face = button("메뉴 열기").locator(".pip-face");
   await button("읽던 책 마저 읽기 메뉴").click();
   await button("집중 시작").click();
+  await expect(face).toHaveAttribute("data-expression", "focus");
   await page.getByRole("button", { name: /집중 일시정지/ }).click();
+  await expect(face).toHaveAttribute("data-expression", "idle");
   await page.getByRole("button", { name: /집중 재개/ }).click();
+  await expect(face).toHaveAttribute("data-expression", "focus");
   await expect(page.getByRole("button", { name: /집중 일시정지/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /건너뛰기/ })).toHaveCount(0);
   await button("읽던 책 마저 읽기 메뉴").click();
   await page.screenshot({ path: info.outputPath("focus.png"), animations: "disabled" });
   await button("집중 종료").click();
+  await expect(face).toHaveAttribute("data-expression", "idle");
   await expect(page.getByRole("checkbox", { name: "읽던 책 마저 읽기 완료", exact: true })).not.toBeChecked();
   await page.getByRole("button", { name: /페이지 실행 이어가기/ }).click();
   await expect(page.locator('[data-daylo-todo-id="a1"]').getByRole("button", { name: /건너뛰기/ })).toBeVisible();

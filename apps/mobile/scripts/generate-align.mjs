@@ -5,16 +5,39 @@ import { join } from "node:path";
 
 const mobile = fileURLToPath(new URL("../", import.meta.url));
 const images = join(mobile, "assets/images");
-const logo = createRequire(import.meta.url)("../assets/images/align.json");
+const pip = createRequire(import.meta.url)("../assets/images/pip.json");
 const { chromium } = createRequire(new URL("../../web-ui/package.json", import.meta.url))("@playwright/test");
 
-// 정적 화면과 Skia가 같은 패스를 사용한다. 앱 아이콘 마스크는 OS에 맡긴다.
+function attrs(shape) {
+  return Object.entries(shape).map(([key, value]) => `${key}="${value}"`).join(" ");
+}
+
+/** 홈 Pop과 같은 핍 원화에서 각 플랫폼의 아이콘을 만든다. 모서리는 앱 내부 이미지에만 적용한다. */
 function svg({ rounded = false, adaptive = false, mono = false, background = false } = {}) {
-  const { size, radius, iris, paper, page, dot, line, curve } = logo;
-  const paths = [page, dot, line, curve].join(" ");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">
-  ${adaptive ? "" : `<rect width="${size}" height="${size}" rx="${rounded ? radius : 0}" fill="${iris}"/>`}
-  ${background ? "" : `<path fill="${mono ? "#000000" : paper}" fill-rule="evenodd" d="${paths}"${adaptive ? ' transform="translate(102.4 102.4) scale(.8)"' : ""}/>`}
+  const { viewBox, iris, back, face, ink, backPage, frontPage, sparks, gap, eyes, eyesTransform } = pip;
+  const canvas = `<rect width="512" height="512" rx="${rounded ? 124 : 0}" fill="${iris}"/>`;
+  const pages = `<rect ${attrs(backPage)} fill="${mono ? "black" : back}"/>
+    <rect ${attrs(frontPage)} fill="${mono ? "black" : face}"${adaptive ? "" : ` stroke="${iris}" stroke-width="${gap}"`}/>
+    ${sparks.map(spark => `<path ${attrs(spark)} fill="${mono ? "black" : face}"/>`).join("\n    ")}`;
+  const pupils = `<g transform="${eyesTransform}" fill="${mono ? "black" : ink}">
+      ${eyes.map(eye => `<ellipse ${attrs(eye)}/>`).join("\n      ")}
+    </g>`;
+  // Android 전경은 빛살까지 66/108 안전 원에 담는다. 두 장 사이와 단색 아이콘의 눈은 배경이 비쳐야 한다.
+  const foreground = adaptive ? `<defs>
+    <mask id="cutouts" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="white"/>
+      <rect ${attrs(frontPage)} fill="none" stroke="black" stroke-width="${gap}"/>
+      ${mono ? pupils : ""}
+    </mask>
+  </defs>
+  <g transform="translate(256 256) scale(.64) translate(-256 -256)" mask="url(#cutouts)">
+    ${pages}
+    ${mono ? "" : pupils}
+  </g>` : `${pages}
+    ${pupils}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">
+  ${adaptive ? "" : canvas}
+  ${background ? "" : foreground}
 </svg>\n`;
 }
 
@@ -23,6 +46,7 @@ try {
   const tab = await browser.newPage();
   const launch = svg({ rounded:true });
   writeFileSync(join(images, "daylo-launch.svg"), launch);
+  writeFileSync(join(mobile, "../web-ui/public/favicon.svg"), launch);
   async function render(name, size, source, opaque = false) {
     await tab.setViewportSize({ width:size, height:size });
     await tab.setContent(`<style>body{margin:0}svg{display:block;width:100%}</style>${source}`);

@@ -74,3 +74,15 @@
   --daylo-primary:#F0BD92; --daylo-primary-ink:#ffcfab; --daylo-accent:#584031; --daylo-on-primary:#352014;
   --daylo-stroke:#604e3e; --daylo-control:#b69d86; --style-border:#77614c;
 }
+
+/* 기본 라이트에서는 앱 아이콘의 원색을 쓰고 다른 프리셋에서는 버튼 배색을 따른다. */
+[data-preset] {
+  --pip-paper:var(--daylo-on-primary);
+  --pip-back:color-mix(in srgb,var(--daylo-on-primary) 52%,var(--daylo-primary));
+  --pip-ink:var(--daylo-primary);
+}
+[data-preset=original][data-scheme=light] {
+  --pip-paper:initial;
+  --pip-back:initial;
+  --pip-ink:initial;
+}

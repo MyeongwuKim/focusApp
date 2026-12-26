@@ -1,4 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" rx="248" fill="#6352E8"/>
-  <path fill="#FFFFFF" fill-rule="evenodd" d="M215 687 V345 C215 264 281 198 362 198 H580 L764 382 C805 423 818 458 818 513 V687 C818 768 752 834 671 834 H362 C281 834 215 768 215 687 Z M344 384 A31 31 0 1 1 344 446 A31 31 0 1 1 344 384 Z M341 521 H562 A28 28 0 0 1 562 577 H341 A28 28 0 0 1 341 521 Z M341 649 H667 C739 649 762 586 705 540 C657 501 559 457 559 344 C559 300 578 261 580 211 C583 320 585 415 701 437 C770 450 804 481 804 531 C804 623 709 705 602 705 H341 A28 28 0 0 1 341 649 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="124" fill="#6352e8"/>
+  <rect x="161" y="92" width="279" height="283" rx="74" transform="rotate(8 300 234)" fill="#b6affe"/>
+    <rect x="93" y="131" width="294" height="275" rx="80" transform="rotate(-10 240 269)" fill="#fffcea" stroke="#6352e8" stroke-width="16"/>
+    <path transform="translate(0 -9)" d="M63 132Q60 120 71 115L96 105Q108 101 112 114L125 152Q129 163 117 161L73 144Q66 142 63 132Z" fill="#fffcea"/>
+    <path transform="translate(-3 -6)" d="M126 78Q125 64 139 62L161 58Q175 56 173 70L161 106Q156 117 149 107Z" fill="#fffcea"/>
+    <g transform="rotate(-10 263 257)" fill="#19142d">
+      <ellipse cx="204" cy="266" rx="22" ry="44"/>
+      <ellipse cx="299" cy="266" rx="22" ry="44"/>
+    </g>
 </svg>

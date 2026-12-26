@@ -490,8 +490,11 @@ test("AC-03/04/12: 축소 모션·키보드 지원에서 새 페이지 및 다�
   await openThinking(page, info);
   await page.getByRole("textbox", { name: "생각 입력" }).fill(tomorrowSource);
   await page.getByRole("button", { name: "정리하기" }).press("Shift+Enter");
-  await expect(page.locator(".daylo-submit-flower")).toHaveCSS("animation-name","none");
+  const pip = page.locator("[data-daylo-thought-submit] svg.daylo-submit-pip");
+  await expect(pip.locator(".pip-face")).toHaveAttribute("data-expression", "thinking");
+  await expect(pip).toHaveCSS("animation-name","none");
   await expect(page.locator(".daylo-submit-label")).toHaveCSS("animation-name","none");
+  await screenshot(page, info, "pip-thinking-reduced");
   fixture.release();
   await confirmTasks(page);
   await expect(page.locator('[data-daylo-page-id="page-new"]')).toBeVisible();
@@ -780,7 +783,9 @@ test("CAPTURE: 새 페이지까지 밀었다가 되돌리면 제출하지 않고
   await button.click();
   await expect(button).toHaveAccessibleName("정리 중");
   await expect(button).toBeDisabled();
-  await expect(button.locator("svg")).toBeVisible();
+  const pip = button.locator("svg.daylo-submit-pip");
+  await expect(pip).toBeVisible();
+  await expect(pip.locator(".pip-face")).toHaveAttribute("data-expression", "thinking");
   await button.evaluate((el: HTMLButtonElement) => el.click());
   await button.locator(".daylo-submit-label").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
   await screenshot(page,info,"processing");

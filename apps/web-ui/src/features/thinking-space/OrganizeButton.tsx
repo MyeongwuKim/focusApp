@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent } from "react";
 import { FiArrowLeft, FiArrowRight } from "react-icons/fi";
 import type { ThoughtMode } from "../../api/thoughtApi";
-import { DayloPetals } from "../daylo/DayloPetals";
+import { DayloPip } from "../daylo/DayloPip";
 
 type Props = {
   enabled: boolean;
@@ -72,7 +72,7 @@ export function OrganizeButton({ enabled, busy, retryMode, submit }: Props) {
         <span className="daylo-submit-label" key={label} aria-hidden="true">
           {ready && <FiArrowLeft size={20} />}
           {label}
-          {busy ? <svg className="daylo-submit-flower" viewBox="0 0 36 36" width="20" height="20" fill="currentColor"><DayloPetals /></svg>
+          {busy ? <DayloPip className="daylo-submit-pip" expression="thinking" />
             : !ready && <FiArrowRight className="daylo-submit-arrow" size={20} />}
         </span>
       </span>

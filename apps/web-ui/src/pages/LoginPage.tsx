@@ -8,7 +8,7 @@ import { useAuthStore, type AuthProvider } from "../stores/useAuthStore";
 import { toast } from "../stores/useToastStore";
 import { getNativePlatform, isNativeWebViewRuntime } from "../utils/runtimeEnvironment";
 import "../features/daylo/daylo.css";
-import alignIcon from "../../../mobile/assets/images/daylo-launch.svg";
+import pipIcon from "../../../mobile/assets/images/daylo-launch.svg";
 
 const providers = {
   apple: { name: "Apple" },
@@ -53,7 +53,7 @@ export function LoginPage() {
       <section className="daylo-shell daylo-login-shell">
         <div className="daylo-login-content">
           <div className="daylo-login-brand" aria-label="Daylo">
-            <img src={alignIcon} alt="" width={44} height={44} />
+            <img src={pipIcon} alt="" width={44} height={44} />
             <span>Daylo</span>
           </div>
           <h1 className="sr-only">로그인</h1>

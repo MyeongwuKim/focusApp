@@ -1,4 +1,4 @@
-import { DayloPetals } from "../daylo/DayloPetals";
+import { DayloPip } from "../daylo/DayloPip";
 import { useState } from "react";
 import { FiCheck } from "react-icons/fi";
 import { setDayloStyle, useDayloStyle } from "../daylo/styleStore";
@@ -33,9 +33,7 @@ function HomePreview({ preset, scheme }: { preset: Preset; scheme: "light" | "da
             </span>
           ))}
           <span className="style-mini-pop">
-            <svg viewBox="0 0 36 36" fill="currentColor">
-              <DayloPetals />
-            </svg>
+            <DayloPip />
           </span>
         </span>
       </span>
