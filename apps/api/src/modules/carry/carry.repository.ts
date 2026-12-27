@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Prisma, PrismaClient, TodoCarry } from "@prisma/client";
 import { z } from "zod";
 import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
@@ -63,17 +64,19 @@ export class CarryRepository {
   constructor(private readonly db: PrismaClient, private readonly timezone: string) {}
 
   private async write<T>(owner: ThoughtOwner, action: (tx: Prisma.TransactionClient) => Promise<T>) {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; ; attempt++) {
       try {
         return await this.db.$transaction(async tx => {
           await assertAuthenticatedWrite(tx, owner);
           return action(tx);
         }, { timeout: 12_000 });
       } catch (error) {
-        if (!isDailyLogConflict(error) && (error as { code?: string })?.code !== "P2002") throw error;
+        if (!isDailyLogConflict(error) && (error as { code?: string } | null)?.code !== "P2002") throw error;
+        if (attempt >= 5) throw conflict();
+        // 같은 계정의 선행 쓰기가 커밋된 뒤 새 트랜잭션에서 세션과 이월 이력을 다시 확인한다.
+        await delay(20 * 2 ** attempt);
       }
     }
-    throw conflict();
   }
 
   /** 두 날짜 중 하나라도 변경된 이월은 내역만 보여 주고 취소를 막는다. */

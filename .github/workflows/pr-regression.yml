@@ -62,7 +62,8 @@ jobs:
 
   swift:
     name: Native Swift capture store fixture
-    runs-on: macos-latest
+    # 공유 저장소 검사는 시뮬레이터 없이 실행하므로 ARM 대기열과 분리한다.
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
