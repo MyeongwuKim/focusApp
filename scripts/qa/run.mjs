@@ -156,7 +156,7 @@ async function run() {
   }
   if (all) {
     const built = await step("web-build","Web TypeScript · Vite 빌드",["pnpm","web:build"]);
-    await step("mobile-type","웹 번들 동기화 · Native TypeScript",async log => {
+    await step("mobile-type","웹 번들 동기화 · Native TypeScript 및 Expo lint",async log => {
       if (!built) throw Error("Web 빌드 실패로 이전 번들 사용 금지");
       // 기존 로컬 번들은 업로드 대상 밖에 보관하고 성공·실패 모두 복구한다.
       const originals = ["apps/mobile/web-dist","apps/mobile/src/features/webui/embeddedWebUiBundle.ts"];
@@ -170,7 +170,10 @@ async function run() {
           moved.push({file,saved,i});
         }
         await execute(["pnpm","web:sync-mobile"],log);
-        await execute(pnpm("mobile","exec","tsc","--noEmit"),log);
+        // 새 체크아웃에는 임베디드 모듈이 없으므로 두 검사 모두 번들 복원 전에 실행한다.
+        const typeError = await execute(pnpm("mobile","exec","tsc","--noEmit"),log).catch(error => error);
+        await execute(pnpm("mobile","lint"),log);
+        if (typeError) throw typeError;
       } finally {
         for (const {file,saved,i} of moved) {
           if (existsSync(file)) renameSync(file,join(backup,"generated-"+i));
@@ -179,7 +182,6 @@ async function run() {
         rmSync(backup,{recursive:true});
       }
     });
-    await step("mobile-lint","Native Expo lint",pnpm("mobile","lint"));
   }
   if (selected.has("native")) await step("native","Native 브리지 · iOS 설정 fixture",
     ["node","--import","./scripts/qa/native.mjs",...nodeTests.slice(1),"apps/mobile/tests/*.test.mjs","apps/mobile/scripts/*.test.js"],"node");
