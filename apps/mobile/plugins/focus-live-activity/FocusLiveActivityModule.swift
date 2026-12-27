@@ -228,7 +228,10 @@ class FocusLiveActivityModule: RCTEventEmitter {
       loggedIn: loggedIn, verifiedScope: configured && !ownerId.isEmpty ? nextScope : nil
     )
     DayloWidgetStore.configureCapture(scheme: FocusLiveActivityInput.resolvePrimaryAppScheme())
-    DispatchQueue.main.async { DayloDictation.shared.clear(except: captureScope) }
+    DispatchQueue.main.async {
+      DayloDictation.shared.clear(except: captureScope)
+      DayloExport.shared.clear(except: captureScope)
+    }
     FocusLiveActivityControlEvents.clear(except: nextScope)
     DayloWidgetStore.clear(except: ownerId.isEmpty ? nil : nextScope)
     if #available(iOS 16.1, *) {

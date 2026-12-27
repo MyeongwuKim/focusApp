@@ -1,3 +1,5 @@
+import { useHistory } from "../../next-action/useHistory";
+import { reminderTime } from "../../next-action/insights";
 import { useMemo } from "react";
 import { toast } from "../../../stores";
 import { TimePickerBottomSheet } from "../../../components/TimePickerBottomSheet";
@@ -6,6 +8,7 @@ type TodoScheduleTimeModalProps = {
   isOpen: boolean;
   dateKey: string;
   initialTime: string;
+  taskTitle?: string;
   onClose: () => void;
   onSave: (time: string) => void;
 };
@@ -21,6 +24,7 @@ export function TodoScheduleTimeModal({
   isOpen,
   dateKey,
   initialTime,
+  taskTitle,
   onClose,
   onSave,
 }: TodoScheduleTimeModalProps) {
@@ -32,8 +36,14 @@ export function TodoScheduleTimeModal({
     return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   }, [dateKey, isOpen]);
 
+  const today = getTodayDateKey();
+  const { consent, query } = useHistory(today, isOpen && !!taskTitle && dateKey >= today);
+  const suggestion = consent && taskTitle && query.data && dateKey >= today
+    ? reminderTime(query.data, taskTitle, minTime ?? "00:00") : null;
   return (
     <TimePickerBottomSheet
+      suggestion={suggestion && { time:suggestion.time,
+        label: suggestion.period+"에 "+suggestion.days+"일 완료 · "+suggestion.time+" 추천 시간 선택" }}
       isOpen={isOpen}
       title="시작시간 설정"
       initialValue={initialTime}

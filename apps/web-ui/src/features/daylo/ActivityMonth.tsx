@@ -1,3 +1,4 @@
+import { MonthReview } from "../planning/MonthReview";
 import { editions } from "./replay/story";
 import { Replay } from "./replay/Replay";
 import { useDateListMotion } from "./useDateListMotion";
@@ -42,6 +43,7 @@ export function ActivityMonth({ date, today, initialTop, select }: {
   }, []);
   const selected = useRef<HTMLButtonElement | null>(null);
   const [replay, setReplay] = useState(false);
+  const [monthly,setMonthly] = useState(false);
   const [weekly, setWeekly] = useState(false);
   const [month, setMonth] = useState(() => parseDateKey(date));
   const year = month.getFullYear(), m = month.getMonth();
@@ -119,8 +121,9 @@ export function ActivityMonth({ date, today, initialTop, select }: {
     <div className="log-scale" aria-hidden="true"><span>01</span><span>10</span><span>20</span><span>{end.getDate()}</span></div>
     <div className="log-label"><span>DAY LOG</span>
       {monthKey === today.slice(0,7) && <button className="daylo-text-button" aria-haspopup="dialog" onClick={() => setWeekly(true)}>주간 회고</button>}
-      완료 현황
+      {rows.length>0 && <button className="daylo-text-button" aria-haspopup="dialog" disabled={!known} onClick={()=>setMonthly(true)}>월간 회고</button>}
     </div>
+    {monthly && rows.length>0 && metrics.data && <MonthReview month={monthKey} rows={rows} logs={metrics.data} dates={activity.data} close={()=>setMonthly(false)} />}
     {weekly && <WeekReview today={today} close={() => setWeekly(false)} />}
     {(metrics.isError || activity.isError || recap.isError) && <p role="alert">일부 기록을 불러오지 못했어요.</p>}
     <div className="log-rows" key={monthKey} ref={list} data-month-scroll>

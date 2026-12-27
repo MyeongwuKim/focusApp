@@ -1,114 +1,82 @@
 import { useEffect, useRef } from "react";
-import { Animated, Easing, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import align from "../../../../assets/images/align.json";
+import { Animated, Image, StyleSheet, useWindowDimensions, View } from "react-native";
+import pip from "../../../../assets/images/pip.json";
+import { noteProgress } from "../launchPresentation";
 
-const widths = ["58%", "83%", "66%", "88%", "49%"] as const;
+const widths = [0.36, 0.30, 0.33, 0.23];
 
-/** 체크와 선은 로딩 장식이다. 다운로드 값은 별도 레일에서만 표시한다. */
-export function LaunchPages({ still, ready, children }: {
-  still: boolean;
-  ready: boolean;
-  children: React.ReactNode;
-}) {
-  const { width, height } = useWindowDimensions();
-  const size = Math.min(width * 0.82, height * 0.46, 370);
-  const entrance = useRef(new Animated.Value(0)).current;
-  const loop = useRef(new Animated.Value(0)).current;
-  const exit = useRef(new Animated.Value(0)).current;
-
+/** 홈과 같은 원화에서 눈만 분리해 노트 쪽으로 시선을 옮기고 깜빡인다. */
+function ReadingPip({ size, still, finishing }: { size: number; still: boolean; finishing: boolean }) {
+  const phase = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (still) {
-      entrance.setValue(1);
-      loop.setValue(0.55);
-      return;
+    phase.setValue(0);
+    if (still) return;
+    if (finishing) {
+      phase.setValue(0.71);
+      const blink = Animated.timing(phase, {
+        toValue:0.85, duration:210, isInteraction:false, useNativeDriver:true,
+      });
+      blink.start();
+      return () => blink.stop();
     }
-    const rise = Animated.timing(entrance, {
-      toValue: 1, duration: 540, easing: Easing.out(Easing.cubic), useNativeDriver: true,
-    });
-    rise.start();
-    return () => rise.stop();
-  }, [entrance, loop, still]);
-
-  useEffect(() => {
-    if (still || ready) return;
-    const motion = Animated.loop(Animated.timing(loop, {
-      toValue: 1, duration: 2300, easing: Easing.linear, isInteraction: false,
-      useNativeDriver: Platform.OS !== "web",
+    const motion = Animated.loop(Animated.timing(phase, {
+      toValue: 1, duration: 3600, isInteraction: false, useNativeDriver: true,
     }));
     motion.start();
     return () => motion.stop();
-  }, [loop, ready, still]);
-
-  useEffect(() => {
-    const settle = Animated.timing(exit, {
-      toValue: ready ? 1 : 0, duration: still ? 0 : 280,
-      easing: Easing.inOut(Easing.cubic), useNativeDriver: true,
-    });
-    settle.start();
-    return () => settle.stop();
-  }, [exit, ready, still]);
-
-  const float = loop.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, -5, 0] });
+  }, [phase, still, finishing]);
+  const unit = size / 512;
+  const glance = phase.interpolate({ inputRange: [0, 0.5, 1], outputRange: [-10 * unit, 8 * unit, -10 * unit] });
+  const blink = phase.interpolate({ inputRange: [0, 0.74, 0.78, 0.82, 1], outputRange: [1, 1, 0.12, 1, 1] });
   return (
-    <Animated.View style={{ width: size, height: size * 1.5, transform: [{ translateY: float }] }}>
-      {["#A59AF9", "#D4CEFF", align.paper].map((color, index) => {
-        const front = index === 2;
-        const lift = entrance.interpolate({
-          inputRange: [index * 0.19, 1], outputRange: [height, 0], extrapolate: "clamp",
-        });
-        const angle = exit.interpolate({ inputRange: [0, 1], outputRange: [`${7 - index * 5.5}deg`, "0deg"] });
-        const offset = exit.interpolate({ inputRange: [0, 1], outputRange: [(index - 1) * size * 0.08, 0] });
-        return (
-          <Animated.View key={color} style={[styles.page, {
-            backgroundColor: color, borderRadius: size * 0.09, padding: size * 0.085,
-            transform: [{ translateY: Animated.add(lift, offset) }, { rotate: angle },
-              { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) }],
-          }]}>
-            {front && <>
-              <View style={styles.header}>
-                <Text accessible={false} allowFontScaling={false} style={{
-                  fontSize: size * 0.245, fontWeight: "700", color: align.iris, letterSpacing: -size * 0.014,
-                }}>01</Text>
-                {children}
+    <View style={{ position:"absolute", right:-size * 0.17, bottom:-size * 0.26,
+      width:size, height:size, transform:[{ rotate:"-6deg" }] }}>
+      <View style={[StyleSheet.absoluteFill, { transform:[{ rotate:"-10deg" }] }]}>
+        {pip.eyes.map(({ cx, cy, rx, ry }) => (
+          <Animated.View key={cx} style={{ position:"absolute", left:(cx-rx)*unit, top:(cy-ry+5)*unit,
+            width:rx*2*unit, height:ry*2*unit, borderRadius:rx*unit, backgroundColor:pip.ink,
+            transform:[{ translateX:glance }, { scaleY:blink }] }} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/** 노트의 네 줄은 다운로드 구간을 나타낸다. 실제 할 일 데이터와는 연결하지 않는다. */
+export function LaunchPages({ still, progress, onReady, finishing }: { still: boolean; finishing: boolean; progress: number | null; onReady?: () => void }) {
+  const { width, height } = useWindowDimensions();
+  const size = Math.min(width, height * 0.83, 510);
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{
+      position:"absolute", top:"44%", marginTop:-size*0.31, width:size*0.62, height:size*0.62,
+    }}>
+      <Image source={require("../../../../assets/images/daylo-progress.png")} fadeDuration={0}
+        onLoadEnd={onReady} style={{ position:"absolute", top:-size*0.19, left:-size*0.19, width:size, height:size }} />
+      <View style={[styles.note, { width:size*0.58, height:size*0.62, borderRadius:size*0.05,
+        paddingHorizontal:size*0.08, paddingTop:size*0.21 }]}>
+        {widths.map((width, index) => {
+          const fill = noteProgress(progress, index);
+          return (
+            <View key={index} style={{ flexDirection:"row", alignItems:"center", gap:size*0.03, marginBottom:size*0.05 }}>
+              <View style={[styles.circle, { width:size*0.035, height:size*0.035 }, fill === 100 && styles.done]}>
+                {fill === 100 && <View style={[styles.tick, { width:size*0.018, height:size*0.01 }]} />}
               </View>
-              {widths.map((width, row) => {
-                const start = row * 0.08;
-                const draw = loop.interpolate({
-                  inputRange: [start, start + 0.17, 0.84, 1], outputRange: [0, 1, 1, 0], extrapolate: "clamp",
-                });
-                const check = loop.interpolate({
-                  inputRange: [start + 0.17, start + 0.24, 0.78, 0.93], outputRange: [0, 1, 1, 0], extrapolate: "clamp",
-                });
-                const d = size * 0.09;
-                return (
-                  <View key={row} style={styles.row} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                    <View style={{ width: d, height: d, borderRadius: d, borderWidth: 1, borderColor: "#BDB8D6" }}>
-                      <Animated.View style={[styles.checked, { opacity: check, borderRadius: d }]}>
-                        <View style={{ width: d * 0.45, height: d * 0.24, borderLeftWidth: 2, borderBottomWidth: 2,
-                          borderColor: align.paper, transform: [{ translateY: -1 }, { rotate: "-45deg" }] }} />
-                      </Animated.View>
-                    </View>
-                    <View style={{ flex: 1, marginLeft: size * 0.06 }}>
-                      <Animated.View style={{ width, height: size * 0.029, borderRadius: 8, backgroundColor: "#EAE8F4",
-                        transformOrigin: "left center", transform: [{ scaleX: draw }] }}>
-                        <Animated.View style={[styles.highlight, { opacity: check }]} />
-                      </Animated.View>
-                    </View>
-                  </View>
-                );
-              })}
-            </>}
-          </Animated.View>
-        );
-      })}
-    </Animated.View>
+              <View style={{ width:size*width, height:size*0.02, borderRadius:8, backgroundColor:"transparent" }}>
+                <View style={{ width:`${fill}%`, height:"100%", borderRadius:8, backgroundColor:"#7665D6" }} />
+              </View>
+            </View>
+          );
+        })}
+      </View>
+      <ReadingPip size={size*0.27} still={still} finishing={finishing} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { ...StyleSheet.absoluteFillObject },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: "26%" },
-  row: { flex: 1, flexDirection: "row", alignItems: "center" },
-  checked: { position: "absolute", inset: -1, backgroundColor: align.iris, alignItems: "center", justifyContent: "center" },
-  highlight: { ...StyleSheet.absoluteFillObject, backgroundColor: "#D6D0FF", borderRadius: 8 },
+  note: { position:"absolute", transform:[{ rotate:"-5deg" }] },
+  circle: { borderRadius:20, alignItems:"center", justifyContent:"center" },
+  done: { backgroundColor:"#EDEAFD", borderColor:"#EDEAFD" },
+  tick: { borderLeftWidth:1.5, borderBottomWidth:1.5, borderColor:"#6957CA",
+    transform:[{ translateY:-1 }, { rotate:"-45deg" }] },
 });

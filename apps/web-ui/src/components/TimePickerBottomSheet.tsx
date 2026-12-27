@@ -1,8 +1,9 @@
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { createPortal } from "react-dom";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { WheelPicker, WheelPickerWrapper, type WheelPickerOption } from "@ncdai/react-wheel-picker";
 import "@ncdai/react-wheel-picker/style.css";
+import "./timePicker.css";
 
 const MERIDIEMS = ["오전", "오후"] as const;
 const HOURS_12 = Array.from({ length: 12 }, (_, index) => String(index + 1));
@@ -47,34 +48,33 @@ type TimePickerBottomSheetProps = {
   title: string;
   initialValue: string;
   description?: string;
+  suggestion?: { time:string; label:string } | null;
   cancelLabel?: string;
   applyLabel?: string;
   onClose: () => void;
   onApply: (next: string) => boolean | void;
 };
 
-export function TimePickerBottomSheet({
+/** 닫을 때 임시 선택을 버리고, 다시 열면 전달받은 시각으로 휠을 맞춘다. */
+export function TimePickerBottomSheet(props: TimePickerBottomSheetProps) {
+  return props.isOpen ? <TimePickerPanel key={props.initialValue} {...props} /> : null;
+}
+
+function TimePickerPanel({
   portalTarget,
-  isOpen,
   title,
   initialValue,
+  suggestion,
   description = "위로 스크롤해 시간을 선택해 주세요.",
   cancelLabel = "취소",
   applyLabel = "적용",
   onClose,
   onApply,
 }: TimePickerBottomSheetProps) {
-  const panelRef = useDialogFocus(isOpen ? title : undefined, true, onClose);
+  const panelRef = useDialogFocus(title, true, onClose);
   const [pickerValue, setPickerValue] = useState<PickerValue>(() => toPickerValue(initialValue));
 
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    setPickerValue(toPickerValue(initialValue));
-  }, [initialValue, isOpen]);
-
-  const mergedValue = useMemo(() => pickerValue, [pickerValue]);
+  const time = toHHmm(pickerValue);
   const meridiemOptions = useMemo<WheelPickerOption<(typeof MERIDIEMS)[number]>[]>(
     () =>
       MERIDIEMS.map((value) => ({
@@ -100,10 +100,6 @@ export function TimePickerBottomSheet({
     []
   );
 
-  if (!isOpen) {
-    return null;
-  }
-
   const content = (
     <div className="action-sheet-overlay time-picker-sheet-overlay" role="presentation">
       <button
@@ -116,20 +112,30 @@ export function TimePickerBottomSheet({
         className="action-sheet-panel time-picker-sheet-panel">
         <div className="action-sheet-panel__handle" aria-hidden="true" />
         <div className="time-picker-sheet__header">
-          <h2 className="action-sheet-panel__title">{title}</h2>
+          <div className="time-picker-heading">
+            <h2 className="action-sheet-panel__title">{title}</h2>
+            {/* 바뀐 자리만 굴리고 보조 기술에는 시각 전체를 한 번에 알린다. */}
+            <span className="time-picker-readout" role="status" aria-atomic="true">
+              <span className="sr-only">{time}</span>
+              {Array.from(time, (digit, index) => (
+                <span aria-hidden="true" key={index + digit}>{digit}</span>
+              ))}
+            </span>
+          </div>
           <p className="action-sheet-panel__message">{description}</p>
+          {suggestion && <button type="button" className="daylo-text-button"
+            onClick={()=>setPickerValue(toPickerValue(suggestion.time))}>{suggestion.label}</button>}
         </div>
 
         <div className="time-picker-sheet__wheel-frame relative mt-3 overflow-hidden">
-          {/* 선택 칸의 중앙 정렬은 전용 CSS에서 한 번만 보정한다. */}
-          <div className="time-picker-sheet__selection pointer-events-none absolute inset-x-0 top-1/2 h-10" />
+          <div key={time} aria-hidden="true" className="time-picker-sheet__selection pointer-events-none absolute inset-x-0 top-1/2 h-10" />
           <div className="time-picker-sheet__fade time-picker-sheet__fade--top pointer-events-none absolute inset-x-0 top-0 z-20 h-12 bg-gradient-to-b from-base-100 to-transparent" />
           <div className="time-picker-sheet__fade time-picker-sheet__fade--bottom pointer-events-none absolute inset-x-0 bottom-0 z-20 h-12 bg-gradient-to-t from-base-100 to-transparent" />
 
           <div className="time-picker-wheel relative z-10 px-2 py-1">
             <WheelPickerWrapper className="time-picker-wheel-grid">
               <WheelPicker
-                value={mergedValue.meridiem}
+                value={pickerValue.meridiem}
                 onValueChange={(next) =>
                   setPickerValue((prev) => ({ ...prev, meridiem: next as (typeof MERIDIEMS)[number] }))
                 }
@@ -146,7 +152,7 @@ export function TimePickerBottomSheet({
                 }}
               />
               <WheelPicker
-                value={mergedValue.hour}
+                value={pickerValue.hour}
                 onValueChange={(next) => setPickerValue((prev) => ({ ...prev, hour: String(next) }))}
                 options={hourOptions}
                 infinite
@@ -161,7 +167,7 @@ export function TimePickerBottomSheet({
                 }}
               />
               <WheelPicker
-                value={mergedValue.minute}
+                value={pickerValue.minute}
                 onValueChange={(next) => setPickerValue((prev) => ({ ...prev, minute: String(next).padStart(2, "0") }))}
                 options={minuteOptions}
                 infinite
@@ -191,7 +197,7 @@ export function TimePickerBottomSheet({
             type="button"
             className="time-picker-sheet__button time-picker-sheet__button--apply"
             onClick={() => {
-              const shouldClose = onApply(toHHmm(mergedValue));
+              const shouldClose = onApply(time);
               if (shouldClose === false) {
                 return;
               }

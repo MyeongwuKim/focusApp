@@ -1,3 +1,4 @@
+import { reactWithPip } from "../../../daylo/pipReaction";
 import { readTimerDefaults } from "../../../settings/timerDefaults";
 import { captureAuthSession, isCurrentAuthSession } from "../../../../api/authSession";
 import { useRef, type MutableRefObject } from "react";
@@ -334,6 +335,8 @@ export function useDateTodosTaskActions({
         const nextLog=await completeTodo({dateKey, todoId: taskId});
         if (!isCurrentAuthSession(actionSession)) return false;
         applyDailyLog(nextLog);
+        if (dateKey === formatDateKey(new Date()) && nextLog?.todos.some(todo => todo.id === taskId) &&
+            nextLog.todos.every(todo => todo.done)) reactWithPip(dateKey, "goodnight");
         cancelNativeTodoNotifications({dateKey, todoId: taskId});
         endNativeFocusLiveActivity({ dateKey, todoId: taskId, revision: nextLog?.revision });
       }

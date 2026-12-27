@@ -87,7 +87,7 @@ function shiftDay(dateKey: string, offset: number) {
 }
 
 /** 날짜를 원문에 실제로 명시한 표현만 현지 작성일 기준으로 해석한다. */
-function resolveDateEvidence(evidence: string, recordedDateKey: string): string | null {
+export function resolveDateEvidence(evidence: string, recordedDateKey: string): string | null {
   const compact = evidence.trim().replace(/\s+/g, "").toLowerCase().replace(/(?:에|까지)$/, "");
   const relative: Record<string, number> = { 오늘: 0, 금일: 0, 내일: 1, 모레: 2, 글피: 3, 어제: -1, today: 0, tomorrow: 1, yesterday: -1 };
   if (Object.hasOwn(relative, compact)) return shiftDay(recordedDateKey, relative[compact]);
@@ -138,7 +138,7 @@ function resolveDateEvidence(evidence: string, recordedDateKey: string): string 
   return null;
 }
 
-function resolveTimeEvidence(evidence: string): string | null {
+export function resolveTimeEvidence(evidence: string): string | null {
   const compact = evidence.trim().replace(/\s+/g, "").toLowerCase().replace(/에$/, "");
   if (["정오", "noon"].includes(compact)) return "12:00";
   if (["자정", "midnight"].includes(compact)) return "00:00";

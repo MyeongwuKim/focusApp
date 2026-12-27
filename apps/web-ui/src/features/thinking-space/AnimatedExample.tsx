@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DayloPip } from "../daylo/DayloPip";
 import "./animatedExample.css";
 
 const examples = [
@@ -20,9 +21,12 @@ export function AnimatedExample() {
     return () => media.removeEventListener("change", update);
   }, [media]);
 
-  return reduced
-    ? <div className="daylo-type-example" aria-hidden="true">{examples[0]}</div>
-    : <TypingExample />;
+  return <>
+    <DayloPip className="daylo-waiting-pip" />
+    {reduced
+      ? <div className="daylo-type-example" aria-hidden="true">{examples[0]}</div>
+      : <TypingExample />}
+  </>;
 }
 
 function TypingExample() {

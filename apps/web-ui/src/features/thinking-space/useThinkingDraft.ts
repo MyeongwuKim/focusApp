@@ -1,3 +1,4 @@
+import { queueThought } from "./offlineThoughts";
 import { historyConsent, useHistoryPreference } from "./historyPreference";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -186,11 +187,23 @@ export function useThinkingDraft({
     updateDraft({ ...current, mode: "current", saveOnly: true });
     setPhase("storing");
     setFeedback(null);
+    const input = {
+      clientRecordId: current.clientRecordId, sourceText: current.sourceText, recordedDateKey: current.recordedDateKey,
+      timezone: current.timezone, targetDateKey: current.targetDateKey, targetPageId: current.targetPageId, mode: "current" as const,
+    };
+    function clearInput() {
+      removeThoughtDraft(storageKey);
+      draftRef.current = newThoughtDraft(dateKey, pageId);
+      setDraft(draftRef.current);
+      setRecord(null);
+    }
+    function defer() {
+      if (queueThought(op.session, input)) clearInput();
+      else setFeedback({ message: "이 기기에 임시 저장하지 못했어요. 입력창을 유지하고 연결 후 다시 시도해 주세요.", error: true });
+    }
     try {
-      const saved = await createThought({
-        clientRecordId: current.clientRecordId, sourceText: current.sourceText, recordedDateKey: current.recordedDateKey,
-        timezone: current.timezone, targetDateKey: current.targetDateKey, targetPageId: current.targetPageId, mode: "current",
-      });
+      if (navigator.onLine === false) return defer();
+      const saved = await createThought(input);
       if (!isThoughtSessionCurrent(session)) return;
       void queryClient.invalidateQueries({ queryKey: ["daylo-thought", scope] });
       void queryClient.invalidateQueries({ queryKey: ["daylo-activity", scope] });
@@ -204,13 +217,12 @@ export function useThinkingDraft({
         await observe(op, saved);
         return;
       }
-      removeThoughtDraft(storageKey);
-      draftRef.current = newThoughtDraft(dateKey, pageId);
-      setDraft(draftRef.current);
-      setRecord(null);
+      clearInput();
       setFeedback({ message: "미정리 생각에 원문을 저장했어요.", openPending: true });
     } catch {
-      if (isActive(op)) setFeedback({ message: "저장을 확인하지 못했어요. 원문만 저장을 다시 눌러 주세요.", error: true });
+      if (!isActive(op)) return;
+      if (navigator.onLine === false) return defer();
+      setFeedback({ message: "저장을 확인하지 못했어요. 원문만 저장을 다시 눌러 주세요.", error: true });
     } finally {
       finish(op);
     }
@@ -244,6 +256,11 @@ export function useThinkingDraft({
       timezone: previous.timezone,
     } : previous;
     if (!session || session.scope !== scope || operationRef.current || !current.sourceText.trim()) return;
+    // 연결 전에는 정리 요청을 시작하지 않아 같은 초안을 원문으로 보관할 수 있다.
+    if (navigator.onLine === false) {
+      setFeedback({ message: "AI 정리는 인터넷에 연결한 뒤 사용할 수 있어요." });
+      return;
+    }
     const next = { ...current, mode: current.mode ?? requestedMode, saveOnly: false };
     updateDraft(next);
     const op: Operation = { session, cancelRequested: false, cancelStarted: false, recordId: next.recordId };

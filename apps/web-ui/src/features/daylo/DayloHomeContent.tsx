@@ -18,7 +18,11 @@ import { useDateTodosRouteContext } from "../todo/date-todos/DateTodosRouteProvi
 import { shouldCompletePageTurn } from "../todo/date-todos/utils/pageTurnMotion";
 import type { TaskItem } from "../todo/types";
 import { BreakdownSheet } from "./BreakdownSheet";
-import { FiFileText, FiEdit3 } from "react-icons/fi";
+import { Briefing } from "../planning/Briefing";
+import { useRecurringDate } from "../planning/useRecurringDate";
+import { RepeatPanel } from "../planning/RepeatPanel";
+import type { RepeatDraft } from "../planning/repeat";
+import { FiFileText, FiEdit3, FiRepeat } from "react-icons/fi";
 import { FocusTools } from "../next-action/FocusTools";
 import { SuggestNow } from "../next-action/SuggestNow";
 import { requestId } from "./requestId";
@@ -184,6 +188,9 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     setUndo(null);
     navigatePage(undo.targetPageId, undo.todoIds[0]);
   }
+  useRecurringDate(dateKey, isActive);
+  const [briefing,setBriefing] = useState(false);
+  const [repeating,setRepeating] = useState<RepeatDraft>();
   const [managing, setManaging] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [memoId, setMemoId] = useState<string | null>(null);
@@ -307,6 +314,7 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
           ? [{ label: "작게 나누기", value: "breakdown", icon: <FiGitBranch /> }] : []),
         { label: "할 일 선택", value: "select", icon: <FiLayers /> },
         { label: "제목 수정", value: "edit", icon: <FiEdit2 /> },
+        { label: "반복 할 일", value: "repeat", icon: <FiRepeat /> },
         { label: "집중·알림 설정", value: "focus", icon: <FiClock /> },
         ...(!todo?.done ? [{ label: "다음 행동 메모", value: "note", icon: <FiEdit3 /> }] : []),
         { label: "원문 보기", value: "source", icon: <FiFileText /> },
@@ -315,6 +323,10 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
     });
     if (!isOriginalRoute(origin)) return;
     if (choice === "source") goPage("/memo", { query: { todoId: item.id } });
+    else if (choice === "repeat" && todo) setRepeating({
+      sourceTodoId:todo.id, content:todo.content, weekdays:[parseDateKey(dateKey).getDay()],
+      time:todo.scheduledStartAt ? new Date(todo.scheduledStartAt).toTimeString().slice(0,5) : "",
+    });
     else if (choice === "note") setMemoId(item.id);
     else if (choice === "breakdown") setBreakdownId(item.id);
     else if (choice === "select") move.toggle(item.id);
@@ -514,6 +526,8 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
         if (target.id !== pageId) navigatePage(target.id, id);
         context.handleDateTaskAction(id, "start");
       }} />}
+    {repeating && isActive && <RepeatPanel initial={repeating} date={dateKey} close={()=>setRepeating(undefined)} />}
+    {briefing && isActive && dateKey === today && <Briefing today={today} todos={log?.todos ?? []} close={()=>setBriefing(false)} />}
     {managing && isActive && <PageManager
       pages={pages.map(p => ({ id: p.id, todos: p.todoIds.flatMap(id => {
         const item = itemMap.get(id);
@@ -535,6 +549,7 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       onCreate={() => { setManaging(false); void createPage(); }}
       onReorder={ids => void reorderPages(ids)}
       onDelete={pageId !== VIRTUAL_PAGE_ID ? deletePage : undefined}
+      onBrief={dateKey === today ? ()=>{setManaging(false);setBriefing(true);} : undefined}
       onSuggest={canSuggest ? () => { setManaging(false); setSuggesting(true); } : undefined}
       onRest={session.active === null && dateKey === today ? () => { setManaging(false); void startRest(); } : undefined}
     />}

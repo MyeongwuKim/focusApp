@@ -393,3 +393,58 @@ Chromium 모의 브리지에서 두 번째 구간의 시작 신호 전에 마치
 - `apps/web-ui/src/features/capture/bridge.ts`
 - `apps/mobile/plugins/focus-live-activity/DayloCapture.swift`
 - `apps/web-ui/e2e/daylo-thinking.spec.ts`
+
+## 반복 할 일을 동시에 생성할 때 쓰기 충돌로 재시도가 소진되는 문제
+
+### 문제
+
+격리한 MongoDB에서 같은 날짜를 동시에 열면 최초 생성 요청이 끝나기 전에 다른 요청이 재시도 네 번을 모두 소진하는 경우가 있었다.
+
+### 원인
+
+인증 상태와 생성 이력을 같은 트랜잭션에서 확인한다. 동일한 사용자에 대한 경쟁 쓰기가 바로 거부되면 대기 없이 시작한 다음 시도도 같은 미완료 트랜잭션과 충돌한다.
+
+### 해결
+
+쓰기 충돌과 중복 키 오류에만 20, 40, 80ms 간격을 두고 트랜잭션을 다시 시작한다. 매번 규칙과 생성 이력을 다시 읽는다. 날짜별 할 일과 생성 이력은 함께 커밋한다.
+
+### 개선 결과
+
+다른 요청이 이미 반영한 날짜는 건너뛰고, 이후 해당 일을 삭제해도 같은 규칙으로 복원하지 않는다.
+
+### 검증
+
+격리한 MongoDB에서 동시 생성과 재요청, 중단, 기존 일지 보존을 확인했다. 운영 환경의 경합 빈도는 측정하지 않았다.
+
+### 관련 코드
+
+- `apps/api/src/modules/routine-template/recurring.repository.ts`
+- `apps/api/src/modules/routine-template/recurring.test.ts`
+
+## 웹 번들 다운로드 이벤트 간격에 따라 진행률이 뛰고 완료 표시가 사라지는 문제
+
+### 문제
+
+모의 ZIP 다운로드에서 전송률이 11%에서 91%로 뛴 뒤 파일 확인과 압축 해제를 거쳐 앱 시작 단계에서 메모가 다시 비었다.
+
+### 원인
+
+XHR이 전달한 누적 바이트를 즉시 그렸다. 설치 성공과 기존 번들 실행이 같은 시작 메시지를 사용해 화면에서 두 경우를 구분할 수 없었다.
+
+### 해결
+
+표시값을 프레임 단위로 측정값까지 이동하고, 크기를 모르면 숫자를 숨긴다. 설치 상태 저장이 끝난 경우에만 별도 완료 메시지를 보내고 메모를 채운 채 홈 전환을 기다린다.
+
+### 개선 결과
+
+다운로드 이벤트 사이에도 표시값이 이어지며 기존 번들 실행에는 완료 연출이 추가되지 않는다.
+
+### 검증
+
+워커와 표시 로직 테스트 15개가 통과했다. React Native Web 모의 실행에서 11%와 91% 사이의 중간값, 빠른 설치 완료, 일반 실행, 모션 감소 시 종료를 확인했다. 실기기 전송 속도는 측정하지 않았다.
+
+### 관련 코드
+
+- `apps/mobile/src/features/webui/webUiVersionWorker.ts`
+- `apps/mobile/src/features/webui/components/FocusLaunchOverlay.tsx`
+- `apps/mobile/src/features/webui/launchPresentation.ts`

@@ -255,3 +255,15 @@
 .daylo-task-row[data-flow-current] .daylo-subtask-progress { order:1; margin-left:var(--title-start); }
 .daylo-task-row[data-flow-current][data-subtasks] .daylo-task-detail { flex-basis:calc(100% - var(--title-start) - var(--style-gap) - 4em); }
 .daylo-task-row[data-flow-current] .daylo-subtask-list { order:2; }
+
+/* 오늘의 마지막 체크에만 한 번 인사한다. 메뉴가 열리면 닫기 동작이 우선한다. */
+@media (prefers-reduced-motion:no-preference) {
+  .daylo-pop .pip-bow {
+    animation:daylo-pip-bow 920ms ease-in-out;
+  }
+  .daylo-pop.is-open .pip-bow { transform:none!important; }
+}
+@keyframes daylo-pip-bow {
+  0%, 100% { transform:none; }
+  42%, 54% { transform:translateY(4px) rotate(9deg) scaleY(.9); }
+}

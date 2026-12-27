@@ -1,3 +1,5 @@
+import { planningResolvers, planningTypeDefs } from "../modules/planning/planning.resolver.js";
+import { recurringResolvers, recurringTypeDefs } from "../modules/routine-template/recurring.resolver.js";
 import { executionResolvers } from "../modules/execution/execution.resolver.js";
 import { executionTypeDefs } from "../modules/execution/execution.schema.js";
 import { breakdownResolvers, breakdownTypeDefs } from "../modules/breakdown/breakdown.resolver.js";
@@ -56,6 +58,8 @@ export const typeDefs = [
   `,
 
   dailyLogTypeDefs,
+  recurringTypeDefs,
+  planningTypeDefs,
   executionTypeDefs,
   breakdownTypeDefs,
   userTypeDefs,
@@ -70,6 +74,8 @@ export const typeDefs = [
 
 export const resolvers = mergeResolvers(
   dailyLogResolvers,
+  recurringResolvers,
+  planningResolvers,
   executionResolvers,
   breakdownResolvers,
   userResolvers,

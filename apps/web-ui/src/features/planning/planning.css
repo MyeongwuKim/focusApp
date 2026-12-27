@@ -1,0 +1,16 @@
+.next-panel:has(.pip-fields,.pip-entry){ overflow-y:auto; overscroll-behavior:contain }
+.pip-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;border:0;min-width:0;padding:0;margin:0}
+.pip-fields label{font:var(--daylo-type-label);color:var(--daylo-muted)}
+.pip-fields input{color:var(--daylo-text);box-sizing:border-box}
+.pip-fields .next-choices button{min-width:0;padding-inline:0}
+.pip-entry{min-width:0;overflow-wrap:anywhere;font:var(--daylo-type-menu)}
+.pip-entry + button{flex:none}
+.pip-brief{width:32px;height:32px;background:var(--daylo-primary);border-radius:10px;vertical-align:middle;margin-right:6px}
+.next-brief-title{display:flex;align-items:center;gap:4px}
+.repeat-field { display:flex; background:var(--daylo-canvas); border-radius:14px; }
+.repeat-field button { display:flex; align-items:center; gap:10px; min-height:50px; padding:0 14px; font:var(--daylo-type-menu); }
+.repeat-field button:first-child { flex:1; }
+.repeat-field svg { color:var(--daylo-muted); }
+.repeat-field span { margin-left:auto; color:var(--daylo-primary-ink); font-variant-numeric:tabular-nums; }
+/* 시간 휠 뒤로 반복 시트의 상단만 잘려 보이지 않게 한다. */
+body:has(> .time-picker-sheet-overlay) .next-panel:has(.repeat-field) { visibility:hidden; }

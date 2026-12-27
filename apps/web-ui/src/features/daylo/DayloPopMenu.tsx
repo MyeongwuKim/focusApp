@@ -1,4 +1,5 @@
 import { DayloPip } from "./DayloPip";
+import { usePipReaction } from "./pipReaction";
 import { usePipExpression } from "./usePipExpression";
 import type { DailyLogPayload } from "../../api/dailyLogApi";
 import { useEffect, useRef } from "react";
@@ -40,5 +41,8 @@ export function DayloPopMenu({ open, dateSearch }: { open: boolean; dateSearch: 
 /** 날짜가 바뀌면 이전 체크 표정을 지우되 메뉴 버튼의 키보드 포커스는 유지한다. */
 function PipToggle({ date, log }: { date: string; log?: DailyLogPayload | null }) {
   const expression = usePipExpression(log, date);
-  return <DayloPip expression={expression} toggle />;
+  const reaction = usePipReaction(date);
+  const bow = reaction === "goodnight" && expression === "happy";
+  return <DayloPip expression={reaction === "organized" ? "happy" : expression}
+    className={bow ? "pip-bow" : undefined} toggle />;
 }

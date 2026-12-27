@@ -154,7 +154,11 @@ it("나중에 검색 결과에서 선택한 원문 위치만 일정 시트로 �
   fireEvent.change(screen.getByRole("searchbox"), {target:{value:"우표"}});
   fireEvent.submit(screen.getByRole("search"));
   fireEvent.click(await screen.findByRole("button", {name:/나중에 · 2026/}));
-  fireEvent.change(screen.getByLabelText("날짜 지정"), {target:{value:"2026-12-13"}});
+  fireEvent.click(screen.getByLabelText("날짜 지정"));
+  fireEvent.change(screen.getByLabelText("연월 이동"), {target:{value:"2026-12"}});
+  fireEvent.click(screen.getByLabelText("2026-12-13"));
+  expect(move).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("12월 13일 적용"));
   expect(await screen.findByText("2026.12.13 할 일로 옮겼어요.")).toBeVisible();
   expect(move).toHaveBeenCalledWith({recordId: "first", start: 12, dateKey: "2026-12-13", remove:false, useSuggestion:false});
   expect(screen.queryByRole("dialog")).toBeNull();

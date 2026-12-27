@@ -1,5 +1,6 @@
 import { settingsTitle } from "./features/settings/menu";
 import { FiChevronLeft, FiSearch } from "react-icons/fi";
+import { OfflineThoughtSync } from "./features/thinking-space/OfflineThoughtStatus";
 import { CaptureProvider } from "./features/capture/CaptureProvider";
 import { DayloHomeRootPage } from "./pages/DayloHomeRootPage";
 import { ThinkingSpaceRoutePage } from "./pages/ThinkingSpaceRoutePage";
@@ -543,6 +544,7 @@ function App() {
         />
 
         <CaptureProvider key={getAuthSessionGeneration()} thinking={activeRoute === "thinking"}>
+        <OfflineThoughtSync />
         <section className="app-shell daylo-shell">
           <div className="daylo-home-wrap" inert={Boolean(overlayRoute) || isDrawerOpen}>
             <DayloHomeRootPage isActive={!overlayRoute && !isDrawerOpen} search={locationSearch} />

@@ -1,3 +1,4 @@
+import { reactWithPip } from "../daylo/pipReaction";
 import type { QueryClient } from "@tanstack/react-query";
 import { undoThoughtConversion, type ThoughtRecord } from "../../api/thoughtApi";
 import { reconcileThoughtQueries } from "../../queries/thought/queries";
@@ -9,6 +10,7 @@ let dismissActive: (() => void) | null = null;
 /** 확정된 결과의 요약, 다른 날짜 이동, 실행 취소는 화면 전환 이후에도 접근 가능하다. */
 export function showThoughtFlowNotice(input: {
   record: ThoughtRecord;
+  newlyCommitted: boolean;
   session: ThoughtSession;
   queryClient: QueryClient;
   openDate: (dateKey: string, pageId: string | null) => void;
@@ -17,6 +19,7 @@ export function showThoughtFlowNotice(input: {
   if (!isThoughtSessionCurrent(input.session)) return;
   const created = input.record.results.filter(item => item.status === "created");
   if (!created.length) return;
+  const clearSmile = input.newlyCommitted ? reactWithPip(input.record.targetDateKey, "organized") : undefined;
   const otherDates = created.filter(item => item.dateKey !== input.record.targetDateKey);
   const later = input.record.results.filter(item => item.status === "later").length;
   const duplicates = input.record.results.filter(item => item.status === "duplicate").length;
@@ -34,6 +37,7 @@ export function showThoughtFlowNotice(input: {
   let timer: ReturnType<typeof setTimeout>;
   const dismiss = () => {
     clearTimeout(timer);
+    clearSmile?.();
     host.remove();
     if (dismissActive === dismiss) dismissActive = null;
   };
@@ -48,6 +52,7 @@ export function showThoughtFlowNotice(input: {
     try {
       const result = await undoThoughtConversion(input.record.id);
       if (!isThoughtSessionCurrent(input.session)) return dismiss();
+      clearSmile?.();
       await reconcileThoughtQueries(input.queryClient, [...input.record.affectedDates, ...result.affectedDates]);
       message.textContent = "할 일을 되돌렸어요. 원문은 보관함에 남아 있어요.";
       undo.remove();

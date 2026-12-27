@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import align from "../../../../assets/images/align.json";
-import { launchPresentation } from "../launchPresentation";
+import { advanceProgress, launchPresentation, noteTarget } from "../launchPresentation";
 import type { WebUiVersionProgress } from "../webUiVersionWorker";
 import { LaunchPages } from "./LaunchPages";
 
@@ -14,47 +14,54 @@ type FocusLaunchOverlayProps = {
   onRetry?: () => void;
 };
 
-/** 이동하는 경계 왼쪽은 연속된 면으로, 남은 구간은 캡슐로 표시한다. */
-function DownloadRail({ percent, reduceMotion }: { percent: number; reduceMotion: boolean }) {
-  const remaining = percent === 100 ? 0 : Math.max(1, Math.round((100 - percent) * 8 / 100));
-  const progress = useRef(new Animated.Value(percent)).current;
+/** 잦은 전송 이벤트가 들어와도 다음 프레임을 취소하지 않고 목표만 바꾼다. */
+function useNoteProgress(target: number | null, reduced: boolean | null) {
+  const [shown, setShown] = useState(0);
+  const animation = useRef({ goal:0, value:0, previous:0, frame:null as number | null });
   useEffect(() => {
-    if (reduceMotion !== false) {
-      progress.setValue(percent);
+    const state = animation.current;
+    return () => {
+      if (state.frame !== null) cancelAnimationFrame(state.frame);
+      state.frame = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const state = animation.current;
+    state.goal = target ?? 0;
+    if (!state.goal || reduced !== false) {
+      if (state.frame !== null) cancelAnimationFrame(state.frame);
+      state.frame = null;
+      state.value = reduced ? state.goal : 0;
+      setShown(state.value);
       return;
     }
-    const motion = Animated.timing(progress, {
-      toValue:percent, duration:145, easing:Easing.out(Easing.cubic), useNativeDriver:false,
-    });
-    motion.start();
-    return () => motion.stop();
-  }, [percent, progress, reduceMotion]);
-
-  return (
-    <View accessible accessibilityRole="progressbar" accessibilityLabel="다운로드 진행률"
-      accessibilityValue={{ min:0, max:100, now:percent }} style={styles.meter}>
-      <Text style={styles.percent} maxFontSizeMultiplier={1.35}>{percent}%</Text>
-      <View style={styles.rail}>
-        <Animated.View style={[styles.fill, {
-          width:progress.interpolate({ inputRange:[0,100], outputRange:["0%","100%"] }),
-        }]} />
-        {remaining > 0 && (
-          <View style={[styles.remaining, { marginLeft:percent === 0 ? 0 : Math.min(6, 100 - percent) }]}>
-            {Array.from({ length:remaining }, (_, i) => <View key={i} style={styles.segment} />)}
-          </View>
-        )}
-      </View>
-    </View>
-  );
+    if (state.frame !== null || state.value === state.goal) return;
+    function tick() {
+      const now = performance.now();
+      state.value = advanceProgress(state.value, state.goal, now - state.previous);
+      state.previous = now;
+      setShown(Math.floor(state.value));
+      state.frame = state.value < state.goal ? requestAnimationFrame(tick) : null;
+    }
+    state.previous = performance.now();
+    state.frame = requestAnimationFrame(tick);
+  }, [target, reduced]);
+  if (target === null || reduced === true) return target;
+  return Math.min(target, shown);
 }
 
-/** 시각적 로딩 문구는 생략하고 보조 기술에는 현재 단계를 알린다. */
+/** 실제 설치가 끝났을 때만 완료 동작을 기다린다. 일반 실행은 즉시 기존 전환을 시작한다. */
 export function FocusLaunchOverlay({
   statusMessage, isReady, onExitComplete, onOverlayReady, errorMessage, onRetry,
 }: FocusLaunchOverlayProps) {
   const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
   const opacity = useRef(new Animated.Value(1)).current;
   const { label, percent } = launchPresentation(statusMessage);
+  const installed = statusMessage === "업데이트 적용 완료" && !errorMessage;
+  const progress = useNoteProgress(errorMessage ? 0 : noteTarget(statusMessage, percent), reduceMotion);
+  const finishing = installed && isReady && progress === 100 && reduceMotion === false;
+  const waiting = installed && reduceMotion === false && progress !== 100;
 
 
   useEffect(() => {
@@ -70,7 +77,7 @@ export function FocusLaunchOverlay({
   }, []);
 
   useEffect(() => {
-    if (!isReady) {
+    if (!isReady || waiting) {
       opacity.setValue(1);
       return;
     }
@@ -79,14 +86,14 @@ export function FocusLaunchOverlay({
       return;
     }
     const motion = Animated.timing(opacity, {
-      toValue:0, duration:320, easing:Easing.in(Easing.cubic), useNativeDriver:true,
+      toValue:0, delay:finishing ? 220 : 0, duration:320, easing:Easing.in(Easing.cubic), useNativeDriver:true,
     });
     motion.start(({ finished }) => { if (finished) onExitComplete(); });
     return () => motion.stop();
-  }, [isReady, onExitComplete, opacity, reduceMotion]);
+  }, [isReady, onExitComplete, opacity, reduceMotion, waiting, finishing]);
 
   return (
-    <Animated.View style={[styles.overlay, { opacity }]} accessibilityViewIsModal onLayout={onOverlayReady}>
+    <Animated.View style={[styles.overlay, { opacity }]} accessibilityViewIsModal onLayout={errorMessage ? onOverlayReady : undefined}>
       {errorMessage ? (
         <ScrollView style={{ width: "100%" }} contentContainerStyle={styles.details}>
           <View style={styles.errorCard}>
@@ -99,15 +106,18 @@ export function FocusLaunchOverlay({
             )}
           </View>
         </ScrollView>
-      ) : reduceMotion !== null && (
-        <LaunchPages still={reduceMotion} ready={isReady}>
-          {percent !== null ? (
-            <DownloadRail percent={percent} reduceMotion={reduceMotion} />
-          ) : (
-            <View accessible accessibilityRole="progressbar" accessibilityLabel={label || "Daylo 준비 중"}
-              accessibilityLiveRegion="polite" style={{ width: 1, height: 1 }} />
-          )}
-        </LaunchPages>
+      ) : (
+        <>
+          <LaunchPages onReady={onOverlayReady} still={reduceMotion !== false || (isReady && !installed)}
+            finishing={finishing} progress={progress} />
+          <View style={styles.meter} accessible accessibilityRole="progressbar"
+            accessibilityLabel={label || "Daylo 준비 중"} accessibilityLiveRegion="polite"
+            accessibilityValue={percent === null ? undefined : { min:0, max:100, now:percent }}>
+            <Text style={styles.label} maxFontSizeMultiplier={1.5}>
+              {label}{percent !== null && <Text style={styles.percent}>  {progress}%</Text>}
+            </Text>
+          </View>
+        </>
       )}
     </Animated.View>
   );
@@ -115,7 +125,7 @@ export function FocusLaunchOverlay({
 
 const styles = StyleSheet.create({
   overlay: {
-    ...StyleSheet.absoluteFillObject, zIndex:30, backgroundColor:align.iris,
+    ...StyleSheet.absoluteFillObject, zIndex:30, backgroundColor:align.canvas,
     alignItems:"center", justifyContent:"center",
   },
   details: {
@@ -126,12 +136,9 @@ const styles = StyleSheet.create({
     alignItems:"center", gap:16,
   },
   status: { color:"#23232B", fontSize:21, lineHeight:29, fontWeight:"600", letterSpacing:-0.55, textAlign:"center" },
-  meter: { width:"50%", alignItems:"flex-end", gap:8 },
-  percent: { color:"#23232B", fontSize:17, fontWeight:"500", fontVariant:["tabular-nums"] },
-  rail: { width:"100%", height:7, flexDirection:"row", overflow:"hidden" },
-  remaining: { flex:1, flexDirection:"row", gap:3, overflow:"hidden" },
-  segment: { flex:1, borderRadius:6, backgroundColor:"#EAE6FC" },
-  fill: { height:"100%", borderRadius:6, backgroundColor:align.iris },
+  meter: { position:"absolute", bottom:"13%", alignItems:"center" },
+  label: { color:"#696675", fontSize:15, fontWeight:"500" },
+  percent: { color:"#6252CE", fontWeight:"700", fontVariant:["tabular-nums"] },
   retry: { backgroundColor:align.iris, paddingHorizontal:26, minHeight:48, borderRadius:18, justifyContent:"center" },
   retryText: { fontSize:16, fontWeight:"600", color:align.paper },
   pressed: { opacity:0.8 },

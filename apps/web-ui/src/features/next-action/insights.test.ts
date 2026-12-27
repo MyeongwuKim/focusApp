@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reviewWeek, suggestNow, type HistoryEntry } from "./insights";
+import { reminderTime, reviewWeek, suggestNow, type HistoryEntry } from "./insights";
 
 const now = new Date(2026, 11, 23, 10);
 const task = { id:"a", content:"종이책 읽기", targetFocusMinutes:null, done:false, scheduledStartAt:null, startedAt:null };
@@ -43,4 +43,12 @@ describe("기록에 근거한 다음 행동", () => {
     expect(reviewWeek([past(15),past(17),moved], "2026-12-14","2026-12-19").suggestion).toContain("오전");
     expect(reviewWeek([past(15),past(17),moved], "2026-12-14","2026-12-20").moved).toBe(moved);
   });
+});
+
+it("같은 제목으로 여러 날 완료한 기록만 사용하고 이미 지난 시각은 추천하지 않는다",()=>{
+  const history=[past(15),past(17)];
+  expect(reminderTime(history,task.content,"08:00")).toMatchObject({time:"08:49",days:2});
+  expect(reminderTime(history,task.content,"09:00")).toBeNull();
+  expect(reminderTime(history,"다른 일","00:00")).toBeNull();
+  expect(reminderTime([past(15),past(15)],task.content,"00:00")).toBeNull();
 });

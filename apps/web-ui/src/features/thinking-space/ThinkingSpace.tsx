@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { LuSparkles } from "react-icons/lu";
-import { FiArrowLeft, FiX } from "react-icons/fi";
+import { OfflineThoughtStatus } from "./OfflineThoughtStatus";
+import { SchedulePanel } from "../planning/SchedulePanel";
+import { toast } from "../../stores";
+import { FiArrowLeft, FiCalendar, FiX } from "react-icons/fi";
 import type { ThoughtChoice, ThoughtRecord } from "../../api/thoughtApi";
 import { reconcileThoughtQueries } from "../../queries/thought/queries";
 import { useAppNavigation } from "../../providers/AppNavigationProvider";
@@ -118,6 +121,7 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
   const mirrorRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const [flowRecord, setFlowRecord] = useState<ThoughtRecord|null>(null);
+  const [planning, setPlanning] = useState(false);
   const [manual, setManual] = useState(false);
   const [editing, setEditing] = useState(false);
   // 지운 원문은 열린 시트에서만 잠시 복원할 수 있게 한다.
@@ -163,7 +167,7 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
         // 전환 렌더링에 실패해도 실제 페이지를 열고 저장 결과는 유지한다.
         if (isThoughtSessionCurrent(session)) destination();
       }
-      showThoughtFlowNotice({record,session,queryClient,openDate:navigateToDate});
+      showThoughtFlowNotice({record,session,queryClient,openDate:navigateToDate,newlyCommitted:animate});
     } finally {
       release();
     }
@@ -255,6 +259,11 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
   if (manual && canAddManually) {
     return <ThinkingSheet><ManualTaskEditor draft={state.draft} scope={scope} previousTarget={previousTarget} dateLabel={dateLabel} onCancel={() => setManual(false)} onAdded={navigateToDate} /></ThinkingSheet>;
   }
+  if (planning) return <SchedulePanel initial={state.draft.sourceText} close={()=>setPlanning(false)} saved={command=>{
+    if (state.draft.sourceText === command) state.edit("");
+    setPlanning(false);
+    toast.positive("일정에 반영했어요.");
+  }} />;
   const draftAction = !dictating && !state.isBusy && !retry && !state.record && !flowRecord &&
     (state.draft.sourceText || clearedText) ? (
       <button type="button" className="daylo-draft-action"
@@ -273,7 +282,11 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
       </button>
     ) : null;
   return (
-    <ThinkingSheet action={draftAction} animateExit={!state.isBusy && !flowRecord}>
+    <ThinkingSheet action={<>{draftAction}
+      {capture && !retry && !dictating && !state.isBusy && !archiveId &&
+        <button type="button" className="daylo-icon-button" style={{marginLeft:draftAction ? 0 : "auto"}}
+          aria-label="일정 조정" onClick={()=>setPlanning(true)}><FiCalendar size={18}/></button>}
+    </>} animateExit={!state.isBusy && !flowRecord}>
     <section className="daylo-thinking-space" data-restored={review?.id === restoredRecordId || undefined} onKeyDown={event => {
       if ((active !== null || bulkOpen) && event.key === "Escape" && !event.nativeEvent.isComposing) {
         event.stopPropagation();
@@ -312,6 +325,7 @@ export function ThinkingSpace({scope,dateKey,pageId,archiveId}: {scope:string;da
       {review && <InferredSuggestions results={review.results} choices={state.choices}
         active={active} disabled={state.isBusy} onOpen={openPicker} />}
       <div className="daylo-thought-footer">
+        <OfflineThoughtStatus scope={scope} />
         {tooLong && <p className="daylo-thought-feedback is-error" role="alert">한 번에 {MAX_LENGTH.toLocaleString("ko-KR")}자까지 정리할 수 있어요. 작성한 내용은 그대로 유지되니 나누어 정리해 주세요.</p>}
         {state.feedback && <div className={"daylo-thought-feedback"+(state.feedback.error?" is-error":"")} role={state.feedback.error?"alert":"status"}>
           {state.feedback.message}

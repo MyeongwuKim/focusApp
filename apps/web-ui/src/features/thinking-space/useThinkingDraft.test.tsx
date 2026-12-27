@@ -9,6 +9,7 @@ import { formatDateKey } from "../../utils/holidays";
 import { isPlanDate } from "./thoughtPlanning";
 import { readThoughtSession, thoughtDraftKey } from "./thoughtDraft";
 import { setHistoryEnabled, useHistoryPreference } from "./historyPreference";
+import { pendingThoughtCount, startThoughtSync } from "./offlineThoughts";
 import { useThinkingDraft } from "./useThinkingDraft";
 import type { CreateThoughtInput, ThoughtRecord } from "../../api/thoughtApi";
 
@@ -730,4 +731,100 @@ it("공유·음성 텍스트는 마지막 초안에 이어 쓰며 길이 초과�
   expect(hook.result.current.draft.sourceText).toBe("기존 초안\n새 문장");
   act(() => useAuthStore.getState().clearAuth());
   expect(insert("뒤늦은 도착")).toBe(false);
+});
+
+describe("오프라인 원문 보관", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("두 건을 대기하고 시트를 닫은 뒤 연결이 여러 번 복구돼도 순서대로 한 번씩만 보낸다", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const sent: CreateThoughtInput[] = [];
+    const convert = vi.fn();
+    server.use(
+      graphql.mutation("CreateThought", ({ variables }) => {
+        const input = variables.input as CreateThoughtInput;
+        sent.push(input);
+        return HttpResponse.json({ data: { createThought: buildRecord(input, "saved") } });
+      }),
+      graphql.mutation("ConvertThought", () => { convert(); return HttpResponse.error(); }),
+    );
+    const hook = mount();
+    const stop = startThoughtSync(readThoughtSession()!, hook.queryClient);
+    try {
+      for (const text of ["첫 메모", "둘째 메모"]) {
+        act(() => hook.result.current.edit(text));
+        await act(() => hook.result.current.saveOnly());
+        expect(hook.result.current.draft.sourceText).toBe("");
+      }
+      hook.unmount();
+      expect(sent).toHaveLength(0);
+      expect(pendingThoughtCount(hook.scope)).toBe(2);
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+      await waitFor(() => expect(pendingThoughtCount(hook.scope)).toBe(0));
+      expect(sent.map(input => input.sourceText)).toEqual(["첫 메모", "둘째 메모"]);
+      expect(sent[0].clientRecordId).not.toBe(sent[1].clientRecordId);
+      expect(sent[0]).toMatchObject({ targetPageId: "page-1", targetDateKey: dateKey, mode: "current" });
+      expect(convert).not.toHaveBeenCalled();
+    } finally { stop(); }
+  });
+
+  it("동기화 중 응답을 잃으면 같은 요청 ID로 다시 저장하고 새 초안은 유지한다", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const sent: CreateThoughtInput[] = [];
+    server.use(graphql.mutation("CreateThought", ({ variables }) => {
+      const input = variables.input as CreateThoughtInput;
+      sent.push(input);
+      if (sent.length === 1) return HttpResponse.error();
+      return HttpResponse.json({ data: { createThought: buildRecord(input, "saved") } });
+    }));
+    const hook = mount();
+    act(() => hook.result.current.edit("전송할 메모"));
+    await act(() => hook.result.current.saveOnly());
+    act(() => hook.result.current.edit("새 메모"));
+    online.mockReturnValue(true);
+    const stop = startThoughtSync(readThoughtSession()!, hook.queryClient);
+    try {
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(pendingThoughtCount(hook.scope)).toBe(1);
+      window.dispatchEvent(new Event("online"));
+      await waitFor(() => expect(pendingThoughtCount(hook.scope)).toBe(0));
+      expect(sent[1]).toEqual(sent[0]);
+      expect(hook.result.current.draft.sourceText).toBe("새 메모");
+    } finally { stop(); }
+  });
+
+  it("계정을 교체하면 이전 사용자의 대기열을 비우고 전송하지 않는다", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const create = vi.fn();
+    server.use(graphql.mutation("CreateThought", () => { create(); return HttpResponse.error(); }));
+    const hook = mount();
+    const stop = startThoughtSync(readThoughtSession()!, hook.queryClient);
+    try {
+      act(() => hook.result.current.edit("계정별 메모"));
+      await act(() => hook.result.current.saveOnly());
+      expect(pendingThoughtCount(hook.scope)).toBe(1);
+      act(() => useAuthStore.getState().setAuthUser({ id: "other", email: "other@example.test" }));
+      expect(pendingThoughtCount(hook.scope)).toBe(0);
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+      expect(create).not.toHaveBeenCalled();
+    } finally { stop(); }
+  });
+
+  it("저장 공간이 부족할 때 원문과 요청 ID를 지우지 않는다", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const hook = mount();
+    act(() => hook.result.current.edit("복구할 메모"));
+    const { clientRecordId } = hook.result.current.draft;
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.endsWith(":outbox")) throw new DOMException("QuotaExceededError");
+      return write.call(this, key, value);
+    });
+    await act(() => hook.result.current.saveOnly());
+    expect(hook.result.current.draft).toMatchObject({ clientRecordId, sourceText: "복구할 메모" });
+    expect(hook.result.current.feedback?.error).toBe(true);
+  });
 });

@@ -2,7 +2,7 @@
   pointer-events: none;
   position: absolute;
   inset: 0;
-  padding: 2px 0 16px;
+  padding: 2px 0 0 34px;
   font: var(--daylo-type-editor);
   letter-spacing: var(--daylo-track-heading);
   color: var(--daylo-muted);
@@ -40,4 +40,28 @@
 
 @keyframes daylo-example-out {
   to { opacity: 0; filter: blur(3px); }
+}
+
+.daylo-waiting-pip {
+  position:absolute;
+  top:2px;
+  left:0;
+  width:26px;
+  height:26px;
+  pointer-events:none;
+  --pip-paper:var(--daylo-surface);
+  --pip-ink:var(--daylo-text);
+  --pip-back:var(--daylo-accent);
+}
+.daylo-waiting-pip .pip-face > path { fill:var(--daylo-primary); }
+@media (prefers-reduced-motion:no-preference) {
+  .daylo-waiting-pip ellipse {
+    transform-box:fill-box;
+    transform-origin:center;
+    animation:daylo-waiting-blink 4.3s ease-in-out infinite;
+  }
+}
+@keyframes daylo-waiting-blink {
+  0%, 67%, 71%, 100% { transform:translateX(10px); }
+  69% { transform:translateX(10px) scaleY(.12); }
 }

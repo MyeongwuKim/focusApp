@@ -93,7 +93,7 @@ test("업데이트가 있을 때 전송 바이트와 실제 ZIP 처리 순서를
     { phase:"download", receivedBytes:64, totalBytes:data.byteLength },
     { phase:"verify" }, { phase:"extract" },
   ]);
-  assert.equal(events.at(-1), "앱 시작중...");
+  assert.equal(events.at(-1), "업데이트 적용 완료");
   assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "2.0.0");
 });
 
@@ -153,6 +153,7 @@ test("시간 초과·HTTP 오류·잘못된 ZIP은 설치 버전을 유지하고
       this.status=200; this.response=new ArrayBuffer(7); this.onload();
     });
     const { entryUri } = await run();
+    assert.equal(events.at(-1), "앱 시작중...");
     assert.equal(await fs.readAsStringAsync(entryUri), "<main>Daylo</main>");
     assert.equal((await worker.readStoredWebUiReleaseSnapshot()).version, "1.0.0");
   }

@@ -30,7 +30,7 @@ test("핍의 배경색과 페이지, 눈은 홈과 런처에서 같은 원화를
 });
 
 for (const { projectName } of [dev, prod]) {
-  test(`${projectName}은 아이콘 없는 Electric Iris 시작 화면과 동일한 운영 아이콘을 사용한다`, async t => {
+  test(`${projectName}은 핍과 메모가 있는 아이보리 시작 화면과 동일한 운영 아이콘을 사용한다`, async t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "align-ios-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const source = path.join(root, projectName);
@@ -48,17 +48,19 @@ for (const { projectName } of [dev, prod]) {
     const cache = path.join(root, ".expo");
     const [backup] = fs.readdirSync(cache);
     assert.equal(fs.readFileSync(path.join(cache, backup, "SplashScreenLegacy.imageset/image.png"), "utf8"), "legacy");
-    assert.equal(fs.readFileSync(path.join(cache, backup, "SplashScreenLogo.imageset/image.png"), "utf8"), "previous");
-    assert.equal(fs.existsSync(logo), false);
+    const art = fs.readFileSync(path.join(logo, "DayloStart@3x.png"));
+    assert.deepEqual(art, fs.readFileSync(path.join(__dirname, "../assets/images/daylo-start.png")));
+    assert.equal(art.readUInt32BE(16), 1530);
     assert.match(xml, /key="backgroundColor" name="SplashScreenBackground"/);
-    assert.doesNotMatch(xml, /imageView|SplashScreenLogo|SplashScreenLegacy|EXPO-SplashScreen/);
+    assert.match(xml, /image="SplashScreenLogo"/);
+    assert.match(xml, /multiplier="0.88"/);
     const icon = fs.readFileSync(path.join(catalog, "AppIcon.appiconset/App-Icon-1024x1024@1x.png"));
     assert.deepEqual(icon, fs.readFileSync(path.join(__dirname, "../assets/images/icon.png")));
     assert.equal(icon.readUInt32BE(16), 1024);
     assert.equal(icon.readUInt32BE(20), 1024);
     assert.equal(icon[25], 2);
     const { colors } = JSON.parse(fs.readFileSync(path.join(catalog, "SplashScreenBackground.colorset/Contents.json"), "utf8"));
-    assert.deepEqual(["red", "green", "blue"].map(channel => Math.round(Number(colors[0].color.components[channel]) * 255)), [99, 82, 232]);
+    assert.deepEqual(["red", "green", "blue"].map(channel => Math.round(Number(colors[0].color.components[channel]) * 255)), [248, 247, 244]);
     await syncIosBrandAssets(source);
     assert.equal(fs.readFileSync(storyboard, "utf8"), xml);
   });
@@ -91,19 +93,20 @@ test("Android는 어두운 화면에서도 동일한 캔버스와 런처 배경�
   }
 });
 
-test("Expo prebuild도 로고와 잔여 제약 없이 시작 화면을 생성한다", async () => {
+test("Expo prebuild도 같은 크기와 위치의 시작 화면을 생성한다", async () => {
   const { withPlugins, compileModsAsync } = require("expo/config-plugins");
   const { expo } = require("../app.json");
   const projectRoot = path.resolve(__dirname, "..");
-  // Expo가 storyboard provider를 등록하기 전에 정리 플러그인이 적용되어야 한다.
+  // Expo가 storyboard provider를 등록하기 전에 정렬 플러그인이 적용되어야 한다.
   const plugins = expo.plugins.filter(plugin =>
     plugin[0] === "expo-splash-screen" || plugin === "./plugins/with-iris-launch");
   const config = withPlugins({ name: dev.projectName, slug: expo.slug, _internal: { projectRoot } }, plugins);
   const result = await compileModsAsync(config, { projectRoot, platforms: ["ios"], introspect: true });
-  // 새 프로젝트의 Expo 템플릿에 남는 빈 imageView 배열은 실제 storyboard에 출력되지 않는다.
   const prebuild = path.dirname(require.resolve("@expo/prebuild-config", { paths: [require.resolve("expo")] }));
   const ib = require(path.join(prebuild, "plugins/unversioned/expo-splash-screen/InterfaceBuilder"));
   const storyboard = ib.toString(result._internal.modResults.ios.splashScreenStoryboard);
   assert.match(storyboard, /SplashScreenBackground/);
-  assert.doesNotMatch(storyboard, /imageView|SplashScreenLogo|EXPO-SplashScreen/);
+  assert.match(storyboard, /image="SplashScreenLogo"/);
+  assert.match(storyboard, /multiplier="0.88"/);
+  assert.match(storyboard, /multiplier="0.83"/);
 });

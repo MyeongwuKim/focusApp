@@ -31,7 +31,7 @@ it("진행·일시정지는 제외하고 선택한 항목만 다음 날의 지�
   const sheet = within(screen.getByRole("dialog", { name: "남은 할 일" }));
   expect(sheet.getByRole("button", { name: "0개 넘기기" })).toBeDisabled();
   fireEvent.click(sheet.getByRole("button", { name: "전체 선택" }));
-  expect((screen.getByLabelText("이월 날짜") as HTMLInputElement).value).toBe("2027-01-01");
+  expect((screen.getByLabelText("이월 날짜") as HTMLButtonElement).value).toBe("2027-01-01");
   expect(sheet.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
   fireEvent.click(sheet.getByText("청소"));
   await waitFor(() => expect(screen.getByRole("option", { name: "02 페이지" })).toBeTruthy());
@@ -60,7 +60,9 @@ it("본문에서 고른 항목을 유지하고 다른 날짜를 지정하면 새
   const sheet = within(screen.getByRole("dialog", { name: "남은 할 일" }));
   expect(sheet.getByRole("checkbox", { name: "독서" })).toBeChecked();
   fireEvent.change(await sheet.findByLabelText("추가할 페이지"), { target: { value: "first" } });
-  fireEvent.change(sheet.getByLabelText("이월 날짜"), { target: { value: "2027-01-04" } });
+  fireEvent.click(sheet.getByLabelText("이월 날짜"));
+  fireEvent.click(screen.getByLabelText("2027-01-04"));
+  fireEvent.click(screen.getByText("1월 4일 적용"));
   await waitFor(() => expect(sheet.getByRole("button", { name: "1개 넘기기" })).toBeEnabled());
   expect(sheet.queryByLabelText("추가할 페이지")).toBeNull();
   expect(submit).not.toHaveBeenCalled();

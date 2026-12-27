@@ -71,3 +71,17 @@ export function reviewWeek(entries: HistoryEntry[], start: string, end: string) 
     : null;
   return { completed: completed.length, moved, stats, suggestion };
 }
+
+/** 같은 일을 여러 날 마친 시각에서 보통 집중한 시간을 빼서 시작 알림을 제안한다. */
+export function reminderTime(history: HistoryEntry[], title: string, earliest: string) {
+  const matching = history.filter(item=>item.done && item.completedDateKey && item.completedHour != null &&
+    titleKey(item.title) === titleKey(title));
+  const stats = pattern(matching);
+  if (!stats.period) return null;
+  const hours = matching.flatMap(item=>item.completedHour != null && band(item.completedHour) === stats.best ? [item.completedHour] : [])
+    .sort((a,b)=>a-b);
+  const hour = hours[Math.floor(hours.length/2)];
+  const start = Math.max(0,hour*60-(stats.minutes ?? 0));
+  const time = [Math.floor(start/60),start%60].map(n=>String(n).padStart(2,"0")).join(":");
+  return time < earliest ? null : { time, days:stats.count, period:stats.period };
+}

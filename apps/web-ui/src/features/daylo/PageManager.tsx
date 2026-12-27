@@ -3,7 +3,7 @@ import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FiCheck, FiClock, FiPlay, FiSquare, FiPlus, FiTrash2, FiX, FiCompass } from "react-icons/fi";
+import { FiCheck, FiClock, FiPlay, FiSquare, FiPlus, FiTrash2, FiX, FiCompass, FiSun } from "react-icons/fi";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { useSortableSensors } from "../../hooks/useSortableSensors";
 import { reorderStringIdsByDrag } from "../../utils/dnd";
@@ -25,6 +25,7 @@ type Props = {
   onReorder: (ids: string[]) => void;
   onDelete?: () => void;
   onRest?: () => void;
+  onBrief?: () => void;
   onSuggest?: () => void;
   flow: {
     active: boolean;
@@ -75,7 +76,7 @@ function PagePreview({ page, number, current, sortable, busy, onSelect }: {
 }
 
 /** 현재 날짜의 페이지 미리보기를 보여 주고 저장과 화면 이동은 홈에 위임한다. */
-export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClose, onReorder, onDelete, onRest, onSuggest, restMinutes, flow }: Props) {
+export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClose, onReorder, onDelete, onRest, onSuggest, onBrief, restMinutes, flow }: Props) {
   const ids = pages.map(page => page.id);
   const sensors = useSortableSensors();
   const origin = useRef<string[] | null>(null);
@@ -140,6 +141,9 @@ export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClos
         <button type="button" className="page-manager-create" disabled={busy} onClick={onCreate}>
           <FiPlus aria-hidden />새 페이지
         </button>
+        {onBrief && <button type="button" className="action-sheet-panel__item" aria-haspopup="dialog" disabled={busy} onClick={onBrief}>
+          <span className="action-sheet-panel__item-label"><FiSun aria-hidden />핍의 아침 브리핑</span>
+        </button>}
         {onSuggest && <button type="button" className="action-sheet-panel__item" aria-haspopup="dialog" disabled={busy} onClick={onSuggest}>
           <span className="action-sheet-panel__item-label"><FiCompass aria-hidden />지금 뭐 하지?</span>
         </button>}

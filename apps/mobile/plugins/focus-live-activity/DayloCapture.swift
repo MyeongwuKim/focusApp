@@ -42,6 +42,12 @@ enum DayloCapture {
   typealias Reply = ([String: Any]) -> Void
 
   @MainActor static func handle(_ payload: NSDictionary, progress: @escaping Reply, reply: @escaping Reply) {
+    // 문서가 교체되는 동안 인증이 사라져도 이미 연 공유 시트는 닫아야 한다.
+    if payload["action"] as? String == "CANCEL_EXPORT", let id = payload["id"] as? String {
+      DayloExport.shared.cancel(id: id)
+      reply(["ok": true])
+      return
+    }
     guard let owner = payload["ownerId"] as? String, !owner.isEmpty,
           let credentials = FocusLiveActivityCredentials.read(), credentials.ownerId == owner,
           let store = DayloCaptureStore.shared, store.scope == credentials.scopeIdentifier,
@@ -51,6 +57,8 @@ enum DayloCapture {
     }
     let scope = credentials.scopeIdentifier
     switch payload["action"] as? String {
+    case "EXPORT":
+      DayloExport.shared.present(payload, id: id, scope: scope, reply: reply)
     case "NEXT":
       guard let item = store.next(scope: scope) else {
         reply(["ok": true, "item": NSNull()])

@@ -1,15 +1,26 @@
 const { withMod } = require("expo/config-plugins");
 
-// Expo 54는 이미지가 없어도 기본 로고의 중앙 정렬 제약과 리소스 참조를 남긴다.
-// 신규 prebuild와 기존 프로젝트 동기화에서 같은 정적 배경을 생성한다.
-function removeSplashLogo(storyboard) {
+// LaunchPages와 같은 폭 min(화면 폭, 높이 × 0.83, 510pt), 중심 높이 44%를 사용한다.
+function alignSplash(storyboard) {
   const view = storyboard.document.scenes[0].scene[0].objects[0].viewController[0].view[0];
-  const resources = storyboard.document.resources[0];
-  for (const group of view.constraints ?? []) {
-    if (group.constraint) group.constraint = group.constraint.filter(({ $ }) =>
-      $.firstItem !== "EXPO-SplashScreen" && $.secondItem !== "EXPO-SplashScreen");
-  }
-  if (resources.image) resources.image = resources.image.filter(({ $ }) => $.name !== "SplashScreenLogo");
+  const image = view.subviews[0].imageView.find(item => item.$.id === "EXPO-SplashScreen");
+  const firstItem = image.$.id;
+  const secondItem = view.$.id;
+  const constraint = (firstAttribute, extra = {}) => ({ $: {
+    firstItem, firstAttribute, secondItem, secondAttribute:firstAttribute,
+    id:"daylo-" + firstAttribute, ...extra,
+  }});
+  view.constraints = [{ constraint:[
+    constraint("centerX"),
+    constraint("centerY", { multiplier:"0.88" }),
+    constraint("width", { relation:"lessThanOrEqual" }),
+    constraint("width", { id:"daylo-height-limit", relation:"lessThanOrEqual", secondAttribute:"height", multiplier:"0.83" }),
+    constraint("height", { secondItem:firstItem, secondAttribute:"width" }),
+  ] }];
+  image.constraints = [{constraint:[
+    { $:{ firstAttribute:"width", relation:"lessThanOrEqual", constant:"510", id:"daylo-max" } },
+    { $:{ firstAttribute:"width", constant:"510", priority:"999", id:"daylo-preferred" } },
+  ]}];
   return storyboard;
 }
 
@@ -17,8 +28,8 @@ module.exports = config => withMod(config, {
   platform: "ios",
   mod: "splashScreenStoryboard",
   action(mod) {
-    mod.modResults = removeSplashLogo(mod.modResults);
+    mod.modResults = alignSplash(mod.modResults);
     return mod;
   },
 });
-module.exports.removeSplashLogo = removeSplashLogo;
+module.exports.alignSplash = alignSplash;

@@ -372,7 +372,7 @@ export default function WebViewScreen() {
     SplashScreen.hide();
     setOverlayReady(true);
   }, []);
-  // 일부 호스트에서 레이아웃 이벤트가 누락돼도 오류 안내와 재시도는 노출해야 한다.
+  // 일부 호스트에서 이미지 로드 이벤트가 누락돼도 오류 안내와 재시도는 노출해야 한다.
   useEffect(() => {
     if (overlayReady) return;
     const fallback = setTimeout(handleOverlayReady, 1500);
@@ -988,7 +988,7 @@ export default function WebViewScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style={hasLaunchOverlayExited ? statusBar : "light"} />
+      <StatusBar style={hasLaunchOverlayExited ? statusBar : "dark"} />
       {!hasLaunchOverlayExited ? (
         <FocusLaunchOverlay
           statusMessage={isCheckingNativeVersion ? "버전 체크중..." : launchStatusMessage}

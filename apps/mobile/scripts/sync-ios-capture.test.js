@@ -45,6 +45,7 @@ test("iOS 동기화는 테스트용 프로젝트에 공유 확장과 입력 모�
   assert.equal(once, twice);
   assert.match(twice,/DayloShare.appex in Embed Foundation Extensions/);
   assert.match(twice,/DayloCapture.swift in Sources/);
+  assert.match(twice,/DayloExport.swift in Sources/);
   assert.match(twice,/_shared\/DayloCaptureStore.swift/);
   assert.match(twice,/DayloShare\.appex/);
   assert.match(twice,/FocusLiveActivityWidget\.appex/);

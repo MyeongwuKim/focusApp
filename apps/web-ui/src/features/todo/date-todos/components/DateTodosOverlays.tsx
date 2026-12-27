@@ -22,6 +22,7 @@ export function DateTodosOverlays({
   closeMemoRoute,
 }: DateTodosOverlaysProps) {
   const {
+    items,
     handleDateAddTasks,
     resolvedMemoDateKey,
     editingActualFocus,
@@ -114,6 +115,7 @@ export function DateTodosOverlays({
       <TodoScheduleTimeModal
         isOpen={Boolean(editingScheduledStart)}
         dateKey={resolvedMemoDateKey}
+        taskTitle={items.find(item=>item.id === editingScheduledStart?.taskId)?.label}
         initialTime={editingScheduledStart?.initialTime ?? "09:00"}
         onClose={closeEditingScheduledStart}
         onSave={handleSaveScheduledStart}

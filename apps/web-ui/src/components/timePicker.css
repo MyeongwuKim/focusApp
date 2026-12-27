@@ -1,0 +1,62 @@
+.action-sheet-overlay.time-picker-sheet-overlay { z-index: 100; }
+.time-picker-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.time-picker-readout {
+  display: inline-flex;
+  overflow: hidden;
+  font: 650 1.625rem/1.3 var(--daylo-numbers);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--style-digit-spacing);
+  color: var(--daylo-primary-ink);
+}
+.time-picker-sheet-panel .time-picker-sheet__selection {
+  height: 44px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--daylo-primary) 12%, transparent);
+}
+.time-picker-sheet-panel .time-picker-wheel-grid [data-rwp] {
+  touch-action: none;
+  mask-image: linear-gradient(transparent, black 31% 69%, transparent);
+}
+.time-picker-sheet-panel .time-picker-wheel-grid .time-picker-wheel-highlight-wrapper {
+  background: var(--daylo-accent);
+  border-radius: calc(var(--style-input-radius) * .75);
+}
+.time-picker-wheel-grid [data-rwp]:focus-visible .time-picker-wheel-highlight-wrapper {
+  box-shadow: inset 0 0 0 2px var(--daylo-primary);
+}
+.time-picker-sheet-panel .time-picker-wheel-highlight-item {
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+.time-picker-sheet__header .daylo-text-button {
+  min-height: 44px;
+  text-align: start;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .time-picker-readout > [aria-hidden] {
+    animation: time-digit-roll 300ms var(--style-spring);
+  }
+  .time-picker-sheet-panel .time-picker-sheet__selection {
+    animation: time-band-settle 350ms var(--style-spring);
+  }
+  .time-picker-sheet-panel [data-rwp] {
+    animation: time-reel-in 380ms var(--style-spring) backwards;
+  }
+  .time-picker-sheet-panel [data-rwp]:nth-child(2) { animation-delay: 45ms; }
+  .time-picker-sheet-panel [data-rwp]:nth-child(3) { animation-delay: 90ms; }
+}
+@keyframes time-digit-roll {
+  from { transform: translateY(78%) rotateX(-65deg); opacity: .25; }
+}
+@keyframes time-band-settle {
+  from { transform: translateY(-50%) scale(.96,.82); }
+  55% { transform: translateY(-50%) scale(1,1.08); }
+}
+@keyframes time-reel-in {
+  from { transform: translateY(22px) rotateX(-18deg); opacity: 0; }
+}

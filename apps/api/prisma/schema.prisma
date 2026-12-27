@@ -171,6 +171,31 @@ model TaskSuggestionCandidate {
   @@index([userId, snoozedUntil])
 }
 
+// 요일당 템플릿을 하나만 지정할 수 있는 기존 설정과 별개로 여러 반복 규칙을 허용한다.
+model RecurringTodo {
+  id                String   @id @map("_id")
+  userId            String
+  content           String
+  weekdays          Int[]
+  startDateKey      String
+  endDateKey        String?
+  scheduledTimeHHmm String?
+  timeZone          String
+  sourceTodoId      String?
+  stopped           Boolean  @default(false)
+  createdAt         DateTime @default(now())
+
+  @@index([userId, stopped])
+}
+
+// 날짜별 생성 이력은 해당 할 일이 삭제되거나 다른 날짜로 이동해도 보존한다.
+model RecurringOccurrence {
+  id     String @id @map("_id")
+  userId String
+
+  @@index([userId])
+}
+
 model RoutineTemplate {
   id        String                @id @default(auto()) @map("_id") @db.ObjectId
   userId    String

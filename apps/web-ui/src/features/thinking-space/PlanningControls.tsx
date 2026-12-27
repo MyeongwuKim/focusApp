@@ -1,3 +1,4 @@
+import { DatePicker } from "../../components/DatePicker";
 import { useLayoutEffect, useRef } from "react";
 import { FiMoreHorizontal, FiX } from "react-icons/fi";
 import type { ThoughtChoice } from "../../api/thoughtApi";
@@ -27,15 +28,9 @@ export function PlanningControls({choice, onSelect, onCloseBulk}: Props) {
   return <div role="group" aria-label={onCloseBulk ? "남은 할 일 배치" : "할 일 배치"} className="daylo-thought-destinations">
     <button ref={first} type="button" aria-pressed={onCloseBulk ? undefined : choice === today}
       onClick={() => chooseRelativeDay(onCloseBulk ? 1 : 0, onSelect)}>{onCloseBulk ? "내일" : "오늘"}</button>
-    <label data-selected={isPlanDate(choice) && choice !== today}>
-      날짜 지정
-      <input type="date" aria-label="날짜 지정" min="0001-01-01" max="9999-12-31"
-        defaultValue={isPlanDate(choice) ? choice : ""}
-        onChange={event => {
-          const date = event.currentTarget.value;
-          if (isPlanDate(date)) onSelect(date);
-        }} />
-    </label>
+    <DatePicker label="날짜 지정" selected={isPlanDate(choice) && choice !== today}
+      value={isPlanDate(choice) ? choice : ""}
+      onApply={key => { if (isPlanDate(key)) onSelect(key); }}>날짜 지정</DatePicker>
     <button type="button" aria-pressed={onCloseBulk ? undefined : choice === "later"} onClick={() => onSelect("later")}>나중에</button>
     {onCloseBulk
       ? <button type="button" aria-label="일괄 배치 닫기" onClick={onCloseBulk}><FiX size={18} aria-hidden="true" /></button>

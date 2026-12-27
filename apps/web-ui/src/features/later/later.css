@@ -47,9 +47,7 @@
 .later-idea button span { border:1px solid currentColor; border-radius:var(--style-check-radius); width:21px; height:21px; flex-shrink:0; display:grid; place-items:center; }
 .later-idea button[aria-pressed=true] span { background:var(--daylo-primary); border-color:var(--daylo-primary); color:var(--daylo-on-primary); }
 .later-date { position:relative; cursor:pointer; background:var(--daylo-canvas); border-radius:var(--style-button-radius); }
-.later-date input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .later-date:focus-within { outline:2px solid var(--daylo-primary-ink); outline-offset:2px; }
-.later-date input::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; cursor:pointer; }
 .later-confirm { display:flex; gap:var(--style-gap); margin-top:14px; }
 .later-confirm button { flex:1; border-radius:var(--style-button-radius); background:var(--daylo-canvas); }
 .later-confirm button:last-child { color:var(--daylo-error); background:color-mix(in srgb,var(--daylo-error) 9%,var(--daylo-surface)); }

@@ -61,15 +61,18 @@
         "expo-splash-screen",
         {
           "ios": {
-            "backgroundColor": "#6352E8"
+            "image": "./assets/images/daylo-start.png",
+            "imageWidth": 510,
+            "resizeMode": "contain",
+            "backgroundColor": "#F8F7F4"
           },
           "android": {
-            "image": "./assets/images/daylo-launch.png",
+            "image": "./assets/images/daylo-start.png",
             "imageWidth": 180,
             "resizeMode": "contain",
             "backgroundColor": "#F8F7F4",
             "dark": {
-              "image": "./assets/images/daylo-launch.png",
+              "image": "./assets/images/daylo-start.png",
               "backgroundColor": "#F8F7F4"
             }
           }

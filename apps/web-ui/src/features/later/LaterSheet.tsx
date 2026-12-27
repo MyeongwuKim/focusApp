@@ -1,3 +1,4 @@
+import { DatePicker } from "../../components/DatePicker";
 import { useLayoutEffect, useRef, useState } from "react";
 import { FiCalendar, FiCheck, FiStar, FiTrash2, FiX } from "react-icons/fi";
 import type { LaterDecision, LaterThought } from "../../api/laterApi";
@@ -57,10 +58,9 @@ export function LaterSheet({ item, suggestion, pending, error, onChoose, onClose
         <button className="daylo-primary-button" disabled={locked} onClick={() => move(formatDateKey(new Date()))}>
           {pending === "move" ? "옮기는 중…" : "오늘 할 일로 옮기기"}
         </button>
-        <label className="later-date"><FiCalendar aria-hidden="true"/>날짜 지정
-          <input type="date" aria-label="날짜 지정" disabled={locked} min="0001-01-01" max="9999-12-31"
-            onChange={event => { move(event.currentTarget.value); event.currentTarget.value = ""; }}/>
-        </label>
+        <DatePicker className="later-date" label="날짜 지정" disabled={locked} onApply={move}>
+          <FiCalendar aria-hidden="true"/>날짜 지정
+        </DatePicker>
         <button className="later-remove" disabled={locked} onClick={() => setRemoving(true)}>
           <FiTrash2 aria-hidden="true"/>나중에에서 삭제
         </button>

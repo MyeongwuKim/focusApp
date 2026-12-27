@@ -49,7 +49,7 @@ async function syncIosCapture(root, { projectPath, plistPath }, input) {
   const app = path.dirname(plistPath);
   const group = project.rootObject.props.mainGroup.props.children.find(child => child.props.name === path.basename(app));
   const sources = host.getSourcesBuildPhase();
-  for (const file of ["FocusLiveActivityModule.swift", "FocusLiveActivityModule.m", "DayloCapture.swift"]) {
+  for (const file of ["FocusLiveActivityModule.swift", "FocusLiveActivityModule.m", "DayloCapture.swift", "DayloExport.swift"]) {
     const exported = fs.readFileSync(path.join(__dirname, "../plugins/focus-live-activity", file), "utf8");
     changed = update(path.join(app, file), exported) || changed;
     if (!sources.getFileReferences().some(ref => ref && path.basename(ref.props.path ?? "") === file)) {

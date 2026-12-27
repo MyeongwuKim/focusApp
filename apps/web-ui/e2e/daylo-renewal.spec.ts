@@ -76,6 +76,7 @@ async function installFixture(page: Page, options?: { mixedPages?: boolean; coun
     const send = async (data: Record<string, unknown>) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data }) });
     if (query.includes("query DayloExecution")) return send({ activeFlow: null, activeTimer: null });
     if (query.includes("query Me")) return send({ me: { id: "daylo-test-user", email: "daylo@example.test" } });
+    if (query.includes("query RecurringTodos")) return send({recurringTodos:[]});
     if (query.includes("query DailyLogByDate")) return send({ dailyLog: getLog() });
     if (query.includes("query DailyLogsByMonth")) return send({ dailyLogsByMonth: [...logs.values()].filter(log => log.dateKey.startsWith(String(variables?.monthKey))).map(log => ({ ...log, id: `day-${log.dateKey}`, userId: "daylo-test-user", monthKey: log.dateKey.slice(0, 7), todoCount: log.todos.length, doneCount: log.todos.filter(t => t.done).length, previewTodos: log.todos.map(t => t.content) })) });
     if (query.includes("query PageCompletionActivity")) return send({ pageCompletionActivity: [], pageCompletionTotal: 0 });
@@ -1411,7 +1412,10 @@ test("Pip Pop · 개별 완료는 잠깐 윙크하고 하루 전체 완료만 �
   await page.getByRole("checkbox", { name: "할 일 2 완료", exact: true }).click();
   await expect(face).toHaveAttribute("data-expression", "happy");
   await expect(progress).toHaveAttribute("aria-valuetext", "2개 중 2개 완료");
+  await expect(page.locator(".daylo-pop-trigger .pip-bow")).toHaveCSS("animation-name", "daylo-pip-bow");
   await page.screenshot({ path: info.outputPath("pip-happy.png"), animations: "disabled" });
+  await expect(page.locator(".daylo-pop-trigger .pip-bow")).toHaveCount(0);
+  await expect(face).toHaveAttribute("data-expression", "happy");
   await page.getByRole("checkbox", { name: "할 일 2 완료 취소", exact: true }).click();
   await expect(face).toHaveAttribute("data-expression", "idle");
   await expect(progress).toHaveAttribute("aria-valuetext", "2개 중 1개 완료");
@@ -2159,4 +2163,62 @@ test("다음 행동 메모 · 다른 기기와 저장이 겹치면 초안을 남
   await expect(field).toHaveValue("내 메모");
   await expect(button("메모 저장")).toBeDisabled();
   expect(attempts).toBe(1);
+});
+
+test("월간 회고에서 원문을 선택한 경우에만 Markdown 파일에 포함한다",async({page},info)=>{
+  await page.setViewportSize({width:320,height:640});
+  const today=await installFixture(page,{onReady:log=>{log.memo="테스트 메모";}});
+  await page.route("**/graphql",async route=>{
+    const {query}=route.request().postDataJSON();
+    if(query.includes("query ActivityDates")) return route.fulfill({json:{data:{activityDates:[today]}}});
+    if(query.includes("query RecapDates")) return route.fulfill({json:{data:{recapDates:[]}}});
+    if(query.includes("query ThoughtArchive")) return route.fulfill({json:{data:{thoughtArchive:{items:[
+      {state:"saved",sourceText:"생각 원문 예시",recordedDateKey:today}],nextCursor:null}}}});
+    return route.fallback();
+  });
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  await page.goto("/#/date-tasks?date="+today);
+  await button("메뉴 열기").click();
+  await button("활동 기록").click();
+  await button("월간 회고").click();
+  const download=async()=>{
+    const started=page.waitForEvent("download");
+    await button("Markdown").click();
+    const file=await started;
+    expect(file.suggestedFilename()).toBe("Daylo-"+today.slice(0,7)+".md");
+    return (await import("node:fs")).readFileSync(await file.path(),"utf8");
+  };
+  const text=await download();
+  expect(text).toContain("저녁 장보기");
+  expect(text).not.toMatch(/테스트 메모|생각 원문 예시/);
+  await button("메모와 생각 원문도 포함하기").click();
+  await expect(page.getByText(/원문 포함 중/)).toBeVisible();
+  const full=await download();
+  expect(full).toContain("테스트 메모");
+  expect(full).toContain("생각 원문 예시");
+  await page.screenshot({path:info.outputPath("month.png")});
+});
+
+test("맞춤 알림은 동의한 뒤에만 추천하며 시각을 눌러도 저장 전에는 쓰지 않는다",async({page},info)=>{
+  const today=await installFixture(page);
+  let writes=0;
+  await page.addInitScript(()=>{localStorage.setItem('daylo-insights:'+JSON.stringify([location.origin,'daylo-test-user']),'on-1');});
+  await page.route("**/graphql",async route=>{
+    const {query}=route.request().postDataJSON();
+    if(query.includes("query DayloHistory")) return route.fulfill({json:{data:{dayloHistory:[1,2].map(d=>({
+      todoId:"item"+d,title:"읽던 책 마저 읽기",dateKey:today,completedDateKey:dateKey(new Date(Date.now()-d*86400000)),
+      completedHour:22,focusMinutes:15,carryCount:0,done:true,
+    }))}}});
+    if(query.includes("mutation UpdateTodoSchedule")) writes++;
+    return route.fallback();
+  });
+  await page.clock.setFixedTime(new Date(today+"T08:00:00"));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/#/date-tasks?date="+today);
+  await page.getByRole("button",{name:"읽던 책 마저 읽기 메뉴"}).click();
+  await page.getByText("집중·알림 설정",{exact:true}).click();
+  await page.getByText("시작시간 설정",{exact:true}).click();
+  await page.getByRole("button",{name:/21:45 추천 시간 선택/}).click({timeout:3500});
+  expect(writes).toBe(0);
+  await page.screenshot({path:info.outputPath("suggest.png")});
 });

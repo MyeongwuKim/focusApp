@@ -1,6 +1,7 @@
 import type { ParsedBridgeMessage, SendBridgeResult } from "../types";
 
-type CaptureInput = { ownerId: string; action: string; id: string; generation?: number };
+type CaptureInput = { ownerId: string; action: string; id: string; generation?: number;
+  month?: string; format?: "md" | "pdf"; text?: string };
 type CaptureResult = { ok: boolean; error?: string; item?: unknown; text?: string };
 export type CaptureRequest = (input: CaptureInput) => Promise<CaptureResult>;
 
@@ -9,6 +10,7 @@ export function createCaptureBridge(request?: CaptureRequest) {
   let owner: string | null = null;
   let generation = 0;
   let sequence = 0;
+  let exporting: string | null = null;
   let recording: { id: string; generation: number; send: SendBridgeResult; state: "active" | "stopping" | "cancelled" } | null = null;
 
   /** 같은 요청 ID가 재사용돼도 해당 녹음을 시작한 문서의 송신자만 사용한다. */
@@ -35,6 +37,10 @@ export function createCaptureBridge(request?: CaptureRequest) {
     if (owner && recording) {
       void request?.({ ownerId: owner, action: "CANCEL", id: recording.id }).catch(() => {});
     }
+    if (owner && exporting) {
+      void request?.({ ownerId: owner, action: "CANCEL_EXPORT", id: exporting }).catch(() => {});
+    }
+    exporting = null;
     recording = null;
     owner = null;
     generation++;
@@ -43,12 +49,12 @@ export function createCaptureBridge(request?: CaptureRequest) {
   /** ACK는 사용자가 가져오거나 버리기로 한 항목에 대해서만 별도로 보낸다. */
   async function handle(message: ParsedBridgeMessage, send: SendBridgeResult) {
     const { type, requestId } = message;
-    if (typeof type !== "string" || !/^REST_(CAPTURE_(NEXT|ACK)|DICTATION_(START|STOP|CANCEL))_REQUEST$/.test(type)) return false;
+    if (typeof type !== "string" || !/^REST_(CAPTURE_(NEXT|ACK|EXPORT)|DICTATION_(START|STOP|CANCEL))_REQUEST$/.test(type)) return false;
     if (typeof requestId !== "string" || !requestId.trim() || requestId.length > 128) return true;
     const reply = (payload: CaptureResult) => send({ type: type.replace(/REQUEST$/, "RESULT"), requestId, payload });
     const action = type.split("_")[2];
-    const payload = message.payload as { ownerId?: unknown; id?: unknown } | undefined;
-    const id = action === "START" || action === "NEXT" ? requestId : payload?.id;
+    const payload = message.payload as { ownerId?: unknown; id?: unknown; month?: unknown; format?: unknown; text?: unknown } | undefined;
+    const id = action === "START" || action === "NEXT" || action === "EXPORT" ? requestId : payload?.id;
     if (!request) reply({ ok: false, error: "UNAVAILABLE" });
     else if (!owner || payload?.ownerId !== owner) reply({ ok: false, error: "UNAUTHORIZED" });
     else if (typeof id !== "string" || !id.trim() || id.length > 128) reply({ ok: false, error: "FAILED" });
@@ -57,7 +63,16 @@ export function createCaptureBridge(request?: CaptureRequest) {
     else {
       const expected = generation;
       const input: CaptureInput = { ownerId: owner, action, id };
-      if (action === "START") {
+      if (action === "EXPORT") {
+        const { month, format, text } = payload;
+        if (exporting || typeof month !== "string" || !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) ||
+            (format !== "pdf" && format !== "md") || typeof text !== "string" || text.length > 200000 || !text.trim()) {
+          reply({ ok:false, error:exporting ? "BUSY" : "FAILED" });
+          return true;
+        }
+        exporting = id;
+        Object.assign(input, { month, format, text });
+      } else if (action === "START") {
         input.generation = ++sequence;
         recording = { id, generation: input.generation, send, state: "active" };
       } else if (recording && action === "CANCEL") {
@@ -74,6 +89,7 @@ export function createCaptureBridge(request?: CaptureRequest) {
         reply({ ok: false, error: "FAILED" });
       } finally {
         if (action === "START" && expected === generation) recording = null;
+        if (action === "EXPORT" && expected === generation) exporting = null;
       }
     }
     return true;

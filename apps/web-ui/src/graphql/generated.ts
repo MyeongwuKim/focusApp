@@ -136,6 +136,17 @@ export type ControlFlowInput = {
   version: Scalars['Int']['input'];
 };
 
+export type CreateRecurringTodoInput = {
+  clientRequestId: Scalars['String']['input'];
+  content: Scalars['String']['input'];
+  endDateKey?: InputMaybe<Scalars['String']['input']>;
+  scheduledTimeHHmm?: InputMaybe<Scalars['String']['input']>;
+  sourceTodoId?: InputMaybe<Scalars['ID']['input']>;
+  startDateKey: Scalars['String']['input'];
+  timeZone: Scalars['String']['input'];
+  weekdays: Array<Scalars['Int']['input']>;
+};
+
 export type CreateRoutineTemplateInput = {
   items: Array<RoutineTemplateItemInput>;
   name: Scalars['String']['input'];
@@ -341,9 +352,11 @@ export type Mutation = {
   carryTodos: TodoCarry;
   completeTodo: DailyLog;
   completeWidgetTodo: DailyLog;
+  confirmScheduleTime: Scalars['Boolean']['output'];
   confirmThought: ThoughtRecord;
   controlFlow: FlowResult;
   convertThought: ThoughtRecord;
+  createRecurringTodo: RecurringTodo;
   createRoutineTemplate: RoutineTemplate;
   createTaskCollection: TaskCollection;
   createThought: ThoughtRecord;
@@ -356,10 +369,12 @@ export type Mutation = {
   deleteTodoPage: DailyLog;
   dismissTaskSuggestion: TaskSuggestionResult;
   generateDailyRecap: DailyRecap;
+  materializeRecurringTodos: Scalars['Int']['output'];
   movePageTodos: DailyLog;
   moveTaskToCollection: Task;
   muteTodoReminderToday: DailyLog;
   pauseTodo: DailyLog;
+  previewSchedule: SchedulePreview;
   recordTaskSuggestionUsage: TaskSuggestionResult;
   registerPushDeviceToken: PushDeviceToken;
   renameTask: Task;
@@ -378,6 +393,7 @@ export type Mutation = {
   startFlow: FlowSession;
   startRestSession: DailyLog;
   startTodo: DailyLog;
+  stopRecurringTodo: Scalars['Boolean']['output'];
   stopRestSession: DailyLog;
   stopTodoFocus: DailyLog;
   suggestLater: Scalars['String']['output'];
@@ -447,6 +463,11 @@ export type MutationCompleteWidgetTodoArgs = {
 };
 
 
+export type MutationConfirmScheduleTimeArgs = {
+  input: ScheduleTimeInput;
+};
+
+
 export type MutationConfirmThoughtArgs = {
   choices?: InputMaybe<Array<Scalars['String']['input']>>;
   id: Scalars['ID']['input'];
@@ -465,6 +486,11 @@ export type MutationConvertThoughtArgs = {
   manualPlanning?: InputMaybe<Scalars['Boolean']['input']>;
   reviewCorrections?: InputMaybe<Scalars['Boolean']['input']>;
   reviewEmpty?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
+export type MutationCreateRecurringTodoArgs = {
+  input: CreateRecurringTodoInput;
 };
 
 
@@ -529,6 +555,11 @@ export type MutationGenerateDailyRecapArgs = {
 };
 
 
+export type MutationMaterializeRecurringTodosArgs = {
+  dateKey: Scalars['String']['input'];
+};
+
+
 export type MutationMovePageTodosArgs = {
   input: MovePageTodosInput;
 };
@@ -546,6 +577,11 @@ export type MutationMuteTodoReminderTodayArgs = {
 
 export type MutationPauseTodoArgs = {
   input: TodoActionInput;
+};
+
+
+export type MutationPreviewScheduleArgs = {
+  input: SchedulePreviewInput;
 };
 
 
@@ -643,6 +679,11 @@ export type MutationStartRestSessionArgs = {
 
 export type MutationStartTodoArgs = {
   input: TodoActionInput;
+};
+
+
+export type MutationStopRecurringTodoArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -794,6 +835,7 @@ export type Query = {
   pageCompletionActivity: Array<PageCompletionDay>;
   pageCompletionTotal: Scalars['Int']['output'];
   recapDates: Array<Scalars['String']['output']>;
+  recurringTodos: Array<RecurringTodo>;
   routineTemplateWeekdayAssignments: Array<RoutineTemplateWeekdayAssignment>;
   routineTemplates: Array<RoutineTemplate>;
   taskCollections: Array<TaskCollection>;
@@ -920,6 +962,18 @@ export type RecordTaskSuggestionUsageInput = {
   usageDateKey: Scalars['String']['input'];
 };
 
+export type RecurringTodo = {
+  __typename?: 'RecurringTodo';
+  content: Scalars['String']['output'];
+  endDateKey?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  scheduledTimeHHmm?: Maybe<Scalars['String']['output']>;
+  sourceTodoId?: Maybe<Scalars['ID']['output']>;
+  startDateKey: Scalars['String']['output'];
+  timeZone: Scalars['String']['output'];
+  weekdays: Array<Scalars['Int']['output']>;
+};
+
 export type RegisterPushDeviceTokenInput = {
   platform: Scalars['String']['input'];
   pushToken: Scalars['String']['input'];
@@ -1006,6 +1060,37 @@ export type RoutineTemplateWeekdayAssignment = {
 export type RoutineTemplateWeekdayAssignmentInput = {
   routineTemplateId?: InputMaybe<Scalars['ID']['input']>;
   weekday: Scalars['Int']['input'];
+};
+
+export type ScheduleItem = {
+  __typename?: 'ScheduleItem';
+  content: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  scheduledStartAt?: Maybe<Scalars['String']['output']>;
+  targetFocusMinutes?: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchedulePreview = {
+  __typename?: 'SchedulePreview';
+  dateKey: Scalars['String']['output'];
+  expectedRevision: Scalars['Int']['output'];
+  items: Array<ScheduleItem>;
+  reason: Scalars['String']['output'];
+  scheduledStartAt?: Maybe<Scalars['String']['output']>;
+  targetDateKey: Scalars['String']['output'];
+};
+
+export type SchedulePreviewInput = {
+  availableMinutes?: InputMaybe<Scalars['Int']['input']>;
+  command: Scalars['String']['input'];
+  today: Scalars['String']['input'];
+};
+
+export type ScheduleTimeInput = {
+  dateKey: Scalars['String']['input'];
+  expectedRevision: Scalars['Int']['input'];
+  scheduledStartAt: Scalars['String']['input'];
+  todoId: Scalars['ID']['input'];
 };
 
 export type SetTaskFavoriteInput = {
@@ -1273,6 +1358,48 @@ export type SaveTodoResumeNoteMutationVariables = Exact<{
 
 
 export type SaveTodoResumeNoteMutation = { __typename?: 'Mutation', saveTodoResumeNote: string };
+
+export type RepeatFieldsFragment = { __typename?: 'RecurringTodo', id: string, content: string, weekdays: Array<number>, startDateKey: string, endDateKey?: string | null, scheduledTimeHHmm?: string | null, timeZone: string };
+
+export type RecurringTodosQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type RecurringTodosQuery = { __typename?: 'Query', recurringTodos: Array<{ __typename?: 'RecurringTodo', id: string, content: string, weekdays: Array<number>, startDateKey: string, endDateKey?: string | null, scheduledTimeHHmm?: string | null, timeZone: string }> };
+
+export type CreateRecurringTodoMutationVariables = Exact<{
+  input: CreateRecurringTodoInput;
+}>;
+
+
+export type CreateRecurringTodoMutation = { __typename?: 'Mutation', createRecurringTodo: { __typename?: 'RecurringTodo', id: string, content: string, weekdays: Array<number>, startDateKey: string, endDateKey?: string | null, scheduledTimeHHmm?: string | null, timeZone: string } };
+
+export type StopRecurringTodoMutationVariables = Exact<{
+  id: Scalars['ID']['input'];
+}>;
+
+
+export type StopRecurringTodoMutation = { __typename?: 'Mutation', stopRecurringTodo: boolean };
+
+export type MaterializeRecurringTodosMutationVariables = Exact<{
+  dateKey: Scalars['String']['input'];
+}>;
+
+
+export type MaterializeRecurringTodosMutation = { __typename?: 'Mutation', materializeRecurringTodos: number };
+
+export type PreviewScheduleMutationVariables = Exact<{
+  input: SchedulePreviewInput;
+}>;
+
+
+export type PreviewScheduleMutation = { __typename?: 'Mutation', previewSchedule: { __typename?: 'SchedulePreview', dateKey: string, targetDateKey: string, expectedRevision: number, scheduledStartAt?: string | null, reason: string, items: Array<{ __typename?: 'ScheduleItem', id: string, content: string, scheduledStartAt?: string | null, targetFocusMinutes?: number | null }> } };
+
+export type ConfirmScheduleTimeMutationVariables = Exact<{
+  input: ScheduleTimeInput;
+}>;
+
+
+export type ConfirmScheduleTimeMutation = { __typename?: 'Mutation', confirmScheduleTime: boolean };
 
 export type RecapDatesQueryVariables = Exact<{
   monthKey: Scalars['String']['input'];
@@ -1711,6 +1838,17 @@ export class TypedDocumentString<TResult, TVariables>
     return this.value;
   }
 }
+export const RepeatFieldsFragmentDoc = new TypedDocumentString(`
+    fragment RepeatFields on RecurringTodo {
+  id
+  content
+  weekdays
+  startDateKey
+  endDateKey
+  scheduledTimeHHmm
+  timeZone
+}
+    `, {"fragmentName":"RepeatFields"}) as unknown as TypedDocumentString<RepeatFieldsFragment, unknown>;
 export const ActivityRecapFragmentDoc = new TypedDocumentString(`
     fragment ActivityRecap on DailyRecap {
   dateKey
@@ -1914,6 +2052,68 @@ export const SaveTodoResumeNoteDocument = new TypedDocumentString(`
   )
 }
     `) as unknown as TypedDocumentString<SaveTodoResumeNoteMutation, SaveTodoResumeNoteMutationVariables>;
+export const RecurringTodosDocument = new TypedDocumentString(`
+    query RecurringTodos {
+  recurringTodos {
+    ...RepeatFields
+  }
+}
+    fragment RepeatFields on RecurringTodo {
+  id
+  content
+  weekdays
+  startDateKey
+  endDateKey
+  scheduledTimeHHmm
+  timeZone
+}`) as unknown as TypedDocumentString<RecurringTodosQuery, RecurringTodosQueryVariables>;
+export const CreateRecurringTodoDocument = new TypedDocumentString(`
+    mutation CreateRecurringTodo($input: CreateRecurringTodoInput!) {
+  createRecurringTodo(input: $input) {
+    ...RepeatFields
+  }
+}
+    fragment RepeatFields on RecurringTodo {
+  id
+  content
+  weekdays
+  startDateKey
+  endDateKey
+  scheduledTimeHHmm
+  timeZone
+}`) as unknown as TypedDocumentString<CreateRecurringTodoMutation, CreateRecurringTodoMutationVariables>;
+export const StopRecurringTodoDocument = new TypedDocumentString(`
+    mutation StopRecurringTodo($id: ID!) {
+  stopRecurringTodo(id: $id)
+}
+    `) as unknown as TypedDocumentString<StopRecurringTodoMutation, StopRecurringTodoMutationVariables>;
+export const MaterializeRecurringTodosDocument = new TypedDocumentString(`
+    mutation MaterializeRecurringTodos($dateKey: String!) {
+  materializeRecurringTodos(dateKey: $dateKey)
+}
+    `) as unknown as TypedDocumentString<MaterializeRecurringTodosMutation, MaterializeRecurringTodosMutationVariables>;
+export const PreviewScheduleDocument = new TypedDocumentString(`
+    mutation PreviewSchedule($input: SchedulePreviewInput!) {
+  previewSchedule(input: $input) {
+    dateKey
+    targetDateKey
+    expectedRevision
+    scheduledStartAt
+    reason
+    items {
+      id
+      content
+      scheduledStartAt
+      targetFocusMinutes
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<PreviewScheduleMutation, PreviewScheduleMutationVariables>;
+export const ConfirmScheduleTimeDocument = new TypedDocumentString(`
+    mutation ConfirmScheduleTime($input: ScheduleTimeInput!) {
+  confirmScheduleTime(input: $input)
+}
+    `) as unknown as TypedDocumentString<ConfirmScheduleTimeMutation, ConfirmScheduleTimeMutationVariables>;
 export const RecapDatesDocument = new TypedDocumentString(`
     query RecapDates($monthKey: String!) {
   recapDates(monthKey: $monthKey)

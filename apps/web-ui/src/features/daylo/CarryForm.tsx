@@ -1,3 +1,4 @@
+import { DatePicker } from "../../components/DatePicker";
 import { useLayoutEffect, useRef, useState } from "react";
 import { FiArrowRight, FiCheck, FiChevronDown, FiCopy } from "react-icons/fi";
 import type { DailyLogTodo } from "../../api/dailyLogApi";
@@ -105,10 +106,10 @@ function CarrySheet({ dateKey, disabled, error, onCarry, todoIds, children, onCl
       {children}
       <div className="daylo-destination">
         <label>넘길 날짜
-          <span>{valid ? destinationLabel(targetDateKey) : "날짜 선택"}<FiChevronDown aria-hidden="true" />
-            <input type="date" aria-label="이월 날짜" min={tomorrow} value={targetDateKey} disabled={disabled}
-              onChange={event => { setTargetDateKey(event.target.value); setPage(""); }} />
-          </span>
+          <DatePicker className="carry-date" label="이월 날짜" min={tomorrow} value={targetDateKey} disabled={disabled}
+            onApply={key => { setTargetDateKey(key); setPage(""); }}>
+            {valid ? destinationLabel(targetDateKey) : "날짜 선택"}<FiChevronDown aria-hidden="true" />
+          </DatePicker>
         </label>
         {!valid ? <p role="alert">다음 날 이후의 날짜를 선택해 주세요.</p>
           : destination.isError ? <p role="alert">페이지를 불러오지 못했어요. <button className="daylo-text-button" onClick={() => void destination.refetch()}>다시 시도</button></p>

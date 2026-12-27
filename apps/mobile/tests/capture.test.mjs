@@ -90,3 +90,35 @@ test("취소 요청과 겹쳐 도착한 최종 문장과 진행 정보는 버린
   await active;
   assert.deepEqual(replies,[{ok:false,error:"CANCELLED"}]);
 });
+
+test("내보내기는 로그인한 문서 하나만 허용하고 형식·월·UTF-16 한도를 검증한다", async () => {
+  const requests = [], replies = [];
+  const pending = Promise.withResolvers();
+  const bridge = createCaptureBridge(async input => {
+    requests.push(input);
+    return input.action === "EXPORT" ? pending.promise : {ok:true};
+  });
+  const payload = {ownerId:"one",month:"2026-03",format:"md",text:"기록"};
+  const send = (fields={}, requestId="a") => bridge.handle({
+    type:"REST_CAPTURE_EXPORT_REQUEST", requestId, payload:{...payload,...fields},
+  }, result => replies.push(result));
+  assert.equal(await send(),true);
+  bridge.authorize("one");
+  for (const bad of [{month:"../2026-01"},{month:"2026-13"},{format:"html"},{text:" "},{text:"😀".repeat(100001)}]) {
+    await send(bad);
+  }
+  assert.equal(requests.length,0);
+  assert.deepEqual(replies.map(r=>r.payload.error),["UNAUTHORIZED", ...Array(5).fill("FAILED")]);
+  const first = send({format:"pdf", text:"😀".repeat(100000)});
+  await send({},"b");
+  assert.equal(replies.at(-1).payload.error,"BUSY");
+  bridge.reset();
+  bridge.authorize("two");
+  pending.resolve({ok:true});
+  await first;
+  assert.deepEqual(requests.map(r=>r.action),["EXPORT","CANCEL_EXPORT"]);
+  assert.equal(requests[0].format,"pdf");
+  assert.equal(replies.at(-1).payload.error,"UNAUTHORIZED");
+  await send({ownerId:"two"},"new");
+  assert.deepEqual(replies.at(-1),{type:"REST_CAPTURE_EXPORT_RESULT",requestId:"new",payload:{ok:true}});
+});

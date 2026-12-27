@@ -85,9 +85,15 @@ describe.skipIf(!allowed)("Google 네이티브 인증 MongoDB 통합", () => {
       await push.registerToken({ ...registration, sessionToken: token });
       await post("/auth/logout", legacyToken);
       expect(await db.pushDeviceToken.count({ where: { userId, isActive: true } })).toBe(1);
+      await db.recurringTodo.create({ data: {
+        id: randomUUID(), userId, content: "반복", weekdays: [1], timeZone: "Asia/Seoul", startDateKey: "2026-12-26",
+      } });
+      await db.recurringOccurrence.create({ data: { id: randomUUID(), userId } });
       await db.routineTemplateWeekdayAssignment.create({ data: { userId, weekday: 1 } });
       expect((await post("/auth/account/delete", legacyToken)).statusCode).toBe(401);
       expect((await post("/auth/account/delete", token)).statusCode).toBe(200);
+      expect(await db.recurringTodo.count({ where: { userId } })).toBe(0);
+      expect(await db.recurringOccurrence.count({ where: { userId } })).toBe(0);
       expect(await db.routineTemplateWeekdayAssignment.count({ where: { userId } })).toBe(0);
       expect(await db.pushDeviceToken.count({ where: { userId } })).toBe(0);
       expect(await db.session.count({ where: { userId } })).toBe(0);
@@ -98,6 +104,8 @@ describe.skipIf(!allowed)("Google 네이티브 인증 MongoDB 통합", () => {
       const account = await db.account.findFirst({ where });
       if (account) {
         await db.pushDeviceToken.deleteMany({ where: { userId: account.userId } });
+        await db.recurringTodo.deleteMany({ where: { userId: account.userId } });
+        await db.recurringOccurrence.deleteMany({ where: { userId: account.userId } });
         await db.routineTemplateWeekdayAssignment.deleteMany({ where: { userId: account.userId } });
         await db.session.deleteMany({ where: { userId: account.userId } });
         await db.account.deleteMany({ where });

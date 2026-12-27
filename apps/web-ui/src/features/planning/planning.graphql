@@ -1,0 +1,16 @@
+fragment RepeatFields on RecurringTodo {
+  id content weekdays startDateKey endDateKey scheduledTimeHHmm timeZone
+}
+query RecurringTodos { recurringTodos { ...RepeatFields } }
+mutation CreateRecurringTodo($input: CreateRecurringTodoInput!) {
+  createRecurringTodo(input:$input) { ...RepeatFields }
+}
+mutation StopRecurringTodo($id: ID!) { stopRecurringTodo(id:$id) }
+mutation MaterializeRecurringTodos($dateKey: String!) { materializeRecurringTodos(dateKey:$dateKey) }
+mutation PreviewSchedule($input: SchedulePreviewInput!) {
+  previewSchedule(input:$input) {
+    dateKey targetDateKey expectedRevision scheduledStartAt reason
+    items { id content scheduledStartAt targetFocusMinutes }
+  }
+}
+mutation ConfirmScheduleTime($input: ScheduleTimeInput!) { confirmScheduleTime(input:$input) }

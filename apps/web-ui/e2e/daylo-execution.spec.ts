@@ -46,6 +46,7 @@ async function openAfterMidnight(page: Page, state: "running" | "paused" | "flow
     const { query, variables } = route.request().postDataJSON();
     const send = (data: object) => route.fulfill({ json: { data } });
     if (query.includes("query Me")) return send({ me: user });
+    if (query.includes("query RecurringTodos")) return send({recurringTodos:[]});
     if (query.includes("query DailyLogByDate")) return send({ dailyLog: variables.dateKey === yesterday ? previous : current });
     if (query.includes("query DayloExecution")) return send({
       activeTimer: target.startedAt ? { dateKey: yesterday, todoId: target.id, title, paused: !!target.pausedAt, rest: false } : null,

@@ -20,6 +20,7 @@ export type WebUiVersionProgress =
   | "앱 번들 설치중..."
   | { phase: "download"; receivedBytes: number; totalBytes: number | null }
   | { phase: "verify" | "extract" }
+  | "업데이트 적용 완료"
   | "앱 시작중...";
 
 class WebUiVerificationError extends Error {}
@@ -94,6 +95,7 @@ export async function prepareWebUiBundleVersion(input: {
   }
 
   let canReuseActive = false;
+  let installed = false;
 
   try {
     if (manifestUrl) {
@@ -161,6 +163,7 @@ export async function prepareWebUiBundleVersion(input: {
           verifiedWith,
         });
 
+        installed = true;
         console.log("Upgraded web-ui release from R2:", {
           channel: input.releaseChannel,
           from: currentVersion,
@@ -188,7 +191,7 @@ export async function prepareWebUiBundleVersion(input: {
       () => undefined
     );
   }
-  input.onProgress?.("앱 시작중...");
+  input.onProgress?.(installed ? "업데이트 적용 완료" : "앱 시작중...");
 
   return {
     localIndexUri: activeIndexUri,

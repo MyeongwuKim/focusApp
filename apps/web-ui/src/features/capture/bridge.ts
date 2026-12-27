@@ -3,7 +3,7 @@ import { useAuthStore } from "../../stores/useAuthStore";
 import { postNativeBridgeMessage } from "../../utils/nativeBridge";
 import { requestId } from "../daylo/requestId";
 
-type Command = "CAPTURE_NEXT" | "CAPTURE_ACK" | "DICTATION_START" | "DICTATION_STOP" | "DICTATION_CANCEL";
+type Command = "CAPTURE_EXPORT" | "CAPTURE_NEXT" | "CAPTURE_ACK" | "DICTATION_START" | "DICTATION_STOP" | "DICTATION_CANCEL";
 export type Incoming = { id: string; text: string; source: "share" | "shortcut" };
 type Result = { ok: boolean; item?: Incoming | null; text?: string; error?: string };
 export const bridgeEvent = "focus-hybrid-native-bridge";
@@ -119,6 +119,7 @@ export async function dictate(active: Recording, live: boolean, remaining: numbe
 
 /** 한 요청의 응답만 받아 로그인 세대, 계정, 제한 시간, 화면 해제를 모두 확인한다. */
 export function captureRequest(command: Command, ownerId: string, options: {
+  file?: {month:string;format:"md"|"pdf";text:string};
   id?: string; request?: string; signal?: AbortSignal; progress?: Progress;
 } = {}): Promise<Result> {
   const session = captureAuthSession();
@@ -127,7 +128,7 @@ export function captureRequest(command: Command, ownerId: string, options: {
   const current = () => isCurrentAuthSession(session) && ownerId === useAuthStore.getState().user?.id;
   return new Promise(resolve => {
     const timeout = window.setTimeout(() => finish({ ok: false, error: "TIMEOUT" }),
-      command === "DICTATION_START" ? 90000 : 5000);
+      command === "CAPTURE_EXPORT" ? 300000 : command === "DICTATION_START" ? 90000 : 5000);
     function finish(result: Result) {
       clearTimeout(timeout);
       window.removeEventListener(bridgeEvent, receive);
@@ -156,7 +157,7 @@ export function captureRequest(command: Command, ownerId: string, options: {
     signal?.addEventListener("abort", abort, { once: true });
     try {
       if (!postNativeBridgeMessage("REST_" + command + "_REQUEST", {
-        requestId: request, payload: { ownerId, id: options.id },
+        requestId: request, payload: { ownerId, id: options.id, ...options.file },
       })) finish({ ok: false, error: "UNAVAILABLE" });
     } catch { finish({ ok: false, error: "UNAVAILABLE" }); }
   });

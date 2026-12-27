@@ -22,6 +22,12 @@ const todayDate = new Date();
 function dateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+async function applyDate(page:Page, key:string) {
+  const calendar = page.getByRole("dialog", { name:"날짜 선택" });
+  if (key.slice(0,7) !== today.slice(0,7)) await calendar.getByLabel("다음 달").click();
+  await calendar.getByLabel(key).click();
+  await calendar.getByRole("button", {name:/일 적용$/}).click();
+}
 const today = dateKey(todayDate);
 const tomorrow = dateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 1));
 
@@ -191,6 +197,7 @@ async function setup(page: Page, options: { failCreate?: boolean; failFirstConve
     const fail = (message: string) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ errors: [{ message }] }) });
     if (name === "DayloRenewalEnabled") return send({ dayloRenewalEnabled: true });
     if (name === "Me") return send({ me: { id: "qa-fixture-user", email: "qa@example.test" } });
+    if (name === "RecurringTodos") return send({ recurringTodos: [] });
     if (name === "DayloExecution") return send({ activeFlow: null, activeTimer: null });
     if (name === "DailyLogByDate") return send({ dailyLog: getLog(date) });
     if (name === "DailyLogsByMonth") return send({ dailyLogsByMonth: [...logs.values()].filter(l => l.dateKey.startsWith(String(variables?.monthKey))).map(l => ({ ...l, id: `day-${l.dateKey}`, userId: "qa-fixture-user", monthKey: l.dateKey.slice(0, 7), todoCount: l.todos.length, doneCount: l.todos.filter(t => t.done).length, previewTodos: l.todos.map(t => t.content) })) });
@@ -406,6 +413,30 @@ async function evidence(info: TestInfo, fixture: Awaited<ReturnType<typeof setup
   console.info("QA browser diagnostics", JSON.stringify({ errors: fixture.errors, blockedExternal: fixture.unexpectedRequests, queries: fixture.unknownQueries }));
   expect(fixture.unknownQueries).toEqual([]);
 }
+
+test("오프라인 원문 두 건을 대기한 뒤 시트를 닫고 연결하면 AI 호출 없이 저장한다", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const fixture = await setup(page);
+  await openThinking(page);
+  const editor = page.getByRole("textbox", { name: "생각 입력" });
+  await page.context().setOffline(true);
+  await expect(page.getByText(/오프라인이에요/)).toBeVisible();
+  for (const message of ["첫 메모", "두 번째 메모"]) {
+    await editor.fill(message);
+    await page.getByRole("button", { name: "원문만 저장", exact: true }).click();
+    await expect(editor).toHaveValue("");
+  }
+  await expect(page.getByText(/원문 2개 저장 대기 중/)).toBeVisible();
+  await screenshot(page, info, "offline-pending");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Thinking Space" })).toHaveCount(0);
+  expect(fixture.calls.some(call => call.name === "CreateThought")).toBe(false);
+  await page.context().setOffline(false);
+  await expect.poll(() => fixture.records.size).toBe(2);
+  expect(fixture.calls.filter(call => call.name === "CreateThought")).toHaveLength(2);
+  expect(fixture.calls.some(call => call.name === "ConvertThought")).toBe(false);
+  await evidence(info, fixture);
+});
 
 test("기록 확장 · 원문만 저장하고 다시 열어 미지정 항목만 오늘로 일괄 배치한다", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -824,7 +855,10 @@ test("AC-03/05/08: 모바일 원문 저장 → 모든 할 일 확인 → 실제 
   expect(writes[2]).toMatchObject({ id: "record-1", choices: [today, today] });
   expect(writes[0].input).toMatchObject({ sourceText: source, targetDateKey: today, targetPageId: "page-a", mode: "current" });
   expect(writes[1].id).toBe("record-1");
+  const face = page.locator(".daylo-pop-trigger .pip-face");
+  await expect(face).toHaveAttribute("data-expression", "happy");
   await screenshot(page, info, "flow-end");
+  await expect(face).toHaveAttribute("data-expression", "idle");
   await page.getByRole("button", { name: "메뉴 열기" }).click();
   await expect(page.getByRole("button", { name: "Thinking Space", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Thinking Space", exact: true }).click();
@@ -883,6 +917,7 @@ test("AC-03/04/12: 축소 모션·키보드 지원에서 새 페이지 및 다�
   await expect(page.locator("[data-daylo-thought-flow-layer]")).toHaveCount(0);
   expect(fixture.calls.find(c => c.name === "CreateThought")?.input).toMatchObject({ mode: "new", targetDateKey: today, sourceText: tomorrowSource });
   await expect(page.getByRole("button", { name: "다른 날짜 보기" })).toBeVisible();
+  await expect(page.locator(".daylo-pop-trigger .pip-face")).toHaveAttribute("data-expression", "happy");
   await screenshot(page, info, "desktop-flow-end");
   await page.getByRole("button", { name: "다른 날짜 보기" }).click();
   await expect(page.locator(".daylo-home")).toHaveAttribute("data-daylo-date", tomorrow);
@@ -974,6 +1009,7 @@ test("AC-05: 처리 중 취소 뒤 늦은 성공 응답이 새 화면·행을 �
   await expect(page.locator('[data-daylo-todo-id="thought-meal"]')).toHaveCount(0);
   const geometry = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
   expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
+  await expect(page.locator(".daylo-pop-trigger [data-expression=happy]")).toHaveCount(0);
   await screenshot(page, info, "narrow-cancel");
   await evidence(info, fixture);
 });
@@ -1186,10 +1222,14 @@ test("CAPTURE: 예시는 초안과 분리되고 한글 조합 도중에는 정�
   const button = page.locator("[data-daylo-thought-submit]");
   const example = page.locator(".daylo-type-example");
   await expect(example).toHaveText("집에 가서 밥 먹고, 빨래하고 책 읽어야겠다.");
+  const waiting = page.locator(".daylo-waiting-pip");
+  await expect(waiting).toBeVisible();
+  await screenshot(page, info, "pip-waiting");
   await expect(editor).toHaveValue("");
   await expect(button).toBeDisabled();
   await expect(example).toHaveText(/^내일/);
   await editor.focus();
+  await expect(waiting).toHaveCount(0);
   await expect(example).toHaveCount(0);
   await editor.dispatchEvent("compositionstart");
   await page.keyboard.insertText("밥");
@@ -1202,6 +1242,7 @@ test("CAPTURE: 예시는 초안과 분리되고 한글 조합 도중에는 정�
   await editor.blur();
   await expect(example).toHaveText("집에 가서 밥 먹고, 빨래하고 책 읽어야겠다.");
   await expect(example).not.toHaveAttribute("data-typing");
+  await expect(waiting.locator("ellipse").first()).toHaveCSS("animation-name","none");
   await page.getByRole("button",{name:"닫기",exact:true}).click();
   await expect(example).toHaveCount(0);
   await evidence(info,fixture);
@@ -1462,10 +1503,10 @@ test("AC-03/05: 내일만 미리 지정하고 사용자가 바꾼 날짜와 나�
   await assign(page, 0, "오늘");
   await actions.nth(1).click();
   const field = page.getByLabel("날짜 지정", {exact: true});
-  await expect(field).toHaveAttribute("type", "date");
+  await field.click();
   await screenshot(page, info, "plan-dates");
   const selected = dateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 3));
-  await field.fill(selected);
+  await applyDate(page,selected);
   await expect(actions.nth(1)).toHaveAttribute("data-choice", "date");
   await expect(actions.nth(1)).not.toHaveAttribute("data-label", "내일");
   await expect(confirm).toBeDisabled();
@@ -1560,7 +1601,8 @@ test("AC-02/08 나중에 목록 · 오늘 이동과 AI 첫걸음 날짜 지정�
   await idea.click();
   await expect(idea).toHaveAttribute("aria-pressed", "true");
   await screenshot(page, info, "later-suggestion");
-  await dialog.getByLabel("날짜 지정", { exact: true }).fill(tomorrow);
+  await dialog.getByLabel("날짜 지정", { exact: true }).click();
+  await applyDate(page,tomorrow);
   await expect(dialog).not.toBeVisible();
   await expect(paris).toHaveCount(0);
   expect(fixture.later.resolutions.slice(1)).toMatchObject([{
@@ -2184,7 +2226,8 @@ test.describe("남은 할 일 일괄 배치", () => {
 
     await more.tap();
     const selected = dateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 3));
-    await picker.getByLabel("날짜 지정", { exact: true }).fill(selected);
+    await picker.getByLabel("날짜 지정", { exact: true }).click();
+    await applyDate(page,selected);
     await expect(phrases(page).nth(1)).toHaveAttribute("data-label", "내일");
     await expect(phrases(page).last()).toBeInViewport({ ratio: 1 });
     await expect(undo).toBeInViewport({ ratio: 1 });
@@ -2271,4 +2314,154 @@ test.describe("남은 할 일 일괄 배치", () => {
     ]);
     await evidence(info, fixture);
   });
+});
+
+test("핍 일정 · 미리보기를 닫으면 원문을 유지하고 확인했을 때만 예약 시간을 반영한다", async ({page},info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const fixture = await setup(page);
+  const command = "내일 회의 오후 3시로 옮겨줘";
+  const scheduledStartAt = new Date(tomorrow + "T15:00:00").toISOString();
+  const previews: unknown[] = [];
+  const writes: unknown[] = [];
+  await page.route("**/graphql", route => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes("mutation PreviewSchedule")) {
+      previews.push(variables.input);
+      return route.fulfill({ json: { data: { previewSchedule: { dateKey: tomorrow, targetDateKey: tomorrow,
+        expectedRevision: 7, scheduledStartAt, reason: "예약 시각을 확인해 주세요.",
+        items: [{ id: "meeting", content: "회의", scheduledStartAt: null, targetFocusMinutes: 30 }] } } } });
+    }
+    if (query.includes("mutation ConfirmScheduleTime")) {
+      writes.push(variables.input);
+      return route.fulfill({ json: { data: { confirmScheduleTime: true } } });
+    }
+    return route.fallback();
+  });
+  await openThinking(page);
+  const button = (name:string) => page.getByRole("button", {name, exact:true});
+  const editor = page.getByRole("textbox",{name:"생각 입력"});
+  await editor.fill(command);
+  await button("일정 조정").click();
+  await expect(page.getByRole("textbox",{name:"일정 요청"})).toHaveValue(command);
+  await button("변경 미리보기").click();
+  await expect(button("변경 적용")).toBeVisible();
+  await expect(page.getByRole("dialog",{name:"일정 조정"})).toContainText("회의");
+  await screenshot(page,info,"plan-confirm");
+  expect(previews).toEqual([expect.objectContaining({command,today})]);
+  await button("닫기").click();
+  await expect(editor).toHaveValue(command);
+  expect(writes).toEqual([]);
+  await editor.fill("보존할 별도 메모");
+  await button("일정 조정").click();
+  await page.getByRole("textbox",{name:"일정 요청"}).fill(command);
+  await button("변경 미리보기").click();
+  await button("변경 적용").click();
+  await expect(editor).toHaveValue("보존할 별도 메모");
+  expect(writes).toEqual([{ dateKey: tomorrow, todoId:"meeting", expectedRevision:7, scheduledStartAt }]);
+  expect(fixture.calls.some(call=>call.name==="CreateThought" || call.name==="ConvertThought")).toBe(false);
+  await evidence(info,fixture);
+});
+
+test("핍 일정 · 자연어 반복 설정을 확인하고 한 번 등록한 뒤 아침 브리핑에서 조회한다", async ({page},info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page);
+  const rules: Record<string,unknown>[] = [];
+  const materialized: string[] = [];
+  await page.route("**/graphql", route => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes("query RecurringTodos")) return route.fulfill({json:{data:{recurringTodos:rules}}});
+    if (query.includes("mutation CreateRecurringTodo")) {
+      rules.push({id:"repeat-1",...variables.input});
+      return route.fulfill({json:{data:{createRecurringTodo:rules[0]}}});
+    }
+    if (query.includes("mutation MaterializeRecurringTodos")) {
+      materialized.push(variables.dateKey);
+      return route.fulfill({json:{data:{materializeRecurringTodos:0}}});
+    }
+    return route.fallback();
+  });
+  const button = (name:string) => page.getByRole("button", {name, exact:true});
+  await openThinking(page);
+  const editor = page.getByRole("textbox",{name:"생각 입력"});
+  await editor.fill("매일 오후 6시에 주간 회고 추가해줘");
+  await button("일정 조정").click();
+  await button("반복 설정 확인").click();
+  await expect(page.getByRole("textbox",{name:"반복할 내용"})).toHaveValue("주간 회고");
+  await expect(page.getByLabel("시작 시각 (선택)")).toContainText("18:00");
+  expect(rules).toHaveLength(0);
+  await screenshot(page,info,"plan-recurrence");
+  await button("시작 시각 (선택)").click();
+  await screenshot(page,info,"plan-wheel");
+  const wheel = page.getByRole("dialog",{name:"시작 시각",exact:true});
+  await wheel.locator("[data-rwp]").last().press("ArrowDown");
+  await expect(wheel.locator(".time-picker-readout .sr-only")).not.toHaveText("18:00");
+  await wheel.getByRole("button",{name:"취소"}).click();
+  await expect(button("시작 시각 (선택)")).toContainText("18:00");
+  await button("시작 시각 (선택)").click();
+  await button("적용").click();
+  await button("종료일 (선택)").click();
+  const calendar = page.getByRole("dialog",{name:"날짜 선택"});
+  await calendar.getByLabel("다음 달").click();
+  await calendar.getByRole("button",{name:"내일",exact:true}).click();
+  await screenshot(page,info,"plan-mini-calendar");
+  await page.keyboard.press("Escape");
+  await expect(button("종료일 (선택)")).toContainText("선택");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.setViewportSize({width:1440,height:900});
+  await button("종료일 (선택)").click();
+  await calendar.getByRole("button",{name:"모레"}).click();
+  await expect(calendar.locator(".date-days")).toHaveCSS("animation-name","none");
+  await expect(calendar.getByRole("button",{name:/일 적용$/})).toBeInViewport();
+  await calendar.getByRole("button",{name:/일 적용$/}).click();
+  await button("종료일 지우기").click();
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await button("반복 등록").click();
+  await expect(editor).toHaveValue("");
+  expect(rules).toEqual([expect.objectContaining({ content:"주간 회고",weekdays:[0,1,2,3,4,5,6],startDateKey:today,scheduledTimeHHmm:"18:00" })]);
+  await button("닫기").click();
+  await expect.poll(()=>materialized).toContain(today);
+  await button("페이지 관리").click();
+  await button("핍의 아침 브리핑").click();
+  const briefing = page.getByRole("dialog",{name:"핍의 아침 브리핑"});
+  await expect(briefing).toContainText("오늘 남은 일 2개");
+  await expect(briefing).toContainText("다음 페이지 할 일");
+  await expect(briefing).toContainText("어제 남은 일 0개");
+  await screenshot(page,info,"plan-briefing");
+  await button("반복 할 일").click();
+  await expect(page.getByRole("dialog",{name:"반복 할 일"})).toContainText("주간 회고");
+  expect(rules).toHaveLength(1);
+  await evidence(info,fixture);
+});
+
+test("핍 일정 · 남은 시간에 맞춘 제안은 확인 후 선택된 일만 기존 이월로 처리한다",async({page},info)=>{
+  const fixture=await setup(page);
+  const moves:unknown[]=[];
+  await page.route("**/graphql",route=>{
+    const {query,variables}=route.request().postDataJSON();
+    if (query.includes("mutation PreviewSchedule")) {
+      expect(variables.input).toMatchObject({today,availableMinutes:35});
+      return route.fulfill({json:{data:{previewSchedule:{
+        dateKey:today,targetDateKey:tomorrow,expectedRevision:4,scheduledStartAt:null,
+        items:[{id:"move-1",content:"기획서 정리",scheduledStartAt:null,targetFocusMinutes:45}],reason:"남은 시간 35분",
+      }}}});
+    }
+    if(query.includes("mutation CarryTodos")) {
+      moves.push(variables.input);
+      return route.fulfill({json:{data:{carryTodos:{id:"r",dateKey:today,targetDateKey:tomorrow}}}});
+    }
+    return route.fallback();
+  });
+  await openThinking(page);
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  await button("일정 조정").click();
+  await page.getByLabel("오늘 남은 시간 (분, 선택)").fill("35");
+  await button("변경 미리보기").click();
+  await expect(page.getByText("기획서 정리 · 45분")).toBeVisible();
+  await screenshot(page,info,"plan-budget");
+  expect(moves).toHaveLength(0);
+  await button("변경 적용").click();
+  await expect(page.getByRole("textbox",{name:"생각 입력"})).toBeVisible();
+  expect(moves).toEqual([expect.objectContaining({dateKey:today,targetDateKey:tomorrow,expectedRevision:4,todoIds:["move-1"]})]);
+  await evidence(info,fixture);
 });

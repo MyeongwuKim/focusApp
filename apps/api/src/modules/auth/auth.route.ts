@@ -177,6 +177,8 @@ export async function registerAuthRoute(app: FastifyInstance) {
         await tx.pushDeviceToken.deleteMany({ where: { userId } });
         await tx.notificationSettings.deleteMany({ where: { userId } });
         await tx.routineTemplateWeekdayAssignment.deleteMany({ where: { userId } });
+        await tx.recurringOccurrence.deleteMany({ where: { userId } });
+        await tx.recurringTodo.deleteMany({ where: { userId } });
         await tx.routineTemplate.deleteMany({ where: { userId } });
         await tx.dailyRecap.deleteMany({ where: { userId } });
         await tx.activeFlow.deleteMany({ where: { userId } });
