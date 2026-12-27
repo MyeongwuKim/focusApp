@@ -6,11 +6,15 @@ import { startMongo } from "./mongo.mjs";
 import { report, results } from "./report.mjs";
 
 const [mode, ...args] = process.argv.slice(2);
-const all = mode === "all";
-const ciLinux = all && args[0] === "--ci-linux" && process.env.GITHUB_ACTIONS === "true" && process.platform === "linux";
-if (!["all","quick","ui"].includes(mode) || (all && args.length && !(ciLinux && args.length === 1)))
+// CI만 역할별로 분할한다. 로컬 qa:all은 항상 Swift를 포함한 전체 검사를 실행한다.
+const ci = mode === "ci";
+const all = mode === "all" || ci;
+const part = ci ? args[0] : "";
+if (ci && (args.length !== 1 || !/^(api|web-native|browser-[1-4])$/.test(part)))
+  throw Error("CI 검사 범위를 확인하세요.");
+if (!["all","quick","ui","ci"].includes(mode) || (mode === "all" && args.length))
   throw Error("qa:all은 필터 없이 실행하세요. 범위 선택은 qa:quick을 사용하세요.");
-const dir = resolve(".qa", all ? "latest" : mode);
+const dir = resolve(".qa", ci ? "part-"+part : all ? "latest" : mode);
 const areas = ["api", "web", "native", "scripts", "browser", "swift"];
 
 // 외부 연결 정보는 상속하지 않는다. Prisma 스키마 생성은 별도 임시 DB 주소에서만 수행한다.
@@ -30,7 +34,12 @@ function changedFiles() {
 
 // 명시 범위가 없으면 작업 트리와 지정한 기준 브랜치에서 바뀐 모듈을 선택한다.
 function plan() {
-  if (all) return new Set(areas.filter(a => !(ciLinux && a === "swift")));
+  if (ci) {
+    if (part === "api") return new Set(["scripts","api"]);
+    if (part === "web-native") return new Set(["web","native"]);
+    return new Set(["browser"]);
+  }
+  if (all) return new Set(areas);
   if (mode === "ui") return new Set(["browser"]);
   if (args.length) {
     if (args.some(a => !areas.includes(a))) throw Error("가능한 범위: " + areas.join(", "));
@@ -151,7 +160,7 @@ async function run() {
     await step("web","Web Vitest · 단위 및 컴포넌트",vitest("web-ui","web"),"vitest");
     if (all) await step("web-lint","Web ESLint",pnpm("web-ui","lint"));
   }
-  if (all) {
+  if (all && selected.has("web")) {
     const built = await step("web-build","Web TypeScript · Vite 빌드",["pnpm","web:build"]);
     await step("mobile-type","웹 번들 동기화 · Native TypeScript 및 Expo lint",async log => {
       if (!built) throw Error("Web 빌드 실패로 이전 번들 사용 금지");
@@ -185,8 +194,9 @@ async function run() {
   if (selected.has("swift")) await step("swift","Swift 공유 저장소 fixture",["bash","scripts/qa/swift.sh"]);
   if (selected.has("browser")) {
     const ui = mode === "ui";
+    const filters = ci ? ["--shard="+part.slice(-1)+"/4"] : ui ? args : specs;
     await step("browser",ui ? "Playwright UI 세션" : "Chromium · 모의 API",
-      pnpm("web-ui",ui ? "e2e:ui" : "e2e",...config,...(ui ? args : specs)),ui ? undefined : "browser");
+      pnpm("web-ui",ui ? "e2e:ui" : "e2e",...config,...filters),ui ? undefined : "browser");
   }
 }
 
@@ -200,6 +210,7 @@ report(dir,mode,steps,"진행 중");
 await run();
 const failed = interrupted || !steps.length || steps.some(s=>!s.ok);
 const state = failed ? interrupted ? "취소" : "실패" : mode === "ui" ? "UI 종료 · 자동 판정 없음" : "통과";
-report(dir,mode,steps,state);
+report(dir,part || mode,steps,state);
+if (ci) writeFileSync(join(dir,"result.json"), JSON.stringify({part,state,steps}));
 console.log(state,join(dir,"index.html"));
 if (failed) process.exitCode = 1;

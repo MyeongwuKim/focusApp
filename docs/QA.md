@@ -26,6 +26,10 @@
 
 develop과 master 대상 PR 생성·추가 커밋·재오픈에서 Linux 회귀 검사를 실행한다. 두 브랜치의 필수 상태 검사는 `PR regression gate`로 지정한다. Linux 검사가 실패하거나 취소되면 게이트도 실패한다. GitHub Actions 요약과 7일 보관 artifact를 확인한다.
 
+Linux 작업 6개가 병렬로 실행된다. API와 스크립트 검사는 격리 MongoDB를 사용하고, Web 빌드와 Native 검사는 번들 생성 순서를 유지한다. 나머지 4개 작업은 Playwright 전체 목록을 4분할해 각각 워커 2개로 실행한다. 한 작업이 실패해도 다른 작업의 검사는 계속한다.
+
+게이트는 6개 작업의 상태와 필수 로그를 확인한다. Actions에서 `daylo-qa-실행번호-시도번호`를 내려받아 압축을 풀고 최상위 `index.html`에서 기능명을 검색한다. Chromium별 상세 보고서와 증거는 `part-browser-N/`에 있다. 실패한 작업만 재실행하면 해당 작업 결과만 교체한다. 로컬에서 개별 작업을 재현하려면 `node scripts/qa/run.mjs ci browser-1`처럼 실행한다. 가능한 범위는 api, web-native, browser-1부터 browser-4까지다.
+
 Native 파일과 관련 빌드·배포 설정이 바뀐 PR에서는 `Native Swift verification`이 별도로 실행된다. 이 작업과 Discord 알림은 일반 PR의 필수 상태 검사에서 제외한다. Swift 결과는 별도로 확인하고 필요하면 Actions에서 수동 실행한다. 로컬에서는 `pnpm qa:quick swift` 또는 Swift가 포함된 `pnpm qa:all`을 사용한다.
 
 개발·운영 R2 최소 버전 정책 배포는 같은 커밋의 Swift 검사가 성공해야 시작한다. 러너 배정 실패나 취소 시 업로드를 중단한다. 로컬 iOS dev·prod 아카이브 스크립트와 `ios:prod:expo` 자동 제출 명령도 먼저 Swift 검사를 실행하므로 macOS와 swiftc가 필요하다. Xcode에서 직접 Archive하거나 EAS CLI를 직접 실행하면 이 스크립트를 거치지 않으므로 동일한 소스에서 사전에 검사를 실행한다.
