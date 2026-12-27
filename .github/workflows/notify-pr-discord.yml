@@ -1,9 +1,7 @@
-name: Notify PR and push on Discord
+name: Notify PR opened on Discord
 
-# 체크아웃, PR 코드 실행, 외부 Action 추가 금지.
+# 기본 브랜치의 워크플로만 사용한다. 체크아웃, PR 코드 실행, 외부 Action 추가 금지.
 on:
-  push:
-    branches: [master, develop]
   pull_request_target:
     types: [opened]
 
@@ -11,14 +9,11 @@ permissions: {}
 
 jobs:
   notify:
-    if: >-
-      github.run_attempt == '1' &&
-      ((github.event_name == 'push' && !github.event.deleted) ||
-       (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Send Discord notification
+      - name: Send PR opened notification
         continue-on-error: true
         shell: bash
         env:
@@ -34,16 +29,10 @@ jobs:
             allowed_mentions: {parse: []},
             flags: 4,
             content: (
-              if .pull_request then
               "🟣 [" + .repository.name + "] PR 생성 #" + (.number | tostring) + "\n" +
               "작업: " + (.pull_request.title | gsub("[\r\n]+"; " ")) + "\n" +
               "브랜치: " + .pull_request.head.ref + " → " + .pull_request.base.ref + "\n" +
               .pull_request.html_url
-              else
-              "🔵 [" + .repository.name + "] " + (.ref | sub("^refs/heads/"; "")) + " 푸시\n" +
-              "커밋: " + ((.head_commit.message // "" | split("\n")[0] // "" | gsub("\r"; "") | .[0:500]) | if length == 0 then "제목 없음" else . end) + "\n" +
-              (.repository.html_url + "/commit/" + .after)
-              end
             )
           }' "$GITHUB_EVENT_PATH")
 
@@ -52,5 +41,5 @@ jobs:
             curl --disable --silent --fail --output /dev/null --config - \
               --connect-timeout 5 --max-time 15 --proto '=https' \
               --header 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null; then
-            echo "::warning::Discord notification failed."
+            echo "::warning::Discord PR notification failed."
           fi
