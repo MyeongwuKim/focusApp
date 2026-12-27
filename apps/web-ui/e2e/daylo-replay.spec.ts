@@ -31,11 +31,12 @@ async function openActivity(page: Page, previousDates: string[] = [], today = "1
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/envelope/")) return route.fulfill({ json: {} });
     if (url.pathname !== "/graphql") {
-      return url.origin === "http://127.0.0.1:4173" && route.request().method() === "GET"
+      return url.origin === test.info().project.use.baseURL && route.request().method() === "GET"
         ? route.continue() : route.abort();
     }
     const { query, variables } = route.request().postDataJSON();
     const send = (data: object) => route.fulfill({ json: { data } });
+    if (query.includes("query RecurringTodos")) return send({ recurringTodos: [] });
     if (query.includes("query Me")) return send({ me: { id: "replay-test", email: "replay@example.test" } });
     if (query.includes("query DayloExecution")) return send({ activeFlow: null, activeTimer: null });
     if (query.includes("query ActivityDates")) return send({ activityDates: [] });

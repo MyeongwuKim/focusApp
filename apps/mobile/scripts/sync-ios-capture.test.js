@@ -1,5 +1,6 @@
 /* global __dirname */
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -21,8 +22,10 @@ test("iOS 동기화는 테스트용 프로젝트에 공유 확장과 입력 모�
   const { syncIosCapture } = require("./sync-ios-capture");
   const root = path.resolve(__dirname, "..");
   const ios = path.join(root, "ios");
-  const project = fs.existsSync(ios) && fs.readdirSync(ios).find(name => name.endsWith(".xcodeproj"));
-  if (!project) return t.skip("Expo prebuild 프로젝트가 필요합니다.");
+  // 새 체크아웃에는 ios/가 없다. 설치된 Expo의 실제 프로젝트 템플릿을 임시 폴더에서만 검증한다.
+  const local = !process.env.DAYLO_QA_TEMPLATE && fs.existsSync(ios) &&
+    fs.readdirSync(ios).find(name => name.endsWith(".xcodeproj"));
+  const project = local || "HelloWorld.xcodeproj";
   const name = project.replace(/\.xcodeproj$/, "");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "daylo-share-"));
   t.after(() => fs.rmSync(temp, { recursive:true, force:true }));
@@ -30,13 +33,35 @@ test("iOS 동기화는 테스트용 프로젝트에 공유 확장과 입력 모�
   const app = path.join(temp,"ios",name);
   fs.mkdirSync(app, {recursive:true});
   fs.mkdirSync(path.dirname(projectPath), {recursive:true});
-  fs.copyFileSync(path.join(ios,project,"project.pbxproj"),projectPath);
+  if (local) fs.copyFileSync(path.join(ios,project,"project.pbxproj"),projectPath);
+  else {
+    const archive = path.join(path.dirname(require.resolve("expo/package.json")), "template.tgz");
+    fs.writeFileSync(projectPath, execFileSync("tar", ["-xOzf", archive, "package/ios/HelloWorld.xcodeproj/project.pbxproj"]));
+  }
   for (const target of ["daylo-share", "focus-live-activity"]) {
     fs.cpSync(path.join(root,"targets",target),path.join(temp,"targets",target), { recursive:true });
   }
   const plistPath = path.join(app,"Info.plist");
   fs.writeFileSync(plistPath,'<plist version="1.0"><dict></dict></plist>');
   const input = {bundleIdentifier:"com.example.daylo",version:"2.0.0"};
+  if (!local) {
+    // 기존 위젯이 있는 프로젝트에서 공유 확장을 추가하는 조건도 동일하게 맞춘다.
+    const targets = path.dirname(require.resolve("@bacons/apple-targets/package.json"));
+    const { XcodeProject } = require(require.resolve("@bacons/xcode", { paths: [targets] }));
+    const xcodeJson = require(require.resolve("@bacons/xcode/json", { paths: [targets] }));
+    const { withXcodeChanges } = require(path.join(targets, "build/with-xcode-changes"));
+    const config = { _internal: { projectRoot: temp }, version: input.version, ios: input };
+    const configPath = path.join(temp, "targets/focus-live-activity/expo-target.config.js");
+    const target = require(configPath)(config);
+    const widget = withXcodeChanges(config, {
+      ...target, configPath, productName: target.name, cwd: "../targets/focus-live-activity",
+      bundleId: input.bundleIdentifier + target.bundleIdentifier, deviceFamilies: ["phone"],
+      currentProjectVersion: 1, frameworks: [],
+    });
+    const xcode = XcodeProject.open(projectPath);
+    await widget.mods.ios.xcodeProjectBeta2({ ...config, modResults: xcode });
+    fs.writeFileSync(projectPath, xcodeJson.build(xcode.toJSON()));
+  }
   const sync = () => syncIosCapture(temp, { projectPath, plistPath }, input);
   await sync();
   const once = fs.readFileSync(projectPath, "utf8");

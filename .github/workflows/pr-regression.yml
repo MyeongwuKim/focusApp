@@ -1,0 +1,97 @@
+name: PR regression
+
+on:
+  pull_request:
+    branches: [develop, master]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-regression-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Web, API, and native regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+      TZ: Asia/Seoul
+      DAYLO_QA_MONGO: docker
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium and Linux dependencies
+        run: pnpm -C apps/web-ui exec playwright install --with-deps chromium
+
+      # 로컬과 같은 검사 목록을 사용한다. Darwin이 필요한 Swift 검사는 별도 필수 작업이다.
+      - name: Run regression with isolated MongoDB and mock API responses
+        run: pnpm qa:all --ci-linux
+
+      - name: Show QA summary
+        if: always()
+        run: |
+          if [[ ! -s .qa/latest/summary.md ]]; then
+            echo 'QA 요약이 생성되지 않았습니다. 앞 단계의 실행 로그를 확인하세요.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cat .qa/latest/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload QA reports and failure evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: daylo-qa-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/latest/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  swift:
+    name: Native Swift capture store fixture
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile and run capture store fixture without signing
+        run: |
+          swiftc apps/mobile/targets/daylo-share/_shared/DayloCaptureStore.swift \
+            apps/mobile/tests/DayloCaptureStoreTest.swift \
+            -o "$RUNNER_TEMP/daylo-capture-test"
+          "$RUNNER_TEMP/daylo-capture-test"
+
+  gate:
+    name: PR regression gate
+    if: always()
+    needs: [regression, swift]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every regression job to succeed
+        env:
+          REGRESSION_RESULT: ${{ needs.regression.result }}
+          SWIFT_RESULT: ${{ needs.swift.result }}
+        run: |
+          {
+            echo '## Daylo PR 검증'
+            echo "- Web · API · Native: $REGRESSION_RESULT"
+            echo "- macOS Swift: $SWIFT_RESULT"
+            echo '- iOS 실기기·시뮬레이터, 운영 API, 유료 AI 품질 검사는 별도입니다.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$REGRESSION_RESULT" == success && "$SWIFT_RESULT" == success ]]

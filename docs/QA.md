@@ -1,0 +1,31 @@
+# Daylo QA
+
+저장소 루트에서 Node 24, pnpm 10.20.0과 기존 lockfile을 사용한다. 처음에는 `pnpm install --frozen-lockfile`, `pnpm -C apps/web-ui e2e:install`을 실행한다. API에는 mongod와 mongosh 또는 Docker가 필요하다. 로컬 전체 검사는 swiftc가 설치된 macOS에서 실행한다.
+
+| 명령 | 확인하는 범위 |
+| --- | --- |
+| `pnpm qa:quick` | 작업 트리의 staged·unstaged·신규 파일 기준으로 관련 모듈 검사. 변경이 없으면 HEAD 커밋 사용 |
+| `QA_BASE=origin/develop pnpm qa:quick` | 브랜치 분기점부터의 변경도 포함 |
+| `pnpm qa:quick web native` | 모듈 직접 지정. api, web, native, swift, scripts, browser 중 하나 이상 |
+| `pnpm qa:all` | 서명·평가 fixture, Prisma, API Vitest와 통합 DB, API 빌드, Web Vitest·lint·빌드, Native 타입·lint·Node·Swift, Chromium |
+| `pnpm qa:ui` | Playwright UI에서 테스트 선택, 실행, 단계별 DOM 확인. 자동 판정에서 제외 |
+| `pnpm qa:report` | 최근 quick 또는 all의 요약과 검색 가능한 HTML 경로. 특정 결과는 뒤에 quick 또는 all 지정 |
+| `pnpm qa:report all --browser` | Playwright 상세 보고서에서 실패 항목 선택 후 Trace, 영상, 스크린샷 확인 |
+
+빠른 검사는 Web features와 API modules의 변경 폴더에 Vitest 파일이 있으면 해당 폴더를 선택한다. 공통 코드 변경이나 해당 폴더 내 테스트 부재 시 앱 전체로 넓힌다. Native는 Node 테스트를 묶어 실행한다. E2E 파일 변경 시 변경된 spec을 실행하며 공유 설정 변경 시 여러 모듈을 확인한다. 관련 경로가 없으면 Web과 스크립트 검사를 실행한다. 화면 변경 시 `pnpm qa:quick web browser`로 브라우저까지 확인한다.
+
+## 실행과 판정
+
+- API는 빈 임시 replica set에만 Prisma 스키마를 적용한다. Docker 사용 시 `DAYLO_QA_MONGO=docker pnpm qa:quick api`로 실행한다. 기존 DB 주소와 AI 키를 대체하고 AI 평가 fixture만 검사한다. 웹 테스트 서버는 .env와 API 프록시를 사용하지 않는다.
+- 자동 Chromium은 4175, UI는 4176 포트를 쓴다. 기존 개발 서버를 재사용하지 않는다. 같은 시점에 자동 검사는 하나만 실행한다. 강제 종료 후 .qa/*.lock이 남으면 파일의 PID와 하위 프로세스가 종료됐는지 확인한다.
+- 빌드 시 dist가 재생성된다. Native 동기화 중 기존 web-dist와 embeddedWebUiBundle.ts는 .qa/bundle-PID에 임시 보관하고 타입 검사 종료 시 복원한다. 강제 종료 시 saved-0과 saved-1을 순서대로 확인한다. 동기화 중 앱 빌드를 병행하지 않는다.
+- .qa/latest와 .qa/quick의 index.html에서 기능명 검색 후 오류 원문과 실행 로그를 확인한다. 도구가 제공하는 경우 기대값과 실제값을 표시한다. browser/에 Playwright 보고서, evidence/에 실패 증거가 있다. 이전 결과에는 실행 시각을 붙인다. 로컬 보관분은 필요할 때 정리한다.
+- 실패·미실행·취소·재시도 후 성공한 불안정한 브라우저 테스트는 통과로 판정하지 않는다. UI 세션과 실기기 로그인, 권한, 알림, Live Activity, 앱 서명, 실제 AI 품질은 별도 확인한다.
+
+## GitHub 적용
+
+develop과 master 대상 PR 생성·추가 커밋·재오픈에서 Linux 회귀와 macOS Swift 작업을 실행한다. GitHub Actions 요약과 7일 보관 artifact를 확인한다. 두 작업이 모두 성공해야 하는 `PR regression gate`를 두 브랜치의 필수 상태 검사로 지정하고 PR 경유와 최신 기준 브랜치 검증을 권장한다. Discord는 필수 검사에서 제외한다.
+
+PR 알림은 기본 브랜치 master에 notify-pr-discord.yml을 먼저 반영한 뒤 동일 저장소의 신규 PR로 확인한다. PR 코드 체크아웃 없이 opened 첫 실행만 처리한다. 기존 배포 알림과 별개다.
+
+develop 기준 설정이다. master에는 테스트 구성과 스크립트가 달라 전체 파일을 그대로 이식하지 않는다. 각 대상 브랜치에서 별도 작업 브랜치를 만들고 QA 변경만 선별 적용해 해당 브랜치 테스트 목록과 결과를 대조한다. 루트 package.json이나 apps/web-ui/** 변경을 develop 또는 master에 push하면 각각 개발·운영 R2 웹 배포 조건에 해당한다. 배포 승인 전에는 반영하지 않는다.

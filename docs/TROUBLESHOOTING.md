@@ -448,3 +448,45 @@ XHR이 전달한 누적 바이트를 즉시 그렸다. 설치 성공과 기존 �
 - `apps/mobile/src/features/webui/webUiVersionWorker.ts`
 - `apps/mobile/src/features/webui/components/FocusLaunchOverlay.tsx`
 - `apps/mobile/src/features/webui/launchPresentation.ts`
+
+## Native 테스트에서 확장자가 없는 TypeScript import를 찾지 못하는 문제
+
+### 문제
+Node 24로 Native 테스트를 직접 실행했을 때 5건이 모듈 로딩 단계에서 실패했다.
+
+### 원인
+앱 번들러가 해석하는 확장자 없는 상대 import를 Node ESM이 그대로 찾지 못했다. 전체 TypeScript 로더를 적용하면 기존 테스트가 등록한 모의 모듈과 충돌했다.
+
+### 해결
+QA 실행 시 Node의 registerHooks로 mobile/src 내부 상대 경로만 .ts와 /index.ts 후보를 확인한다. 기존 모의 모듈과 패키지 해석은 기본 로더에 맡긴다.
+
+### 개선 결과
+앱 import나 테스트 기대값을 변경하지 않고 기존 Node 테스트를 실행한다.
+
+### 검증
+macOS Node 24에서 QA 로더를 사용해 Native 96건 통과, 건너뜀 0건을 확인했다. 실기기 동작은 이 결과에 포함하지 않는다.
+
+### 관련 코드
+- `scripts/qa/native.mjs`
+- `scripts/qa/run.mjs`
+
+## 세분화 저장 직후 진행 버튼으로 포커스가 돌아가지 않는 현상
+
+### 문제
+전체 Chromium 검사에서 세분화 저장 후 진행 버튼이 보이지만 포커스가 없는 상태가 재시도에서도 나타났다. 같은 테스트를 단독으로 실행하면 통과했다.
+
+### 원인
+기존 코드는 다음 애니메이션 프레임에서 한 번만 진행 버튼을 찾았다. 이 시점에는 저장 결과가 행에 반영되거나 시트가 닫혔다는 보장이 없었다. 실패 당시의 정확한 렌더 순서는 확인되지 않았다.
+
+### 해결
+저장한 할 일 ID를 기억하고 시트가 닫힌 뒤 하위 항목이 반영되고 목록 로딩이 끝나면 해당 행의 진행 버튼을 찾는다. 날짜나 페이지가 바뀌면 요청을 지우고 다른 요소에 포커스가 있으면 유지한다.
+
+### 개선 결과
+포커스 복귀 시점을 실제 데이터와 화면 상태에 맞췄다. 저장 및 완료 동작은 그대로 유지한다.
+
+### 검증
+기존 세분화 Chromium 시나리오 4회 반복과 BreakdownSheet 단위 테스트 4건이 통과했다.
+
+### 관련 코드
+- `apps/web-ui/src/features/daylo/DayloHomeContent.tsx`
+- `apps/web-ui/e2e/daylo-renewal.spec.ts`

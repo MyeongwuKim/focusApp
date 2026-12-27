@@ -26,3 +26,6 @@ apps/*/.env*
 
 # OS files
 .DS_Store
+
+# Local QA reports and test evidence
+/.qa/
