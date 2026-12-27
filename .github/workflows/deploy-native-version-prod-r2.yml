@@ -17,7 +17,11 @@ permissions:
   contents: read
 
 jobs:
+  verify-swift:
+    uses: ./.github/workflows/native-swift.yml
+
   deploy:
+    needs: verify-swift
     runs-on: ubuntu-latest
     env:
       R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL_PROD }}

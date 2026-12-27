@@ -24,8 +24,12 @@
 
 ## GitHub 적용
 
-develop과 master 대상 PR 생성·추가 커밋·재오픈에서 Linux 회귀와 macOS Swift 작업을 실행한다. GitHub Actions 요약과 7일 보관 artifact를 확인한다. 두 작업이 모두 성공해야 하는 `PR regression gate`를 두 브랜치의 필수 상태 검사로 지정하고 PR 경유와 최신 기준 브랜치 검증을 권장한다. Discord는 필수 검사에서 제외한다.
+develop과 master 대상 PR 생성·추가 커밋·재오픈에서 Linux 회귀 검사를 실행한다. 두 브랜치의 필수 상태 검사는 `PR regression gate`로 지정한다. Linux 검사가 실패하거나 취소되면 게이트도 실패한다. GitHub Actions 요약과 7일 보관 artifact를 확인한다.
+
+Native 파일과 관련 빌드·배포 설정이 바뀐 PR에서는 `Native Swift verification`이 별도로 실행된다. 이 작업과 Discord 알림은 일반 PR의 필수 상태 검사에서 제외한다. Swift 결과는 별도로 확인하고 필요하면 Actions에서 수동 실행한다. 로컬에서는 `pnpm qa:quick swift` 또는 Swift가 포함된 `pnpm qa:all`을 사용한다.
+
+개발·운영 R2 최소 버전 정책 배포는 같은 커밋의 Swift 검사가 성공해야 시작한다. 러너 배정 실패나 취소 시 업로드를 중단한다. 로컬 iOS dev·prod 아카이브 스크립트와 `ios:prod:expo` 자동 제출 명령도 먼저 Swift 검사를 실행하므로 macOS와 swiftc가 필요하다. Xcode에서 직접 Archive하거나 EAS CLI를 직접 실행하면 이 스크립트를 거치지 않으므로 동일한 소스에서 사전에 검사를 실행한다.
 
 PR 알림은 pull_request 이벤트를 사용한다. 대상 브랜치에 notify-pr-discord.yml을 반영한 뒤 동일 저장소의 신규 PR로 확인한다. PR 코드 체크아웃 없이 opened 첫 실행만 처리한다. 기존 배포 알림과 별개다.
 
-develop 기준 설정이다. master에는 테스트 구성과 스크립트가 달라 전체 파일을 그대로 이식하지 않는다. 각 대상 브랜치에서 별도 작업 브랜치를 만들고 QA 변경만 선별 적용해 해당 브랜치 테스트 목록과 결과를 대조한다. 루트 package.json이나 apps/web-ui/** 변경을 develop 또는 master에 push하면 각각 개발·운영 R2 웹 배포 조건에 해당한다. 배포 승인 전에는 반영하지 않는다.
+develop 기준 설정이다. master에는 테스트 구성과 스크립트가 달라 전체 파일을 그대로 이식하지 않는다. 각 대상 브랜치에서 별도 작업 브랜치를 만들고 QA 변경만 선별 적용해 해당 브랜치 테스트 목록과 결과를 대조한다. 루트 package.json이나 apps/web-ui/** 변경을 develop 또는 master에 push하면 각각 개발·운영 R2 웹 배포 조건에 해당한다. 각 Native 배포 워크플로 자체의 변경도 해당 환경의 R2 최소 버전 정책 배포를 실행한다. 배포 승인 전에는 반영하지 않는다.

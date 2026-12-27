@@ -1,0 +1,30 @@
+name: Native Swift verification
+
+on:
+  pull_request:
+    branches: [develop, master]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'apps/mobile/**'
+      - 'scripts/build-ios.sh'
+      - 'scripts/sync-web-to-mobile.mjs'
+      - 'scripts/qa/swift.sh'
+      - '.github/workflows/native-swift.yml'
+      - '.github/workflows/deploy-native-version-*-r2.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    name: Native Swift capture store fixture
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile and run capture store fixture without signing
+        run: bash scripts/qa/swift.sh

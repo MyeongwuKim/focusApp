@@ -134,9 +134,6 @@ const vitest = (area,id) => pnpm(area,"test","--maxWorkers=2","--reporter=defaul
   "--outputFile="+join(dir,id+".json"),...filters(area));
 const nodeTests = ["node","--test","--test-reporter=spec"];
 const config = ["--config","../../scripts/qa/playwright.config.ts"];
-const swiftTest = "apps/mobile/tests/DayloCaptureStoreTest.swift";
-const swiftStore = "apps/mobile/targets/daylo-share/_shared/DayloCaptureStore.swift";
-
 async function run() {
   if (selected.has("scripts")) await step("scripts","배포 서명 · AI 평가 fixture",
     [...nodeTests,"scripts/*.test.mjs","apps/api/scripts/thought-eval/*.test.mjs"],"node");
@@ -185,11 +182,7 @@ async function run() {
   }
   if (selected.has("native")) await step("native","Native 브리지 · iOS 설정 fixture",
     ["node","--import","./scripts/qa/native.mjs",...nodeTests.slice(1),"apps/mobile/tests/*.test.mjs","apps/mobile/scripts/*.test.js"],"node");
-  if (selected.has("swift")) await step("swift","Swift 공유 저장소 fixture",async log => {
-    const binary = join(dir,"capture-test");
-    await execute(["swiftc","-module-cache-path",resolve(".qa","swift-cache"),swiftStore,swiftTest,"-o",binary],log);
-    await execute([binary],log);
-  });
+  if (selected.has("swift")) await step("swift","Swift 공유 저장소 fixture",["bash","scripts/qa/swift.sh"]);
   if (selected.has("browser")) {
     const ui = mode === "ui";
     await step("browser",ui ? "Playwright UI 세션" : "Chromium · 모의 API",
