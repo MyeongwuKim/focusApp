@@ -1,0 +1,41 @@
+name: Notify PR opened on Discord
+
+# Base-branch workflow, no checkout and no PR code execution while using a secret.
+on:
+  pull_request_target:
+    types: [opened]
+    branches: [develop, master]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send PR opened notification
+        shell: bash
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [[ -z "$DISCORD_WEBHOOK_URL" ]]; then
+            echo "::warning::DISCORD_WEBHOOK_URL is not configured."
+            exit 0
+          fi
+
+          payload=$(jq '{
+            allowed_mentions: {parse: []},
+            content: (
+              "🟣 **[" + .repository.name + "] PR 생성 #" + (.number | tostring) + "**\n" +
+              "작업: " + (.pull_request.title | gsub("[\\r\\n]"; " ") | .[:500]) + "\n" +
+              "브랜치: " + .pull_request.head.ref + " → " + .pull_request.base.ref + "\n" +
+              "<" + .pull_request.html_url + ">"
+            )
+          }' "$GITHUB_EVENT_PATH")
+
+          if ! curl --disable --silent --fail --output /dev/null \
+            --connect-timeout 5 --max-time 15 \
+            --proto '=https' --header 'Content-Type: application/json' \
+            --data-binary "$payload" --url "$DISCORD_WEBHOOK_URL" 2>/dev/null; then
+            echo "::warning::Discord PR notification failed."
+          fi

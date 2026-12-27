@@ -1,0 +1,142 @@
+name: PR regression
+
+on:
+  pull_request:
+    branches: [develop, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-regression-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Web, API, and native regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: 'true'
+      TZ: Asia/Seoul
+      DAYLO_TEST_MONGO_URL: mongodb://127.0.0.1:27017/daylo_test_ci?replicaSet=daylo-test-rs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # A disposable, loopback-only replica set; no deployment DB credentials.
+      - name: Start isolated MongoDB replica set
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --detach --rm --name daylo-ci-mongo \
+            -p 127.0.0.1:27017:27017 mongo:7.0 \
+            --replSet daylo-test-rs --bind_ip_all
+          for attempt in {1..60}; do
+            if docker exec daylo-ci-mongo mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -qx 1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec daylo-ci-mongo mongosh --quiet --eval 'rs.initiate({_id:"daylo-test-rs", members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for attempt in {1..60}; do
+            if docker exec daylo-ci-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -qx true; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Isolated MongoDB replica set did not become writable."
+          exit 1
+
+      - name: Generate Prisma client and initialize test schema
+        env:
+          DATABASE_URL: mongodb://127.0.0.1:27017/daylo_test_ci?replicaSet=daylo-test-rs
+        run: |
+          pnpm -C apps/api prisma:generate
+          pnpm -C apps/api exec prisma db push --skip-generate
+
+      - name: Run API unit and isolated MongoDB integration tests
+        run: pnpm -C apps/api test
+
+      - name: Build API
+        run: pnpm -C apps/api build
+
+      - name: Run Web UI unit tests, lint and build
+        run: |
+          pnpm -C apps/web-ui test
+          pnpm -C apps/web-ui lint
+          pnpm -C apps/web-ui build
+
+      - name: Prepare web bundle for native checks
+        run: pnpm web:sync-mobile
+
+      - name: Run native TypeScript and lint
+        run: |
+          pnpm -C apps/mobile exec tsc --noEmit
+          pnpm -C apps/mobile lint
+
+      - name: Run native bridge and release-script fixtures (no live AI)
+        run: node --test scripts/*.test.mjs apps/api/scripts/thought-eval/*.test.mjs apps/mobile/tests/*.test.mjs apps/mobile/scripts/*.test.js
+
+      - name: Install Chromium
+        run: pnpm -C apps/web-ui exec playwright install --with-deps chromium
+
+      - name: Run browser regression (mock API)
+        run: pnpm -C apps/web-ui e2e --workers=2 --fail-on-flaky-tests
+
+      - name: Upload browser report and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daylo-pr-browser
+          path: |
+            apps/web-ui/playwright-report/
+            apps/web-ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Remove disposable MongoDB
+        if: always()
+        run: docker rm -f daylo-ci-mongo || true
+
+  swift:
+    name: Native Swift capture store fixture
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and run capture store fixture (no signing)
+        run: |
+          swiftc apps/mobile/targets/daylo-share/_shared/DayloCaptureStore.swift \
+            apps/mobile/tests/DayloCaptureStoreTest.swift \
+            -o "$RUNNER_TEMP/daylo-capture-test"
+          "$RUNNER_TEMP/daylo-capture-test"
+
+  gate:
+    name: PR regression gate
+    if: always()
+    needs: [regression, swift]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all applicable checks
+        env:
+          REGRESSION_RESULT: ${{ needs.regression.result }}
+          SWIFT_RESULT: ${{ needs.swift.result }}
+        run: |
+          echo "Linux regression: $REGRESSION_RESULT"
+          echo "Swift fixture: $SWIFT_RESULT"
+          test "$REGRESSION_RESULT" = success
+          test "$SWIFT_RESULT" = success
+          echo '실제 iOS 기기/시뮬레이터, 운영 API, 유료 AI 품질 검사는 PR 자동 검증 범위에 포함되지 않습니다.' >> "$GITHUB_STEP_SUMMARY"
