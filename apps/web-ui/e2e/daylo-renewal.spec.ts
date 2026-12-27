@@ -999,6 +999,15 @@ for (const width of [320, 390, 1440]) {
   });
 }
 
+async function openActivityMonth(page: Page) {
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  const activity = page.getByRole("button", { name: "활동 기록", exact: true });
+  // Pop의 순차 등장 지연 중에도 버튼은 잠시 정지해 있으므로 이동이 끝난 위치에서 클릭한다.
+  await expect(activity).toHaveCSS("transform", "none");
+  await activity.click();
+  await expect(page.locator(".daylo-overlay-active .month-log")).toBeVisible();
+}
+
 test("활동 상세에서 회고 저장본, 이월, 변경 상태와 실행 취소를 확인한다", async ({page}, info) => {
   await page.setViewportSize({width:390,height:844});
   let log!: DailyLogPayload;
@@ -1038,8 +1047,7 @@ test("활동 상세에서 회고 저장본, 이월, 변경 상태와 실행 취�
     return route.fallback();
   });
   await page.goto(`/#/date-tasks?date=${today}`);
-  await page.getByRole("button",{name:"메뉴 열기"}).click();
-  await page.getByRole("button",{name:"활동 기록",exact:true}).click();
+  await openActivityMonth(page);
   await page.locator(`[data-log-date="${today}"]`).click();
   const activity = page.locator(".daylo-activity");
   await expect(activity.locator(".activity-metrics")).toContainText("집중7분");
@@ -1109,8 +1117,7 @@ test("회고 추천을 수정·제외하고 원본과 함께 다음 날에 한 �
     return route.fallback();
   });
   await page.goto(`/#/date-tasks?date=${today}`);
-  await page.getByRole("button",{name:"메뉴 열기"}).click();
-  await page.getByRole("button",{name:"활동 기록",exact:true}).click();
+  await openActivityMonth(page);
   await page.locator(`[data-log-date="${today}"]`).click();
   await expect(page.getByRole("button",{name:"설정",exact:true})).toHaveCount(0);
   await page.getByText("추천 할 일 보기").click();
@@ -1439,8 +1446,7 @@ test("Month Log 월 이동과 빈 날짜 상세 복귀 시 스크롤을 유지�
     return route.fallback();
   });
   await page.goto('/#/date-tasks?date='+today);
-  await page.getByRole("button",{name:"메뉴 열기"}).click();
-  await page.getByRole("button",{name:"활동 기록",exact:true}).click();
+  await openActivityMonth(page);
   const rows = page.locator("[data-log-date]:visible");
   await expect(rows.first()).toHaveAttribute("data-log-date",today);
   await expect(rows.first()).toContainText(/4\s*\/\s*8/);
@@ -1940,8 +1946,7 @@ for (const source of ["위젯 완료", "Flow 완료", "앱 복귀"]) {
       return route.fallback();
     });
     await page.goto(`/#/date-tasks?date=${today}`);
-    await page.getByRole("button", { name: "메뉴 열기" }).click();
-    await page.getByRole("button", { name: "활동 기록", exact: true }).click();
+    await openActivityMonth(page);
     await page.locator(`[data-log-date="${today}"]`).click();
     const activity = page.locator(".daylo-activity");
     const metrics = activity.locator(".activity-metrics");
@@ -2178,8 +2183,7 @@ test("월간 회고에서 원문을 선택한 경우에만 Markdown 파일에 �
   });
   const button=(name:string)=>page.getByRole("button",{name,exact:true});
   await page.goto("/#/date-tasks?date="+today);
-  await button("메뉴 열기").click();
-  await button("활동 기록").click();
+  await openActivityMonth(page);
   await button("월간 회고").click();
   const download=async()=>{
     const started=page.waitForEvent("download");

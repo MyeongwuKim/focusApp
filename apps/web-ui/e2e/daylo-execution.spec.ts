@@ -42,7 +42,7 @@ async function openAfterMidnight(page: Page, state: "running" | "paused" | "flow
   page.on("console", message => { if (message.type() === "error") errors.push(message.type()); });
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
-    if (url.pathname !== "/graphql") return url.origin === "http://127.0.0.1:4173" ? route.continue() : route.abort();
+    if (url.pathname !== "/graphql") return url.origin === test.info().project.use.baseURL ? route.continue() : route.abort();
     const { query, variables } = route.request().postDataJSON();
     const send = (data: object) => route.fulfill({ json: { data } });
     if (query.includes("query Me")) return send({ me: user });

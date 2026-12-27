@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>구 스케치북 날씨 호환성 검사</title>
+<main id="paper" class="sketchbook-page sketchbook-page--tasks relative h-screen"></main>
+<script type="module">
+  import { createElement, useEffect } from "react";
+  import { createRoot } from "react-dom/client";
+  import "../src/index.css";
+  import { NativePaperWeatherLayer } from "../src/features/weather/components/NativePaperWeatherLayer";
+
+  function PaperControl() {
+    useEffect(() => { document.body.dataset.ready = "true"; }, []);
+    return createElement("button", {
+      onClick: () => document.querySelector("#paper").className = "sketchbook-page sketchbook-page--calendar relative h-screen",
+    }, "달력");
+  }
+
+  createRoot(document.querySelector("#paper")).render([
+    createElement(NativePaperWeatherLayer, { key: "weather" }),
+    createElement(PaperControl, { key: "content" }),
+  ]);
+</script>
+</html>

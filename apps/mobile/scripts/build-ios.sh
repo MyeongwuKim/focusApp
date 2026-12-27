@@ -59,6 +59,16 @@ print_failure() {
 }
 
 if ! terminal_progress_run \
+  40 \
+  45 \
+  'Swift 공유 저장소 검사' \
+  "${LOG_PATH}" \
+  bash "${PROJECT_ROOT}/scripts/qa/swift.sh"; then
+  print_failure 'Swift 공유 저장소 검사'
+  exit 1
+fi
+
+if ! terminal_progress_run \
   45 \
   90 \
   'iOS 앱 아카이브 생성' \

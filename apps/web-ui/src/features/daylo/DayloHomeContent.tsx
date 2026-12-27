@@ -285,11 +285,25 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
   }
   const [expanded, setExpanded] = useState<string[]>([]);
   const [breakdownId, setBreakdownId] = useState<string | null>(null);
+  const savedBreakdown = useRef<string | null>(null);
   const breakdown = log?.todos.find(todo => todo.id === breakdownId && !todo.done && page.todoIds.includes(todo.id));
   useEffect(() => {
+    savedBreakdown.current = null;
     setBreakdownId(null);
     setExpanded([]);
   }, [dateKey, pageId, isActive]);
+
+  // 시트가 닫히고 저장된 하위 항목이 실제 행에 표시된 뒤에만 포커스를 복귀한다.
+  useEffect(() => {
+    const id = savedBreakdown.current;
+    if (!id || breakdownId || isItemsHydrating) return;
+    if (!log?.todos.find(todo => todo.id === id)?.subtasks?.length) return;
+    savedBreakdown.current = null;
+    if (!isActive || document.activeElement !== document.body) return;
+    const rows = flip.stageRef.current?.querySelectorAll<HTMLElement>("[data-daylo-todo-id]");
+    const row = Array.from(rows ?? []).find(el => el.dataset.dayloTodoId === id);
+    row?.querySelector<HTMLElement>(".daylo-subtask-progress")?.focus({ preventScroll: true });
+  }, [breakdownId, log, isItemsHydrating, isActive, flip.stageRef]);
 
   /** 하위 체크는 상위 완료·자동 넘김을 호출하지 않고 원래 날짜와 revision에만 저장한다. */
   async function checkSubtask(todoId: string, subtaskId: string, done: boolean) {
@@ -505,15 +519,9 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
       dateKey={dateKey} revision={log?.revision ?? 0} todo={breakdown}
       onClose={() => setBreakdownId(null)}
       onSaved={() => {
+        savedBreakdown.current = breakdown.id;
         setExpanded(ids => ids.includes(breakdown.id) ? ids : [...ids, breakdown.id]);
         setBreakdownId(null);
-        // 추천 버튼은 적용 직후 사라지므로 원래 버튼으로 돌아갈 수 없을 때 진행 버튼을 선택한다.
-        requestAnimationFrame(() => {
-          if (document.activeElement !== document.body || !selectionRef.current.isActive) return;
-          const rows = flip.stageRef.current?.querySelectorAll<HTMLElement>("[data-daylo-todo-id]");
-          const row = Array.from(rows ?? []).find(el => el.dataset.dayloTodoId === breakdown.id);
-          row?.querySelector<HTMLElement>(".daylo-subtask-progress")?.focus({ preventScroll: true });
-        });
       }}
     />}
     {suggesting && canSuggest && log && isActive && <SuggestNow today={today}

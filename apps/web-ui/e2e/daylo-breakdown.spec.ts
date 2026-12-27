@@ -29,7 +29,7 @@ async function openChecklist(page: Page) {
   const writes: string[] = [];
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
-    if (url.pathname !== "/graphql") return url.origin === "http://127.0.0.1:4173" ? route.continue() : route.abort();
+    if (url.pathname !== "/graphql") return url.origin === test.info().project.use.baseURL ? route.continue() : route.abort();
     const { query, variables } = route.request().postDataJSON();
     const operation = query.match(/mutation\s+(\w+)/)?.[1];
     if (operation) writes.push(operation);
@@ -40,6 +40,7 @@ async function openChecklist(page: Page) {
       log.revision!++;
       log.pages![0].doneCount = Number(item.done);
     }
+    if (query.includes("query RecurringTodos")) return route.fulfill({ json: { data: { recurringTodos: [] } } });
     const data = query.includes("query Me") ? { me: user } : query.includes("query DailyLogByDate") ? { dailyLog: log }
       : operation === "CompleteTodo" ? { completeTodo: log } : operation === "ResetTodo" ? { resetTodo: log }
       : { activeFlow: null, activeTimer: null, dailyLogsByMonth: [], pageCompletionActivity: [], pageCompletionTotal: 0, taskCollections: [], routineTemplates: [], routineTemplateWeekdayAssignments: [],

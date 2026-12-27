@@ -4,6 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "qa:quick": "node scripts/qa/run.mjs quick",
+    "qa:all": "node scripts/qa/run.mjs all",
+    "qa:ui": "node scripts/qa/run.mjs ui",
+    "qa:report": "node scripts/qa/show.mjs",
     "web:dev": "pnpm -C apps/web-ui dev",
     "web:storybook": "pnpm -C apps/web-ui storybook",
     "web:storybook:build": "pnpm -C apps/web-ui storybook:build",

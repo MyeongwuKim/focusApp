@@ -6,7 +6,7 @@ const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
-/** 실제 빌드 스크립트와 환경 실행기를 사용하되 Xcode·pnpm·버전 확인은 임시 명령으로 대체한다. */
+/** 실제 빌드 스크립트와 환경 실행기를 사용하되 Swift 검사·Xcode·pnpm·버전 확인은 임시 명령으로 대체한다. */
 function withFixture(run) {
   const projectRoot = path.resolve(__dirname, "../../..");
   const root = mkdtempSync(path.join(tmpdir(), "mobile-local-ios-"));
@@ -40,6 +40,11 @@ function withFixture(run) {
     import { createRequire } from 'node:module';
     process.argv.splice(2, 0, 'web-sync');
     createRequire(import.meta.url)(process.env.BUILD_TEST_RECORDER);
+  `);
+  mkdirSync(path.join(root, "scripts/qa"));
+  writeFileSync(path.join(root, "scripts/qa/swift.sh"), `
+    "$BUILD_TEST_NODE_BINARY" "$BUILD_TEST_RECORDER" swift "$@"
+    exit "\${BUILD_TEST_SWIFT_STATUS:-0}"
   `);
   const commands = {
     node: `
@@ -100,8 +105,8 @@ for (const [variant, expectedApi, expectedProfile] of [["dev", "development", "d
     withFixture(({ build }) => {
       const result = build(variant);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.events.map((event) => event.kind), ["confirm", "pnpm", "pnpm", "web-sync", "xcode", "xcode"]);
-      const [confirm, sync, , , archive, exported] = result.events;
+      assert.deepEqual(result.events.map((event) => event.kind), ["confirm", "pnpm", "pnpm", "web-sync", "swift", "xcode", "xcode"]);
+      const [confirm, sync, , , , archive, exported] = result.events;
       assert.deepEqual(confirm.args.slice(1), [variant, "--confirm-only"]);
       assert.deepEqual(sync.args.slice(2), [`native:sync:${variant}`, "--", "--yes"]);
       for (const event of [confirm, sync, archive, exported]) assert.equal(event.profile, expectedProfile);
@@ -136,6 +141,15 @@ test("prod 설정 동기화가 실패하면 웹 빌드와 Xcode 빌드를 중단
     const result = build("prod", { BUILD_TEST_SYNC_STATUS: "1" });
     assert.equal(result.status, 1);
     assert.deepEqual(result.events.map((event) => event.kind), ["confirm", "pnpm"]);
+  });
+});
+
+test("Swift 검사가 실패하면 iOS archive와 IPA 내보내기를 실행하지 않는다", () => {
+  withFixture(({ build }) => {
+    const result = build("prod", { BUILD_TEST_SWIFT_STATUS: "1" });
+    assert.equal(result.status, 1);
+    assert.deepEqual(result.events.map((event) => event.kind), ["confirm", "pnpm", "pnpm", "web-sync", "swift"]);
+    assert.match(result.stderr, /Swift 공유 저장소 검사 실패/);
   });
 });
 

@@ -1,0 +1,102 @@
+name: PR regression
+
+on:
+  pull_request:
+    branches: [develop, master]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-regression-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: QA · ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [api, web-native, browser-1, browser-2, browser-3, browser-4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+      TZ: Asia/Seoul
+      DAYLO_QA_MONGO: docker
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install locked dependencies
+        if: "!startsWith(matrix.part, 'browser-')"
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Web dependencies and headless Chromium
+        if: startsWith(matrix.part, 'browser-')
+        run: |
+          pnpm --filter web-ui... install --frozen-lockfile
+          pnpm -C apps/web-ui exec playwright install --with-deps --only-shell chromium
+
+      - name: Run regression part
+        env:
+          QA_PART: ${{ matrix.part }}
+        run: node scripts/qa/run.mjs ci "$QA_PART"
+
+      # 부분 재실행 시 같은 이름의 결과만 교체해 성공한 다른 작업의 증거를 보존한다.
+      - name: Upload reports and failure evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.part }}
+          path: .qa/part-${{ matrix.part }}/
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  gate:
+    name: PR regression gate
+    if: always()
+    needs: regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/qa
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: part-*
+          path: .qa/combined
+
+      - name: Check all six results and merge reports
+        if: always()
+        env:
+          REGRESSION_RESULT: ${{ needs.regression.result }}
+        run: |
+          mkdir -p .qa/combined
+          node scripts/qa/merge.mjs
+
+      - name: Show combined QA summary
+        if: always()
+        run: cat .qa/combined/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined QA report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: daylo-qa-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/combined/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
