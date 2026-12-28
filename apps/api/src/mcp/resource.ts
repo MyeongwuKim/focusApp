@@ -1,0 +1,68 @@
+import type { FastifyInstance } from "fastify";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { registerProbe } from "./probe/index.js";
+
+type Access = { accountId: string; scopes: string[]; grantId: string };
+type ResourceOptions = {
+  origin: string;
+  secret: Buffer;
+  probe: boolean;
+  verify(token: string): Promise<Access | null>;
+};
+
+const metadataPath = "/.well-known/oauth-protected-resource/mcp";
+
+/** 인가된 연결마다 상태 없는 SDK transport를 만들어 다른 요청의 계정과 응답이 섞이지 않게 한다. */
+export function registerResource(app: FastifyInstance, options: ResourceOptions) {
+  const resource = options.origin + "/mcp";
+  const challenge = 'Bearer resource_metadata="' + options.origin + metadataPath + '"';
+  app.get(metadataPath, async () => ({
+    resource,
+    authorization_servers: [options.origin],
+    scopes_supported: ["tasks:read", "tasks:create", "notes:write"],
+    bearer_methods_supported: ["header"],
+  }));
+  app.get("/mcp", async (_, reply) => reply.code(405).header("allow", "POST").send());
+  app.post("/mcp", async (req, reply) => {
+    const { origin, authorization } = req.headers;
+    if (origin && origin !== options.origin && origin !== "https://chatgpt.com") {
+      return reply.code(403).send();
+    }
+    const token = /^Bearer ([a-zA-Z0-9._~+/-]+=*)$/i.exec(authorization ?? "")?.[1];
+    const access = token ? await options.verify(token) : null;
+    if (!access) {
+      const reason = authorization ? ', error="invalid_token"' : "";
+      return reply.code(401).header("www-authenticate", challenge + reason).send();
+    }
+    if (!access.scopes.includes("tasks:read")) {
+      return reply.code(403).header("www-authenticate",
+        challenge + ', error="insufficient_scope", scope="tasks:read"').send();
+    }
+
+    const server = new McpServer({ name: "daylo-development", version: "0.1.0" }, {
+      capabilities: { tools: {} },
+    });
+    if (options.probe) registerProbe(server, access.grantId, options.secret);
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined, enableJsonResponse: true,
+    });
+    try {
+      await server.connect(transport);
+      // 인증은 여기서 끝내며 도구에 Bearer·쿠키·프록시 헤더를 전달하지 않는다.
+      const headers = new Headers();
+      for (const name of ["accept", "content-type", "mcp-protocol-version"]) {
+        const value = req.headers[name];
+        if (typeof value === "string") headers.set(name, value);
+      }
+      const response = await transport.handleRequest(
+        new Request(resource, { method: "POST", headers }), { parsedBody: req.body },
+      );
+      const contentType = response.headers.get("content-type");
+      if (contentType) reply.type(contentType);
+      return reply.code(response.status).send(await response.text());
+    } finally {
+      await server.close();
+    }
+  });
+}
