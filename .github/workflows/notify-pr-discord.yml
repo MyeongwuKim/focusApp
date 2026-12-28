@@ -24,16 +24,19 @@ jobs:
             exit 0
           fi
 
-          # 제목과 브랜치는 셸에 삽입하지 않는다. 링크 미리보기와 모든 멘션을 끈다.
+          # 배포 알림처럼 상단 제목에서 PR로 이동한다. 이벤트 값은 jq에서만 읽고 멘션은 끈다.
           payload=$(jq -c '{
             allowed_mentions: {parse: []},
-            flags: 4,
-            content: (
-              "🟣 [" + .repository.name + "] PR 생성 #" + (.number | tostring) + "\n" +
-              "작업: " + (.pull_request.title | gsub("[\r\n]+"; " ")) + "\n" +
-              "브랜치: " + .pull_request.head.ref + " → " + .pull_request.base.ref + "\n" +
-              .pull_request.html_url
-            )
+            embeds: [{
+              title: ("🟣 [" + .repository.name + "] PR 생성 #" + (.number | tostring)),
+              url: .pull_request.html_url,
+              color: 10181046,
+              fields: [
+                {name: "작업", value: (.pull_request.title | gsub("[\r\n]+"; " "))},
+                {name: "브랜치", value: (.pull_request.head.ref + " → " + .pull_request.base.ref)},
+                {name: "GitHub", value: ("[PR 상세 보기](" + .pull_request.html_url + ")")}
+              ]
+            }]
           }' "$GITHUB_EVENT_PATH")
 
           # URL을 명령행 인수나 오류 로그에 남기지 않는다. 중복 전송을 막기 위해 재시도하지 않는다.
