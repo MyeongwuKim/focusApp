@@ -45,7 +45,7 @@ export async function resolveAccount(db: Db, profile: Profile, signup: boolean) 
 
 type Reviewer = { _id: string; username: string; salt: string; digest: string; enabled: boolean };
 type Counter = { _id: string; attempts: number; expiresAt: Date };
-export type WebSession = { _id: string; accountId: string; expiresAt: Date };
+export type WebSession = { label: string; _id: string; accountId: string; expiresAt: Date };
 
 const reviewers = (db: Db) => db.collection<Reviewer>("McpReviewer");
 const counters = (db: Db) => db.collection<Counter>("McpReviewerAttempts");
@@ -87,12 +87,22 @@ export async function disableReviewer(db: Db, accountId: string, revoke: (accoun
   await revoke(accountId);
 }
 
-export async function isActive(db: Db, accountId: string) {
+/** 기존 세션과 발급된 grant도 매 요청에 현재 개발 계정 허용 목록을 적용한다. */
+export async function isActive(db: Db, accountId: string, allowed: (profile: Profile) => boolean) {
   if (accountId.startsWith("demo:")) {
     return !!await reviewers(db).findOne({ _id: accountId, enabled: true }, { projection: { _id: 1 } });
   }
-  return /^[a-f0-9]{24}$/.test(accountId) &&
-    !!await db.collection("User").findOne({ _id: new ObjectId(accountId) }, { projection: { _id: 1 } });
+  if (!/^[a-f0-9]{24}$/.test(accountId)) return false;
+  const userId = new ObjectId(accountId);
+  const [user, accounts] = await Promise.all([
+    db.collection("User").findOne({ _id: userId }, { projection: { _id: 1 } }),
+    db.collection("Account").find({ userId }, { projection: { provider: 1, providerUserId: 1 } }).limit(2).toArray(),
+  ]);
+  // P1에는 복수 제공자 병합이 없으므로 계정 소유자가 모호하면 연결을 열지 않는다.
+  if (!user || accounts.length !== 1) return false;
+  const { provider, providerUserId } = accounts[0];
+  return (provider === "google" || provider === "apple") && typeof providerUserId === "string" &&
+    allowed({ provider, sub: providerUserId, email: null });
 }
 
 // 5분별 공통 상한으로 계정명 변경에 의한 고비용 검증 반복도 제한한다.

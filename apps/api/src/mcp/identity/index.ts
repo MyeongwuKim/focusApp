@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { EncryptJWT, jwtDecrypt } from "jose";
 import type { Db } from "mongodb";
@@ -11,6 +11,7 @@ import { errorPage, language, loginPage, signupPage } from "./pages.js";
 export { provisionReviewer, disableReviewer } from "./accounts.js";
 export type IdentityOptions = SocialConfig & {
   db: Db;
+  testSubjects: ReadonlySet<string>;
   secret: Buffer;
   revoke: (accountId: string) => Promise<void>;
   termsUrl?: string;
@@ -47,7 +48,11 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
   await flows.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   const key = createHmac("sha256", secret).update("web-identity:" + origin).digest();
   const csrf = (id: string) => createHmac("sha256", key).update("csrf:" + id).digest("base64url");
-  const active = (accountId: string) => isActive(db, accountId);
+  // 공개된 개발 URL로 임의의 소셜 계정이 기존 개발 DB에 가입하는 것을 막는다.
+  const allowed = ({ provider, sub }: Profile) => options.testSubjects.has(
+    provider + ":" + createHash("sha256").update(sub).digest("hex"),
+  );
+  const active = (accountId: string) => isActive(db, accountId, allowed);
 
   // Apple form_post에만 단기 상관 쿠키를 None으로 보낸다. 장기 세션과 다른 경로의 토큰은 사용할 수 없다.
   async function issue(reply: FastifyReply, flow: Flow) {
@@ -91,15 +96,25 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
     setCookie(reply, web, "", 0);
   }
 
-  async function finish(req: FastifyRequest, reply: FastifyReply, accountId: string, returnTo: string) {
+  async function finish(req: FastifyRequest, reply: FastifyReply, accountId: string, returnTo: string, profile?: Profile) {
     if (!await active(accountId)) return errorPage(reply, languageOf(req));
     const old = cookie(req, web);
     if (old) await sessions(db).deleteOne({ _id: sessionDigest(old)! });
     const id = random();
-    await sessions(db).insertOne({ _id: sessionDigest(id)!, accountId, expiresAt: new Date(Date.now() + 900_000) });
+    const email = profile?.email;
+    const hint = email && !email.endsWith("@oauth.local") ? email.slice(0, 2) + "***@" + email.split("@")[1] : "";
+    const label = profile ? (profile.provider === "apple" ? "Apple" : "Google") + " " + hint : "Demo";
+    await sessions(db).insertOne({ label, _id: sessionDigest(id)!, accountId, expiresAt: new Date(Date.now() + 900_000) });
     setCookie(reply, transient, "", 0);
     setCookie(reply, web, id, 900);
     return reply.redirect(returnTo, 303);
+  }
+
+  async function label(req: FastifyRequest, accountId: string) {
+    const id = cookie(req, web);
+    if (!id) return "";
+    const session = await sessions(db).findOne({ _id: sessionDigest(id)!, accountId, expiresAt: { $gt: new Date() } });
+    return session?.label ?? "";
   }
 
   async function login(req: FastifyRequest, reply: FastifyReply, returnTo: string) {
@@ -153,8 +168,9 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
           }
           await consume(_id);
           const profile = await exchange(options, flow.challenge, code);
+          if (!allowed(profile)) return errorPage(reply, languageOf(req));
           const accountId = await resolveAccount(db, profile, false);
-          if (accountId) return finish(req, reply, accountId, flow.returnTo);
+          if (accountId) return finish(req, reply, accountId, flow.returnTo, profile);
           if (!termsUrl || !privacyUrl) return errorPage(reply, languageOf(req));
           const csrf = await issue(reply, { kind: "signup", profile, returnTo: flow.returnTo });
           return signupPage(reply, languageOf(req), csrf, termsUrl, privacyUrl);
@@ -164,14 +180,14 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
     routes.post("/account/signup", async (req, reply) => {
       const flow = await submit(req, "signup");
       const body = form.extend({ agree: z.literal("yes").optional(), cancel: z.literal("yes").optional() }).parse(req.body);
-      if (flow.kind !== "signup" || body.cancel || !body.agree || !termsUrl || !privacyUrl) {
+      if (flow.kind !== "signup" || !allowed(flow.profile) || body.cancel || !body.agree || !termsUrl || !privacyUrl) {
         return errorPage(reply, languageOf(req));
       }
       const accountId = await resolveAccount(db, flow.profile, true);
       if (!accountId) return errorPage(reply, languageOf(req));
-      return finish(req, reply, accountId, flow.returnTo);
+      return finish(req, reply, accountId, flow.returnTo, flow.profile);
     });
   });
 
-  return { login, active, logout, disableReviewer: (id: string) => disableReviewer(db, id, options.revoke) };
+  return { login, label, active, logout, disableReviewer: (id: string) => disableReviewer(db, id, options.revoke) };
 }

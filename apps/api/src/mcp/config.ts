@@ -11,6 +11,7 @@ const schema = z.object({
   MCP_DATABASE_URL: z.string(),
   MCP_DEV_DB_HOST: z.string().optional(),
   MCP_DEV_DB_NAME: z.string().optional(),
+  MCP_TEST_SUBJECTS: z.string().optional(),
   MCP_CLIENT_ID: z.string().min(1),
   MCP_CLIENT_SECRET: z.string().min(32),
   MCP_REDIRECT_URI: https,
@@ -52,13 +53,15 @@ export function readMcpConfig(env: NodeJS.ProcessEnv) {
     if (url.protocol !== "mongodb+srv:" || url.hostname !== data.MCP_DEV_DB_HOST ||
         !name || !/^[a-zA-Z0-9_-]+$/.test(name) || !/dev|test/i.test(name) ||
         /prod/i.test(name) || url.pathname !== "/" + name || url.hash ||
-        [...url.searchParams.keys()].some(k => /tls|ssl|proxy|srv/i.test(k))) {
+        [...url.searchParams.keys()].some(k => !["appName", "retryWrites", "authSource"].includes(k))) {
       throw new Error("Expected configured development database");
     }
   }
+  const testSubjects = new Set(z.array(z.string().regex(/^(apple|google):[a-f0-9]{64}$/))
+    .parse(data.MCP_TEST_SUBJECTS?.split(",") ?? []));
   const uses = (prefix: string) => Object.keys(env).some(key => key.startsWith(prefix));
   return {
-    local, uri, origin: data.MCP_ORIGIN, port: data.PORT,
+    local, uri, testSubjects, origin: data.MCP_ORIGIN, port: data.PORT,
     clientId: data.MCP_CLIENT_ID, clientSecret: data.MCP_CLIENT_SECRET,
     redirectUri: data.MCP_REDIRECT_URI, probe: data.MCP_PROBE === "1",
     secret: Buffer.from(data.MCP_SECRET, "hex"),

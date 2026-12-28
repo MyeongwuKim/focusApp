@@ -35,7 +35,8 @@ describe("MCP 실행 경계", () => {
     };
     expect(readMcpConfig(dev).local).toBe(false);
     for (const uri of ["mongodb+srv://other.example.test/daylo_dev",
-      "mongodb+srv://mongo.example.test/prod", dev.MCP_DATABASE_URL + "?tls=false"]) {
+      "mongodb+srv://mongo.example.test/prod", dev.MCP_DATABASE_URL + "?tls=false",
+      dev.MCP_DATABASE_URL + "?readPreference=secondary", dev.MCP_DATABASE_URL + "?w=0"]) {
       expect(() => readMcpConfig({ ...dev, MCP_DATABASE_URL: uri })).toThrow();
     }
   });

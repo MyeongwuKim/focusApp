@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import formbody from "@fastify/formbody";
 import { PrismaClient } from "@prisma/client";
 import Fastify from "fastify";
@@ -22,9 +22,11 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
   const sub = randomUUID();
   const profile = { provider: "google" as const, sub, email: sub + "@example.test" };
 
+  const testSubjects = new Set(["google", "apple"].map(p => p + ":" + createHash("sha256").update(sub).digest("hex")));
   beforeAll(async () => {
     await app.register(formbody);
     identity = await registerIdentity(app, {
+      testSubjects,
       db, origin, secret: randomBytes(32), revoke,
       google: { clientId: "web", clientSecret: "fixture" },
       apple: { clientId: "web", keyId: "key", teamId: "team", privateKey: "fixture" },
@@ -86,6 +88,16 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
     expect(await prisma.account.count({ where: { provider: "apple", providerUserId: sub } })).toBe(0);
   });
 
+  it("허용되지 않은 제공자 sub로 가입 화면이나 계정을 만들지 않는다", async () => {
+    const other = sub + "-denied";
+    vi.spyOn(social, "exchange").mockResolvedValue({ ...profile, sub: other });
+    const { id, state } = await start();
+    const result = await app.inject({ url: "/account/callback/google?code=test&state=" + state, headers: { cookie: id } });
+    expect(result.statusCode).toBe(401);
+    expect(result.cookies.some(c => c.name === "__Host-daylo-web")).toBe(false);
+    expect(await prisma.account.count({ where: { providerUserId: other } })).toBe(0);
+  });
+
   it("명시적 가입 후 다시 로그인해도 모바일 세션·푸시·사용자 ID를 보존한다", async () => {
     vi.spyOn(social, "exchange").mockResolvedValue(profile);
     const callback = async () => {
@@ -105,6 +117,14 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
     const web = cookie(signedIn, "__Host-daylo-web");
     expect((await app.inject({ url: "/test", headers: { cookie: web } })).json()).toEqual({ id: userId });
     expect((await app.inject({ url: "/test", headers: { cookie: "__Host-daylo-web=" + session.token } })).statusCode).toBe(303);
+    const granted = [...testSubjects];
+    testSubjects.clear();
+    try {
+      expect(await identity.active(userId)).toBe(false);
+      expect((await app.inject({ url: "/test", headers: { cookie: web } })).statusCode).toBe(303);
+    } finally {
+      for (const subject of granted) testSubjects.add(subject);
+    }
     expect(await prisma.session.findMany({ where: { userId } })).toEqual([session]);
     expect(await prisma.pushDeviceToken.findMany({ where: { userId } })).toEqual([push]);
     await expect(resolveAccount(db, { ...profile, provider: "apple" }, true)).rejects.toThrow();
