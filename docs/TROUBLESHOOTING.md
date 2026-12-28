@@ -563,3 +563,29 @@ MCP 진입점에서 앱 자격을 거부하고, 세션 저장에 사용하는 Mo
 ### 관련 코드
 
 [실행 진입점](../apps/api/src/mcp/server.ts) · [계정 저장소](../apps/api/src/mcp/identity/accounts.ts) · [실행 경계 검사](../apps/api/src/mcp/boundary.test.ts)
+
+## Fastify 로그를 꺼도 Cloud Run 요청 로그에 OAuth 값이 남는 문제
+
+### 문제
+
+서울 리전의 비공개 개발 서비스에서 합성 code와 state가 Cloud Logging의 요청 URL에 그대로 저장됐다. 실제 사용자 인증 정보는 사용하지 않았다.
+
+### 원인
+
+Cloud Run이 애플리케이션과 별도로 HTTP 요청을 기록한다. 요청 URL과 Referer에 인증 쿼리가 들어갈 수 있고, 인가 재개 경로에는 쿼리 없이도 흐름 식별자가 들어간다.
+
+### 해결
+
+프로젝트의 `_Default` 싱크에 `focus-mcp-dev-auth-query` 제외 규칙을 추가했다. 리소스 유형은 cloud_run_revision, 서비스는 focus-mcp-dev, 리전은 asia-northeast3, 로그는 run.googleapis.com/requests로 한정했다. URL 또는 Referer에 계정·OAuth 경로의 쿼리, 지정한 인증 매개변수 또는 `/oauth/authorize/:uid`가 있으면 요청 로그 한 건 전체를 제외한다.
+
+### 개선 결과
+
+재시험에서 합성 인증 쿼리 4건은 조회되지 않았고 일반 요청 2건은 유지됐다. 경로 식별자 차단은 아직 확인하지 못했다. 기존 로그는 소급 삭제되지 않는다.
+
+### 검증
+
+2026-12-28 실제 Cloud Run에서 IAM 인증을 유지해 테스트했다. 최초 변경 26초 후에는 인증 쿼리까지 기록됐다. 경로 조건 추가 약 130초 후에는 URL과 Referer의 합성 인가 식별자 2건이 남았다. 저장된 두 건은 최종 필터로 조회할 때 모두 일치했다. 설정이 전파된 뒤 새 식별자로 다시 요청하고, 앞뒤의 일반 요청만 기록되는지 확인해야 한다. 검사 후 내부 수신으로 복원했다.
+
+### 관련 코드
+
+[인가 재개 경로](../apps/api/src/mcp/issuer/index.ts) · [소셜 콜백](../apps/api/src/mcp/identity/index.ts) · [검증 상태](mcp/PROGRESS.md)
