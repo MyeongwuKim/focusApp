@@ -175,9 +175,11 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 2026-12-28 · FocusApp 서울 리전(asia-northeast3)에 전용 실행 계정과 비공개 Cloud Run 서비스 focus-mcp-dev를 생성했다. 기존 focus-api와 focus-api-dev는 변경하지 않았다. 비밀값은 채팅·저장소에 넣지 않는다.
 
 - 실제 확인 — gcloud run services describe에서 초기 리비전 focus-mcp-dev-00001-7sc가 Ready이고 1 vCPU, 512 MiB, 최대 1개, 내부 수신 전용, 사용자 환경 변수 0개임을 확인했다. 최소 0개로 배포했다. 서비스 IAM 직접 바인딩은 없고 외부 /mcp 요청은 HTTP 404였다.
-- 4단계 진행 중 — 주소 확보용 Google 기본 이미지(gcr.io/cloudrun/hello)만 실행 중이다. Secret Manager API는 비활성 상태다. MCP 이미지 배포, 개발 DB 연결, OAuth, ChatGPT 접근과 AI 호출 차단 실증은 남아 있다.
+- 4단계 진행 중 — 주소 확보용 Google 기본 이미지(gcr.io/cloudrun/hello)만 실행 중이다. MCP 이미지 배포, 개발 DB 연결, OAuth, ChatGPT 접근과 AI 호출 차단 실증은 남아 있다.
+- Secret Manager 활성화 후 개발용 client secret, 세션 비밀값, 서명용 JWKS를 각각 생성했다. 버전 1을 다시 읽어 원본과 대조하고 각 비밀의 직접 IAM 바인딩이 전용 실행 계정의 secretAccessor 하나인지 확인했다. 기본 이미지에는 주입하지 않았다.
+- 개발 DB 점검 — 로컬 개발 설정과 focus-api-dev의 DB 대상이 일치했다. 기존 계정의 connectionStatus에서 atlasAdmin 권한을 확인해 MCP에 복사하지 않았다. 별도 계정은 해당 클러스터와 개발 DB의 readWrite로 제한한다.
 
-- **4 후속** — Secret Manager 비용 승인 후 개발 전용 비밀 접근을 설정한다. DNS 소유권과 HTTPS 진입점, Cloud Build 트리거를 확인한다. 격리된 개발 DB 접근만 허용하고 운영 설정은 변경하지 않는다.
+- **4 후속** — DB 전용 계정과 권한을 검증하고 DNS 소유권과 HTTPS 진입점, Cloud Build 트리거를 확인한다. 격리된 개발 DB 접근만 허용하고 운영 설정은 변경하지 않는다.
 - **5 소셜 로그인 전** — Google Cloud의 기존 프로젝트에서 웹 OAuth client와 테스트 사용자를 등록한다. Apple Developer에서 운영 primary 연결을 확인하고 웹 Services ID·도메인·Return URL·서명 키를 설정한다. 서버가 확정한 제공자별 HTTPS callback을 정확히 입력한다. 운영 앱 그룹을 임의로 변경하지 않는다.
 - **5 ChatGPT 연결 전** — 개발자 모드 권한을 확인하고 dev MCP URL을 등록한다. 화면에 표시된 callback을 dev 인가 서버에 등록하고 테스트 계정으로 연결한다. 미지원 시 Inspector로 프로토콜 검증을 계속하되 실제 호스트 검증은 대기한다.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
@@ -185,7 +187,7 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 ### 개발 서비스 실행 계약
 
 - 기존 API 이미지의 기본 CMD는 유지한다. 전용 개발 서비스만 명령 node, 인자 --import tsx src/mcp/server.ts로 실행한다. MCP_ENV=development, MCP_ORIGIN은 끝 슬래시 없는 전용 HTTPS origin이다. 외부에는 HTTPS로만 노출한다. 개발용 서비스 계정에 기존 앱의 AI Secret 읽기 권한을 주지 않는다. OPENAI_API_KEY, DATABASE_URL, DAYLO_DB_ENV 주입을 거부한다.
-- MCP_DATABASE_URL은 Secret Manager에서 받아 기존 개발용 replica set의 SRV 주소를 사용한다. MCP_DEV_DB_HOST와 MCP_DEV_DB_NAME을 별도로 대조한다. User·Account 고유 인덱스와 트랜잭션이 필요하다. Mcp 접두 컬렉션의 인덱스 생성과 테스트 계정 가입 쓰기가 있으므로 격리 범위를 먼저 확인한다. 실개발 DB에는 아직 연결하지 않았다.
+- MCP_DATABASE_URL은 Secret Manager에서 받아 기존 개발용 replica set의 SRV 주소를 사용한다. MCP_DEV_DB_HOST와 MCP_DEV_DB_NAME을 별도로 대조한다. User·Account 고유 인덱스와 트랜잭션이 필요하다. Mcp 접두 컬렉션의 인덱스 생성과 테스트 계정 가입 쓰기가 있으므로 격리 범위를 먼저 확인한다. 기존 계정으로 권한만 조회했다. MCP 서버의 실개발 DB 연결은 미검증이다.
 - MCP_CLIENT_ID, MCP_CLIENT_SECRET(최소 32자), MCP_REDIRECT_URI(등록한 HTTPS callback), MCP_SECRET(독립 난수 32바이트의 hex), MCP_JWKS(서명용 RSA 2048비트 이상 개인 JWK와 kid를 포함하는 keys JSON)를 환경별로 구분한다. 비밀은 인스턴스 간 공유하고 소스·빌드·로그에 넣지 않는다. OAuth client는 client_secret_basic을 사용한다.
 - 소셜 제공자별 MCP_GOOGLE_CLIENT_ID·MCP_GOOGLE_CLIENT_SECRET, MCP_APPLE_CLIENT_ID·MCP_APPLE_TEAM_ID·MCP_APPLE_KEY_ID·MCP_APPLE_PRIVATE_KEY를 설정한다. Return URL은 전용 origin 뒤에 /account/callback/google 또는 /account/callback/apple을 붙인다. Apple은 Services ID를 웹 client ID로 사용한다. 가입은 MCP_TERMS_URL·MCP_PRIVACY_URL 모두 HTTPS일 때만 허용한다.
 - MCP_TEST_SUBJECTS는 google 또는 apple 뒤에 콜론과 해당 테스트 sub의 SHA-256 소문자 hex를 붙여 쉼표로 구분한다. 기본은 소셜 계정 전체 거부다. 제거 시 전체 인스턴스의 설정 교체가 필요하다. 심사 자격은 [전용 오프라인 함수](../../apps/api/src/mcp/identity/accounts.ts)로만 발급·비활성화한다.
