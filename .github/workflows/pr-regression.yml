@@ -100,3 +100,54 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+
+  # PR 코드와 보고서를 읽지 않는 별도 러너에서 최종 결과만 한 번 전송한다.
+  notify:
+    name: Notify QA result on Discord
+    needs: [regression, gate]
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    steps:
+      - name: Send QA result to PR channel
+        shell: bash
+        env:
+          DISCORD_PR_WEBHOOK_URL: ${{ secrets.DISCORD_PR_WEBHOOK_URL }}
+          REGRESSION_RESULT: ${{ needs.regression.result }}
+          GATE_RESULT: ${{ needs.gate.result }}
+        run: |
+          if [[ -z "$DISCORD_PR_WEBHOOK_URL" ]]; then
+            echo "::warning::DISCORD_PR_WEBHOOK_URL is not configured."
+            exit 0
+          fi
+
+          payload=$(jq -c '
+            (if env.REGRESSION_RESULT == "success" and env.GATE_RESULT == "success"
+             then {label: "🟢 QA 통과", color: 3066993}
+             elif env.REGRESSION_RESULT == "failure" or env.GATE_RESULT == "failure"
+             then {label: "🔴 QA 실패", color: 15158332}
+             else {label: "⚪ QA 미완료", color: 9807270} end) as $result |
+            (env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY + "/actions/runs/" +
+              env.GITHUB_RUN_ID + "/attempts/" + env.GITHUB_RUN_ATTEMPT) as $run |
+            {
+              allowed_mentions: {parse: []},
+              embeds: [{
+                title: ($result.label + " [" + .repository.name + "] PR #" + (.number | tostring)),
+                url: .pull_request.html_url,
+                color: $result.color,
+                fields: [
+                  {name: "작업", value: (.pull_request.title | gsub("[\r\n]+"; " "))},
+                  {name: "브랜치", value: (.pull_request.head.ref + " → " + .pull_request.base.ref)},
+                  {name: "GitHub Actions", value: ("[QA 결과 보기](" + $run + ")")}
+                ]
+              }]
+            }' "$GITHUB_EVENT_PATH")
+
+          if ! jq -nr '"url = " + (env.DISCORD_PR_WEBHOOK_URL | @json)' | \
+            curl --disable --silent --fail --output /dev/null --config - \
+              --connect-timeout 5 --max-time 15 --proto '=https' \
+              --header 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null; then
+            echo "::warning::Discord QA notification failed."
+          fi
