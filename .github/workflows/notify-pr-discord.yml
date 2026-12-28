@@ -17,10 +17,10 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_PR_WEBHOOK_URL: ${{ secrets.DISCORD_PR_WEBHOOK_URL }}
         run: |
-          if [[ -z "$DISCORD_WEBHOOK_URL" ]]; then
-            echo "::warning::DISCORD_WEBHOOK_URL is not configured."
+          if [[ -z "$DISCORD_PR_WEBHOOK_URL" ]]; then
+            echo "::warning::DISCORD_PR_WEBHOOK_URL is not configured."
             exit 0
           fi
 
@@ -37,7 +37,7 @@ jobs:
           }' "$GITHUB_EVENT_PATH")
 
           # URL을 명령행 인수나 오류 로그에 남기지 않는다. 중복 전송을 막기 위해 재시도하지 않는다.
-          if ! jq -nr '"url = " + (env.DISCORD_WEBHOOK_URL | @json)' | \
+          if ! jq -nr '"url = " + (env.DISCORD_PR_WEBHOOK_URL | @json)' | \
             curl --disable --silent --fail --output /dev/null --config - \
               --connect-timeout 5 --max-time 15 --proto '=https' \
               --header 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null; then
