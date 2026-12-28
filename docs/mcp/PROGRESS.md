@@ -172,9 +172,12 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 
 ### 외부 설정이 필요한 시점
 
-기존 개발 서버와 연결된 개발 DB가 있음을 사용자가 확인했다. 별도의 MCP용 개발 서비스와 HTTPS 호스트 존재 여부는 미확인이다. 기존 개발 API의 진입점은 바꾸지 않는다. 아래 4단계가 다음 작업이다. 사용자는 소유자 권한이 필요한 등록·승인만 진행한다. 비밀값은 채팅·저장소에 넣지 않는다.
+2026-12-28 · FocusApp 서울 리전(asia-northeast3)에 전용 실행 계정과 비공개 Cloud Run 서비스 focus-mcp-dev를 생성했다. 기존 focus-api와 focus-api-dev는 변경하지 않았다. 비밀값은 채팅·저장소에 넣지 않는다.
 
-- **4 직전** — 개발 프로젝트·리전·DNS 소유권과 기존 HTTPS 진입점, Cloud Build 트리거를 확인한다. dev 호스트를 연결하고 개발 전용 서비스 계정·Secret Manager·격리 DB 접근만 허용한다. 운영 설정은 변경하지 않는다.
+- 실제 확인 — gcloud run services describe에서 초기 리비전 focus-mcp-dev-00001-7sc가 Ready이고 1 vCPU, 512 MiB, 최대 1개, 내부 수신 전용, 사용자 환경 변수 0개임을 확인했다. 최소 0개로 배포했다. 서비스 IAM 직접 바인딩은 없고 외부 /mcp 요청은 HTTP 404였다.
+- 4단계 진행 중 — 주소 확보용 Google 기본 이미지(gcr.io/cloudrun/hello)만 실행 중이다. Secret Manager API는 비활성 상태다. MCP 이미지 배포, 개발 DB 연결, OAuth, ChatGPT 접근과 AI 호출 차단 실증은 남아 있다.
+
+- **4 후속** — Secret Manager 비용 승인 후 개발 전용 비밀 접근을 설정한다. DNS 소유권과 HTTPS 진입점, Cloud Build 트리거를 확인한다. 격리된 개발 DB 접근만 허용하고 운영 설정은 변경하지 않는다.
 - **5 소셜 로그인 전** — Google Cloud의 기존 프로젝트에서 웹 OAuth client와 테스트 사용자를 등록한다. Apple Developer에서 운영 primary 연결을 확인하고 웹 Services ID·도메인·Return URL·서명 키를 설정한다. 서버가 확정한 제공자별 HTTPS callback을 정확히 입력한다. 운영 앱 그룹을 임의로 변경하지 않는다.
 - **5 ChatGPT 연결 전** — 개발자 모드 권한을 확인하고 dev MCP URL을 등록한다. 화면에 표시된 callback을 dev 인가 서버에 등록하고 테스트 계정으로 연결한다. 미지원 시 Inspector로 프로토콜 검증을 계속하되 실제 호스트 검증은 대기한다.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
