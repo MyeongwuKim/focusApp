@@ -175,12 +175,15 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 2026-12-28 · FocusApp 서울 리전(asia-northeast3)에 전용 실행 계정과 비공개 Cloud Run 서비스 focus-mcp-dev를 생성했다. 기존 focus-api와 focus-api-dev는 변경하지 않았다. 비밀값은 채팅·저장소에 넣지 않는다.
 
 - 실제 확인 — gcloud run services describe에서 초기 리비전 focus-mcp-dev-00001-7sc가 Ready이고 1 vCPU, 512 MiB, 최대 1개, 내부 수신 전용, 사용자 환경 변수 0개임을 확인했다. 최소 0개로 배포했다. 서비스 IAM 직접 바인딩은 없고 외부 /mcp 요청은 HTTP 404였다.
-- 4단계 진행 중 — 주소 확보용 Google 기본 이미지(gcr.io/cloudrun/hello)만 실행 중이다. MCP 이미지 배포, 개발 DB 연결, OAuth, ChatGPT 접근과 AI 호출 차단 실증은 남아 있다.
+- 4단계 진행 중 — 초기 이미지를 MCP 전용 리비전 focus-mcp-dev-00002-skt로 교체했다. 실제 OAuth·ChatGPT 연결과 네트워크 전체의 AI 호출 차단 실증은 남아 있다.
 - Secret Manager 활성화 후 개발용 client secret, 세션 비밀값, 서명용 JWKS를 각각 생성했다. 버전 1을 다시 읽어 원본과 대조하고 각 비밀의 직접 IAM 바인딩이 전용 실행 계정의 secretAccessor 하나인지 확인했다. 기본 이미지에는 주입하지 않았다.
 - 개발 DB 점검 — 로컬 개발 설정과 focus-api-dev의 DB 대상이 일치했다. 기존 계정의 connectionStatus에서 atlasAdmin 권한을 확인해 MCP에 복사하지 않았다. 별도 계정은 해당 클러스터와 개발 DB의 readWrite로 제한한다.
 
 - **4 실제 DB 인증** — 개발 SRV 주소와 일치한 Atlas 클러스터 1곳에 focus-mcp-dev DB 사용자를 생성했다. Atlas에서 해당 클러스터 1개와 개발 DB readWrite 역할 1개를 확인했다. Secret Manager의 전용 접속 정보 버전 1과 직접 IAM 바인딩을 검증하고 Mac에서 새 계정으로 접속해 connectionStatus로 같은 권한을 확인했다. 사용자 데이터 조회·쓰기와 인덱스 생성은 하지 않았다. 비밀값 4개의 설정 파싱은 테스트용 callback으로 검증했다.
-- **4 후속** — 기존 Cloud Build 자동 배포 대상은 develop과 master이며 서울 리전 Cloud Run 도메인 매핑과 프로젝트 소스 업로드 버킷은 없었다. 기존 트리거를 실행하지 않고 MCP 전용 이미지를 준비한다. 실제 OAuth callback, HTTPS 진입점과 Cloud Run에서의 DB 접속은 미검증이다.
+- **4 비공개 배포** — 기존 develop·master 자동 배포 트리거는 실행하지 않았다. a546a46에서 MCP 소스와 공통 session-token.ts만 추출했다. Node 24 bookworm slim linux/amd64에 잠금 파일과 무결성 값이 일치하는 패키지 171개를 설치하고 crane으로 기존 개발 저장소에 올렸다. 이미지 sha256:554fc3459a81e0fff84ecdc4c82ddd26e81f8c453fdf494b5e5a934b2605aaaa, UID 1000, 실행 명령은 아래 계약과 같다. 새 빌드 버킷은 만들지 않았다.
+- **실제 Cloud Run·Atlas** — 리비전 Ready, 트래픽 100%, 개발 비밀 4개 버전 1 연결, 앱 공용 키·DB 환경 변수 없음. 기동 전 User·Account 고유 인덱스와 MCP 컬렉션 부재를 확인했다. 기동 후 McpAuthorization, McpLoginFlow, McpReviewer, McpReviewerAttempts, McpWebSession에 기본 키 외 인덱스 7개가 생성됐고 각 문서 수는 0이었다. 실제 사용자 가입과 저장은 실행하지 않았다.
+- **실제 HTTPS** — 검증 중에만 외부 수신을 허용하고 IAM 인증을 유지했다. 익명 403, IAM 인증 후 보호 리소스·인가 서버 메타데이터 200 및 no-store, issuer·resource 일치와 S256 확인. MCP 토큰 누락·무효 401, 다른 Origin 403, GET 405, GraphQL 404. 내부 전용 복원 후 외부 404. MCP_PROBE=0, callback은 disabled.invalid의 테스트 주소다.
+- **보안 후속** — 독립 보안 검토 후 합성 code·state가 Cloud Logging 요청 URL에 저장됨을 재현했다. 서울 focus-mcp-dev의 쿼리 포함 요청 로그만 고르는 필터를 읽기 전용으로 대조해 합성 요청 1건이 일치했다. 공유 _Default 싱크 변경과 재시험 전에는 실제 인증을 열지 않는다. 격리된 로컬 replica set에서 pnpm -C apps/api test src/mcp 34/34 통과. fetch 모의 차단 및 의존성 경계 검사는 실제 네트워크 전체 차단의 증거와 구분한다.
 - **5 소셜 로그인 전** — Google Cloud의 기존 프로젝트에서 웹 OAuth client와 테스트 사용자를 등록한다. Apple Developer에서 운영 primary 연결을 확인하고 웹 Services ID·도메인·Return URL·서명 키를 설정한다. 서버가 확정한 제공자별 HTTPS callback을 정확히 입력한다. 운영 앱 그룹을 임의로 변경하지 않는다.
 - **5 ChatGPT 연결 전** — 개발자 모드 권한을 확인하고 dev MCP URL을 등록한다. 화면에 표시된 callback을 dev 인가 서버에 등록하고 테스트 계정으로 연결한다. 미지원 시 Inspector로 프로토콜 검증을 계속하되 실제 호스트 검증은 대기한다.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
