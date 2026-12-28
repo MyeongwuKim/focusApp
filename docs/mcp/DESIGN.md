@@ -1,6 +1,6 @@
 # Daylo MCP 기술 설계안
 
-2026-12-28 · 기준 develop 8b6ef43 · Phase 0 설계 기준 · 구현 전
+2026-12-28 · 기준 develop 8b6ef43 · Phase 1 로컬 구현 및 검증 중
 
 [제품 범위](PRODUCT.md) · [결정·검증·출시 관리](PROGRESS.md) · [기존 아키텍처](../ARCHITECTURE.md)
 
@@ -8,9 +8,11 @@
 
 ## 1. 시스템 경계
 
+**P1 구현 범위** — [MCP 전용 서버](../../apps/api/src/mcp/server.ts)는 기존 API와 별도로 실행한다. 로컬 Prisma Client가 앱 환경 파일을 자동으로 읽는 문제를 피하기 위해 웹 인증은 MongoDB 드라이버로 기존 Prisma User·Account 계약과 고유 인덱스를 검증한다. 기존 앱의 인증·스키마는 변경하지 않았다. 아래 업무 명령과 3절의 실제 저장은 후속 단계 범위다. 현재는 [합성 카드](../../apps/api/src/mcp/probe/index.ts)만 선택적으로 노출한다.
+
 ChatGPT → HTTPS Streamable HTTP → Fastify의 독립 MCP 모듈 → 인증된 사용자 명령 → 기존 서비스·저장소 → Prisma MongoDB. 모바일·웹의 기존 GraphQL 계약은 유지한다. MCP에서 GraphQL 임의 실행, 내부 앱 세션 발급, 직접 Prisma로 할 일 배열 덮어쓰기를 허용하지 않는다.
 
-- 공식 [MCP TypeScript SDK](https://modelcontextprotocol.io/docs/sdk)를 우선 검토한다. [전송 규격](https://modelcontextprotocol.io/specification/latest/basic/transports)과 [ChatGPT 연결 가이드](https://developers.openai.com/plugins/deploy/connect-chatgpt)를 대조해 실제 호스트와 협상되는 프로토콜과 SDK 버전을 고정한다. SDK 사용은 자체 선택이다.
+- 공식 [MCP TypeScript SDK](https://modelcontextprotocol.io/docs/sdk) 1.32.3을 사용한다. [전송 규격](https://modelcontextprotocol.io/specification/latest/basic/transports)과 [ChatGPT 연결 가이드](https://developers.openai.com/plugins/deploy/connect-chatgpt)를 대조해 실제 호스트와 협상되는 프로토콜과 SDK 버전을 고정한다. SDK 사용은 자체 선택이다.
 - Fastify의 전용 라우트에서 요청 본문을 한 번만 파싱하고 SDK transport와 연결한다. 초기에는 요청 단위 응답과 무상태 처리를 사용한다. 인스턴스 메모리에 grant, 미리보기, 중복 처리 결과를 보관하지 않는다.
 - 공통 명령과 검증은 클라이언트 중립으로 유지한다. ChatGPT 카드, 앱 전용 메타데이터, 패키지, 번역은 별도 어댑터다. Claude 등은 별도 client 등록·동의·호환 검증 전까지 허용하지 않는다.
 
@@ -35,7 +37,7 @@ ChatGPT → HTTPS Streamable HTTP → Fastify의 독립 MCP 모듈 → 인증된
 | [panva/oidc-provider](https://github.com/panva/node-oidc-provider) · [설정 문서](https://github.com/panva/node-oidc-provider/blob/main/docs/README.md) | OpenID 인증 이력, PKCE, RFC 8707·9207, 영속 adapter | **우선 검증 확정**. Daylo 사용자 ID와 별도 인증 상호작용을 사용하기 좋다. MongoDB adapter의 일회성 소비·만료·grant 전파, 프록시와 본문 처리, 별도 로그인·동의 UI를 검증해야 한다. |
 | [Better Auth OAuth Provider](https://better-auth.com/docs/plugins/oauth-provider) | S256, RFC 8707·9207·9728, 등록형 client·CIMD·DCR, 회전 refresh, 동의와 철회 | **대안**. 인증 UI와 제공 기능을 묶기 쉽다. 자체 User·Account·Session과 기존 Prisma 모델의 충돌 및 이중 계정 위험이 있다. 별도 저장 영역에서 기존 userId를 일대일 연결할 수 있어야 채택한다. |
 
-[Dockerfile](../../apps/api/Dockerfile)은 Node 24, [package.json](../../apps/api/package.json)은 ESM·Fastify 5다. README의 이전 런타임 설명보다 실행 파일을 기준으로 한다. 두 라이브러리의 기능은 문서상 확인했으며 버전별 Node 지원, 라이선스·유지보수, MongoDB 호환, OpenAI 연결은 미검증이다. 직접 토큰 프로토콜을 구현하지 않는다.
+[Dockerfile](../../apps/api/Dockerfile)은 Node 24, [package.json](../../apps/api/package.json)은 ESM·Fastify 5다. README의 이전 런타임 설명보다 실행 파일을 기준으로 한다. oidc-provider 9.16.4(MIT)의 로컬 MongoDB 호환을 검증했다. 실제 ChatGPT 연결과 대안 라이브러리는 미검증이다. 직접 토큰 프로토콜을 구현하지 않는다.
 
 Phase 1 첫 검증은 격리된 환경에서 ① discovery → 등록형 client → S256 → resource 바인딩 ② 인스턴스 교체 후 코드 1회 소비 ③ refresh 회전·재사용 거부 ④ grant 철회 이후 접근 차단 ⑤ 기존 앱 로그인과 푸시 무변경이다. 우선 후보가 실패하면 동일 기준으로 대안을 평가하고 결정 기록을 갱신한다. 두 후보 모두 실패하면 설계를 다시 검토한다.
 

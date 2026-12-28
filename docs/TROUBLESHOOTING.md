@@ -511,3 +511,55 @@ GitHub의 격리 MongoDB 검사에서 같은 요청을 동시에 두 번 전송�
 ### 관련 코드
 - `apps/api/src/modules/carry/carry.repository.ts`
 - `apps/api/src/modules/carry/carry.integration.test.ts`
+
+## MCP 인증 폼의 정상 제출이 Origin 검사에서 거부된 문제
+
+### 문제
+
+Fastify 주입 테스트에서 통과한 심사 계정 로그인이 로컬 HTTPS Chromium에서는 401로 실패했다. 동의 화면도 브라우저에서 403을 반환했다. 외부 서비스 연결 전 격리 환경에서 재현했다.
+
+### 원인
+
+인증 화면의 Referrer-Policy가 no-referrer였다. Chromium이 같은 출처로 폼을 제출하면서 Origin을 null로 보냈고 서버가 등록된 HTTPS origin과 다르다고 판단했다. 주입 테스트는 Origin을 직접 지정해 브라우저 정책의 영향을 받지 않았다.
+
+### 해결
+
+폼 문서는 same-origin을 사용하고 외부 이동에는 referrer를 전달하지 않게 했다. 요청 Origin 대조, 일회성 CSRF 확인과 계정 검사는 유지했다. 동의 화면 CSP에는 등록된 callback의 origin을 허용했다.
+
+### 개선 결과
+
+로컬에서 로그인과 동의 POST가 정상적으로 처리되고 구분된 callback으로 돌아왔다. 거절한 요청에는 인가 코드가 없었다.
+
+### 검증
+
+격리 MongoDB와 로컬 HTTPS 두 origin에서 Chromium 390×844 한국어 승인·거절, 1440×900 영어 승인을 확인했다. 응답의 state와 iss, 승인 시 code, 거절 시 access_denied를 검사했다. 실제 ChatGPT와 iOS 브라우저는 미검증이다.
+
+### 관련 코드
+
+[인증 페이지](../apps/api/src/mcp/identity/pages.ts) · [인가 서버](../apps/api/src/mcp/issuer/index.ts) · [헤더와 승인 회귀](../apps/api/src/mcp/flow.integration.test.ts)
+
+## MCP가 기존 API 환경 파일에서 AI 키를 읽은 문제
+
+### 문제
+
+로컬에서 OpenAI 키 없이 시작한 Node 프로세스가 기존 API의 Prisma Client를 import하자 키가 환경에 나타났다. 키의 존재 여부만 비교했고 실제 모델 요청은 하지 않았다.
+
+### 원인
+
+생성된 Prisma Client가 기존 API의 환경 파일 경로를 포함했다. 별도 진입점에서 기존 앱의 환경 모듈을 생략해도 Prisma 초기화가 같은 파일을 읽었다.
+
+### 해결
+
+MCP 진입점에서 앱 자격을 거부하고, 세션 저장에 사용하는 MongoDB 드라이버로 웹 인증의 User·Account 조회와 가입 트랜잭션도 처리했다. 기존 고유 인덱스를 확인하고 앱의 세션·푸시 갱신 경로를 호출하지 않는다. 일반 앱의 Prisma 설정은 유지했다.
+
+### 개선 결과
+
+같은 작업 경로에서 MCP 앱 모듈을 import한 후 키가 없음을 확인했다. 전용 프로세스의 fetch는 소셜 인증의 토큰 교환·공개키 조회 목적지만 허용한다.
+
+### 검증
+
+격리 DB에서 웹 가입 결과를 기존 Prisma로 읽고 세션과 푸시가 보존되는지 확인했다. 의존성 검사와 모의 네트워크 검사로 내부 API·AI·배치 호출 차단을 확인했다. Cloud Run의 실제 Secret 권한과 네트워크 정책은 별도 검증 대상이다.
+
+### 관련 코드
+
+[실행 진입점](../apps/api/src/mcp/server.ts) · [계정 저장소](../apps/api/src/mcp/identity/accounts.ts) · [실행 경계 검사](../apps/api/src/mcp/boundary.test.ts)
