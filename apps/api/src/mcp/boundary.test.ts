@@ -20,7 +20,9 @@ const env = {
 describe("MCP 실행 경계", () => {
   it("공유 앱 자격이나 운영 환경이 주입되면 DB를 열기 전에 거부한다", () => {
     expect(readMcpConfig(env).probe).toBe(false);
+    expect(readMcpConfig(env).reviewerEnabled).toBe(false);
     for (const overrides of [
+      { MCP_REVIEWER_ENABLED: "true" },
       { OPENAI_API_KEY: "dummy" }, { DAYLO_DB_ENV: "development" }, { DATABASE_URL: "other" },
       { MCP_ENV: "production" }, { MCP_ORIGIN: "http://untrusted.test" },
       { MCP_DATABASE_URL: env.MCP_DATABASE_URL.replace("daylo_test_123", "prod") },

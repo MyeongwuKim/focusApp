@@ -11,6 +11,7 @@ import { errorPage, language, loginPage, signupPage } from "./pages.js";
 export { provisionReviewer, disableReviewer } from "./accounts.js";
 export type IdentityOptions = SocialConfig & {
   db: Db;
+  reviewerEnabled?: boolean;
   testSubjects: ReadonlySet<string>;
   secret: Buffer;
   revoke: (accountId: string) => Promise<void>;
@@ -52,7 +53,7 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
   const allowed = ({ provider, sub }: Profile) => options.testSubjects.has(
     provider + ":" + createHash("sha256").update(sub).digest("hex"),
   );
-  const active = (accountId: string) => isActive(db, accountId, allowed);
+  const active = (accountId: string) => isActive(db, accountId, allowed, options.reviewerEnabled);
 
   // Apple form_post에만 단기 상관 쿠키를 None으로 보낸다. 장기 세션과 다른 경로의 토큰은 사용할 수 없다.
   async function issue(reply: FastifyReply, flow: Flow) {
@@ -147,14 +148,16 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
       await issue(reply, { kind: "social", returnTo, challenge });
       return reply.redirect(url, 303);
     });
-    routes.post("/account/reviewer", async (req, reply) => {
-      const { username, password } = form.extend({
-        username: z.string().regex(reviewerName), password: z.string().min(1).max(256),
-      }).parse(req.body);
-      const { returnTo } = await submit(req, "login");
-      const accountId = await verifyReviewer(db, username, password);
-      return accountId ? finish(req, reply, accountId, returnTo) : errorPage(reply, languageOf(req));
-    });
+    if (options.reviewerEnabled) {
+      routes.post("/account/reviewer", async (req, reply) => {
+        const { username, password } = form.extend({
+          username: z.string().regex(reviewerName), password: z.string().min(1).max(256),
+        }).parse(req.body);
+        const { returnTo } = await submit(req, "login");
+        const accountId = await verifyReviewer(db, username, password);
+        return accountId ? finish(req, reply, accountId, returnTo) : errorPage(reply, languageOf(req));
+      });
+    }
 
     for (const provider of ["google", "apple"] as const) {
       routes.route({

@@ -22,7 +22,7 @@ input[type=checkbox]{accent-color:#6352e8;width:18px;height:18px;vertical-align:
 <main><strong>Daylo</strong><h1>${title}</h1>${body}</main></html>`);
 }
 
-export function loginPage(reply: FastifyReply, lang: Lang, csrf: string, config: SocialConfig) {
+export function loginPage(reply: FastifyReply, lang: Lang, csrf: string, config: SocialConfig & { reviewerEnabled?: boolean }) {
   const ko = lang === "ko";
   const hidden = `<input type="hidden" name="csrf" value="${csrf}">`;
   const providers = (["google", "apple"] as const).filter(p => config[p]).map(p => {
@@ -32,11 +32,11 @@ export function loginPage(reply: FastifyReply, lang: Lang, csrf: string, config:
   return page(reply, lang, ko ? "Daylo 로그인" : "Sign in to Daylo",
     `<p>${ko ? "Daylo에서 사용하던 계정으로 로그인하세요. 연결 권한은 다음 단계에서 확인해요." : "Use your existing Daylo account. Review permissions after sign-in."}</p>
     <form method="post" action="/account/start">${hidden}${providers}</form>
-    <details><summary>${ko ? "OpenAI 심사자 로그인" : "OpenAI reviewer sign-in"}</summary>
+    ${config.reviewerEnabled ? `<details><summary>${ko ? "OpenAI 심사자 로그인" : "OpenAI reviewer sign-in"}</summary>
     <form method="post" action="/account/reviewer">${hidden}
     <label>${ko ? "심사자 ID" : "Reviewer ID"}<input name="username" autocomplete="username" maxlength="80" required></label>
     <label>${ko ? "비밀번호" : "Password"}<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
-    <button>${ko ? "로그인" : "Sign in"}</button></form></details>`);
+    <button>${ko ? "로그인" : "Sign in"}</button></form></details>` : ""}`);
 }
 
 function policyLink(url: string) {

@@ -43,6 +43,7 @@ export async function createMcpApp(config: McpConfig) {
     await app.register(formbody);
     const identity = await registerIdentity(app, {
       db, origin, google, apple, termsUrl, privacyUrl, testSubjects: config.testSubjects, secret: derive("identity"),
+      reviewerEnabled: config.reviewerEnabled,
       revoke: accountId => issuer.revoke(accountId),
     });
     const issuer: Awaited<ReturnType<typeof createIssuer>> = await createIssuer(app, {

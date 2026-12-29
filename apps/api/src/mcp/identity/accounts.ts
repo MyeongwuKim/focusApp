@@ -88,9 +88,9 @@ export async function disableReviewer(db: Db, accountId: string, revoke: (accoun
 }
 
 /** 기존 세션과 발급된 grant도 매 요청에 현재 개발 계정 허용 목록을 적용한다. */
-export async function isActive(db: Db, accountId: string, allowed: (profile: Profile) => boolean) {
+export async function isActive(db: Db, accountId: string, allowed: (profile: Profile) => boolean, reviewerEnabled = false) {
   if (accountId.startsWith("demo:")) {
-    return !!await reviewers(db).findOne({ _id: accountId, enabled: true }, { projection: { _id: 1 } });
+    return reviewerEnabled && !!await reviewers(db).findOne({ _id: accountId, enabled: true }, { projection: { _id: 1 } });
   }
   if (!/^[a-f0-9]{24}$/.test(accountId)) return false;
   const userId = new ObjectId(accountId);

@@ -17,6 +17,7 @@ const schema = z.object({
   MCP_REDIRECT_URI: https,
   MCP_SECRET: z.string().regex(/^[a-f0-9]{64}$/i),
   MCP_JWKS: z.string(),
+  MCP_REVIEWER_ENABLED: z.enum(["0", "1"]).default("0"),
   MCP_PROBE: z.enum(["0", "1"]).default("0"),
   MCP_TERMS_URL: https.optional(),
   MCP_PRIVACY_URL: https.optional(),
@@ -63,6 +64,7 @@ export function readMcpConfig(env: NodeJS.ProcessEnv) {
   return {
     local, uri, testSubjects, origin: data.MCP_ORIGIN, port: data.PORT,
     clientId: data.MCP_CLIENT_ID, clientSecret: data.MCP_CLIENT_SECRET,
+    reviewerEnabled: data.MCP_REVIEWER_ENABLED === "1",
     redirectUri: data.MCP_REDIRECT_URI, probe: data.MCP_PROBE === "1",
     secret: Buffer.from(data.MCP_SECRET, "hex"),
     jwks: keySet.parse(JSON.parse(data.MCP_JWKS)),

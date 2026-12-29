@@ -19,6 +19,7 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
   const app = Fastify();
   let identity: Awaited<ReturnType<typeof registerIdentity>>;
   const revoke = vi.fn(async (_id: string) => {});
+  const secret = randomBytes(32);
   const sub = randomUUID();
   const profile = { provider: "google" as const, sub, email: sub + "@example.test" };
 
@@ -27,7 +28,7 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
     await app.register(formbody);
     identity = await registerIdentity(app, {
       testSubjects,
-      db, origin, secret: randomBytes(32), revoke,
+      db, origin, secret, revoke, reviewerEnabled: true,
       google: { clientId: "web", clientSecret: "fixture" },
       apple: { clientId: "web", keyId: "key", teamId: "team", privateKey: "fixture" },
       termsUrl: origin + "/terms", privacyUrl: origin + "/privacy",
@@ -176,6 +177,27 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
     const access = () => app.inject({ url: "/test", headers: { cookie: cookie(result, "__Host-daylo-web") } });
     expect((await access()).json()).toEqual({ id: accountId });
     expect(accountId).toMatch(/^demo:/);
+    // 같은 DB와 키를 쓰는 심사 종료 후 서버에서도 기존 세션과 신규 로그인을 모두 막는다.
+    const closed = Fastify();
+    try {
+      await closed.register(formbody);
+      const auth = await registerIdentity(closed, { db, origin, secret, revoke, testSubjects,
+        google: { clientId: "web", clientSecret: "fixture" } });
+      closed.get("/test", async (req, reply) => (await auth.login(req, reply, "/test")) ?? reply);
+      const previous = await closed.inject({ url: "/test", headers: { cookie: cookie(result, "__Host-daylo-web") } });
+      expect(previous.statusCode).toBe(303);
+      expect(await auth.active(accountId)).toBe(false);
+      const loginCookie = cookie(previous);
+      const page = await closed.inject({ url: "/account/login", headers: { cookie: loginCookie } });
+      expect(page.body.includes("Google")).toBe(true);
+      expect(page.body.includes(route)).toBe(false);
+      const denied = await closed.inject({ method: "POST", url: route,
+        headers: { cookie: loginCookie, origin, "content-type": "application/x-www-form-urlencoded" },
+        payload: new URLSearchParams({ ...data, csrf: csrf(page.body) }).toString() });
+      expect(denied.statusCode).toBe(404);
+    } finally {
+      await closed.close();
+    }
     await identity.disableReviewer(accountId);
     expect(revoke).toHaveBeenCalledWith(accountId);
     expect(await identity.active(accountId)).toBe(false);
