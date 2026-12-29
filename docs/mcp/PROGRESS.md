@@ -189,7 +189,8 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 - **5 Google 테스트 계정 · 2026-12-29** — 활성 Google Cloud 계정의 Google sub와 검증된 이메일이 개발 DB의 단일 Google 계정과 일치했다. isActive 확인 후 focus-mcp-dev-00004-8qq에 해당 sub의 해시만 허용했다. 기존 환경 변수 유지, 내부 수신, Ready 및 트래픽 100%를 확인했다. 실개발 DB는 읽기만 수행했다. 격리 MongoDB와 모의 소셜 인증으로 pnpm -C apps/api test src/mcp/identity 15건 통과. 실제 웹 OAuth 로그인과 모바일 세션 비교는 남아 있다.
 - **5 소셜 로그인 전** — Google 로그인 시험용 브라우저 접근과 OAuth 복귀 주소를 준비한다. Apple Developer에서 운영 primary 연결을 확인하고 웹 Services ID·도메인·Return URL·서명 키를 설정한다. 운영 앱 그룹을 임의로 변경하지 않는다.
 - **5 외부 시험 · 2026-12-29** — focus-mcp-dev-00005-bcg에 MCP_PROBE=1을 적용하고 한시적으로 외부 HTTPS 수신을 열었다. 외부에서 보호 리소스·인가 서버 메타데이터 200, iss 지원, PKCE S256, 토큰 없는 MCP POST 401, GraphQL 404를 확인했다. 테스트용 복귀 주소로 Daylo 로그인 화면 200과 Google 인증 주소로의 303까지 확인했다. 실제 Google 인증과 ChatGPT 카드 호출은 미검증이다. 15:03 KST에 Mac에서 내부 수신·IAM 검사·기본 설정 복원을 예약했다. 복원 성공 여부는 별도로 확인한다.
-- **5 ChatGPT 연결 전** — ChatGPT의 사용자 지정 MCP 서버 관리 화면에서 dev MCP URL을 입력하고 표시된 callback을 dev 인가 서버에 등록한다. 테스트 계정으로 연결하고 지원되지 않는 경우 Inspector 검증과 실제 호스트 검증을 구분한다.
+- **5 실제 ChatGPT 연결 · 2026-12-29** — 사용자 정의 OAuth 클라이언트와 ChatGPT 고정 콜백으로 시험했다. 23:09 KST부터 5분간 연 리비전 focus-mcp-dev-02007-54c에서 사용자가 Google 로그인과 동의를 완료했다. 로그인·동의 화면 200, 동의 제출 303, 토큰 교환 200, 이후 MCP 200·202를 확인했다. 일부 MCP 요청은 415·400이었다. 원인은 미확정이다. 연결된 Daylo Dev에서 daylo_probe를 직접 호출해 무저장 테스트 응답과 isError=false를 확인했다. 카드 표시·항목 선택·확정은 미검증이다.
+- **개발 환경 복원** — 앞선 Mac의 launchctl submit 작업이 비공개 복원 후에도 재실행되어 약 2천 개의 리비전이 생성됐다. 내부 수신·IAM·샘플 비활성화와 외부 404를 확인하고 작업을 제거했다. 재시험은 별도 예약 없이 5분 후 종료했다. focus-mcp-dev-02008-dqv의 내부 수신, IAM 검사, MCP_PROBE=0, 테스트 콜백 복원, 외부 404 및 반복 작업 부재를 확인했다.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
 
 ### 개발 서비스 실행 계약
