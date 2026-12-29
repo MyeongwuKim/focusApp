@@ -185,7 +185,8 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 - **실제 HTTPS** — 검증 중에만 외부 수신을 허용하고 IAM 인증을 유지했다. 익명 403, IAM 인증 후 보호 리소스·인가 서버 메타데이터 200 및 no-store, issuer·resource 일치와 S256 확인. MCP 토큰 누락·무효 401, 다른 Origin 403, GET 405, GraphQL 404. 내부 전용 복원 후 외부 404. MCP_PROBE=0, callback은 disabled.invalid의 테스트 주소다.
 - **보안 후속** — 격리된 로컬 replica set에서 pnpm -C apps/api test src/mcp 34/34 통과. fetch 모의 차단 및 의존성 경계 검사는 실제 네트워크 전체 차단의 증거와 구분한다.
 - **요청 로그 · 2026-12-29 재검증** — 서울 focus-mcp-dev 전용 제외 규칙 focus-mcp-dev-auth-query를 _Default에 추가했다. 기존 대상과 포함 필터는 유지했다. [Cloud Run 합성 재시험](../TROUBLESHOOTING.md)에서 URL·Referer의 인가 식별자와 state 요청 3건이 조회되지 않았고 앞뒤 정상 응답 2건과 IAM 거절 1건은 기록됐다. 내부 수신 복원과 외부 404 확인. 실제 소셜 인증과 ChatGPT 연결은 미검증이다.
-- **5 소셜 로그인 전** — Google Cloud의 기존 프로젝트에서 웹 OAuth client와 테스트 사용자를 등록한다. Apple Developer에서 운영 primary 연결을 확인하고 웹 Services ID·도메인·Return URL·서명 키를 설정한다. 서버가 확정한 제공자별 HTTPS callback을 정확히 입력한다. 운영 앱 그룹을 임의로 변경하지 않는다.
+- **5 Google 웹 설정 · 2026-12-29** — FocusApp 웹 클라이언트의 프로젝트와 리디렉션 URI를 대조했다. focus-mcp-dev-00003-vzn에 클라이언트 ID와 Secret Manager의 전용 비밀 버전 1을 연결했다. 기존 환경 변수 유지, 전용 계정의 비밀 접근 바인딩, 내부 수신, Ready 및 트래픽 100%를 확인했다. 로컬에서 발급 파일과 인가 URL·콜백·PKCE·state·nonce·비밀 미포함을 대조하고 social.test.ts와 boundary.test.ts 12건이 통과했다. 실제 Google 인증과 계정 일치는 미검증이다.
+- **5 소셜 로그인 전** — Google 테스트 사용자 설정과 MCP 테스트 계정 허용 목록을 확인한다. Apple Developer에서 운영 primary 연결을 확인하고 웹 Services ID·도메인·Return URL·서명 키를 설정한다. 운영 앱 그룹을 임의로 변경하지 않는다.
 - **5 ChatGPT 연결 전** — 개발자 모드 권한을 확인하고 dev MCP URL을 등록한다. 화면에 표시된 callback을 dev 인가 서버에 등록하고 테스트 계정으로 연결한다. 미지원 시 Inspector로 프로토콜 검증을 계속하되 실제 호스트 검증은 대기한다.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
 
