@@ -1,6 +1,6 @@
 # Daylo MCP 진행 관리
 
-기준일 2026-12-29 · develop 8b6ef43 · **Phase 0 최종 승인 / Phase 1 개발 중 / 공개 준비 미완료**
+기준일 2026-12-30 · develop 8b6ef43 · **Phase 0 최종 승인 / Phase 1 개발 중 / 공개 준비 미완료**
 
 [제품 기획·U1~U10](PRODUCT.md) · [기술 설계](DESIGN.md)
 
@@ -197,7 +197,7 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 - **현재 개발 접속 정책 · 2026-12-29 23:25 KST** — 사용자 승인으로 focus-mcp-dev-02009-pbd는 종료 예약 없이 외부 HTTPS를 허용한다. Cloud Run 호출자 IAM 검사는 해제하고 MCP OAuth와 단일 Google 테스트 계정 제한을 유지한다. 요청 기반 과금, 최소 0·최대 1, MCP_PROBE=1, ChatGPT 고정 콜백 적용. 메타데이터 200, 미인증 MCP 401, GraphQL 404, Google 인증 직전 303 및 기존 연결의 daylo_probe 무저장 응답을 확인했다.
 - **D3 ChatGPT 웹 무저장 시험 · 2026-12-29** — 사용자가 제공한 데스크톱 화면에서 샘플 카드 표시와 재호출 후 최종 성공 문구를 확인했다. [카드](../../apps/api/src/mcp/probe/widget.ts)는 선택한 ID와 검토 응답을 대조하고 [확정 도구](../../apps/api/src/mcp/probe/index.ts)의 verified=true, saved=false를 받아야 성공을 표시한다. 최종 화면에는 선택 항목명이 없어 어떤 조합을 골랐는지는 확인하지 못했다. 앞선 실패는 로컬에서 2분 만료 시 동일하게 재현했다. 실제 저장 승인 근거로 사용하지 않는다.
 - **D3 보안 판정** — 카드 확인값은 2분 이내 재사용할 수 있고 취소는 화면에서만 처리한다. 독립 보안 검토에서 실제 사용자 승인 증거가 부족하다고 판정했다. 추후 쓰기는 안전성 재검증 전까지 Daylo 웹에서 확인한다. P1에는 저장 경로를 열지 않는다.
-- **D2 외부 확인** — 운영 com.myeongwu.focushybrid와 개발 com.myeongwu.focushybrid.t의 Apple 로그인 설정은 코드에서 확인했다. [Apple 등록 절차](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/)에 따라 두 App ID의 실제 primary를 확인한 뒤 웹 Services ID를 연결한다. 운영 그룹을 변경하거나 이메일로 계정을 합치지 않는다.
+- **D2 개발 설정 · 2026-12-30** — 사용자 화면에서 운영과 테스트 앱 각각 독립 primary 선택 확인. 개발용 Services ID com.myeongwu.focushybrid.mcp.dev에 테스트 앱 com.myeongwu.focushybrid.t와 개발 콜백을 지정했다. Secret Manager 버전 1의 키 일치와 개발 실행 계정 직접 권한 확인. focus-mcp-dev-02010-vsr에 기존 이미지·환경 유지, 트래픽 100%. 실제 개발 HTTPS에서 로그인 화면 200, Apple·Google 각각 303 및 목적지·client ID·callback·state·nonce 확인, 미인증 MCP 401, GraphQL 404. 공급자 로그인 전 중단. 기존 Google 테스트 대상만 허용 중으로 Apple 테스트 계정 지정과 코드 교환·앱 계정 일치 미검증. 운영 그룹 변경 없음.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
 
 ### 개발 서비스 실행 계약
