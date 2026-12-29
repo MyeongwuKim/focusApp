@@ -591,3 +591,30 @@ Cloud Run이 애플리케이션과 별도로 HTTP 요청을 기록한다. 요청
 ### 관련 코드
 
 [인가 재개 경로](../apps/api/src/mcp/issuer/index.ts) · [소셜 콜백](../apps/api/src/mcp/identity/index.ts) · [검증 상태](mcp/PROGRESS.md)
+
+## 심사 기간 외에도 기존 데모 세션을 받아들이는 문제
+
+### 문제
+
+격리 DB에서 심사자 로그인 후 같은 DB와 키를 쓰는 두 번째 서버를 띄웠다. 심사 기능을 켜지 않아도 기존 데모 세션으로 인증됐다. 실제 외부 접근 사례는 확인되지 않았다.
+
+### 원인
+
+심사 계정은 소셜 로그인과 별도 컬렉션에 있다. 계정의 활성 여부만 검사해 서버별로 심사 인증을 닫을 수 없었다.
+
+### 해결
+
+MCP_REVIEWER_ENABLED가 1일 때만 로그인 폼과 POST 경로를 제공한다. 기존 웹 세션과 OAuth 토큰도 요청마다 동일한 계정 활성 검사를 거친다.
+
+### 개선 결과
+
+기본 설정에서는 심사 경로가 404를 반환하고 기존 웹 세션은 로그인으로 돌아간다. 심사 종료 시 계정 비활성화와 권한 철회도 수행해야 설정을 다시 켰을 때 이전 자격이 복원되지 않는다.
+
+### 검증
+
+수정 전 기본 설정과 기존 세션 거부 검사 2건이 실패했다. 수정 후 임시 MongoDB와 Fastify 주입 테스트에서 심사 비활성 서버가 기존 토큰을 401로 거부했다. 심사 활성 서버에서는 재동의 후 새 토큰만 성공했다. 실제 ChatGPT의 철회 요청 전달은 미검증이다.
+
+### 관련 코드
+
+- 431c87f · apps/api/src/mcp/identity/index.ts, apps/api/src/mcp/identity/accounts.ts
+- apps/api/src/mcp/identity/identity.integration.test.ts, apps/api/src/mcp/flow.integration.test.ts
