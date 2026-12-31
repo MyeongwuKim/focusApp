@@ -3,11 +3,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { registerProbe } from "./probe/index.js";
 
-type Access = { accountId: string; scopes: string[]; grantId: string };
+import type { Access } from "./core/contracts.js";
+import { registerCore, type Core } from "./core/tools.js";
+
 type ResourceOptions = {
   origin: string;
   secret: Buffer;
   probe: boolean;
+  core?: Core;
   verify(token: string): Promise<Access | null>;
 };
 
@@ -35,7 +38,11 @@ export function registerResource(app: FastifyInstance, options: ResourceOptions)
       const reason = authorization ? ', error="invalid_token"' : "";
       return reply.code(401).header("www-authenticate", challenge + reason).send();
     }
-    if (!access.scopes.includes("tasks:read")) {
+    const core = access.accountId.startsWith("demo:") ? undefined : options.core;
+    if (core && !await core.active(access)) {
+      return reply.code(401).header("www-authenticate", challenge + ', error="invalid_token"').send();
+    }
+    if (!core && !access.scopes.includes("tasks:read")) {
       return reply.code(403).header("www-authenticate",
         challenge + ', error="insufficient_scope", scope="tasks:read"').send();
     }
@@ -43,7 +50,8 @@ export function registerResource(app: FastifyInstance, options: ResourceOptions)
     const server = new McpServer({ name: "daylo-development", version: "0.1.0" }, {
       capabilities: { tools: {} },
     });
-    if (options.probe) registerProbe(server, access.grantId, options.secret);
+    if (core) registerCore(server, core, access, challenge);
+    if (options.probe && access.scopes.includes("tasks:read")) registerProbe(server, access.grantId, options.secret);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true,
     });

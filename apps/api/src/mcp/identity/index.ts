@@ -118,12 +118,18 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
     return session?.label ?? "";
   }
 
-  async function login(req: FastifyRequest, reply: FastifyReply, returnTo: string) {
+  async function current(req: FastifyRequest) {
     const id = cookie(req, web);
     if (id) {
       const session = await sessions(db).findOne({ _id: sessionDigest(id)!, expiresAt: { $gt: new Date() } });
-      if (session && await active(session.accountId)) return session.accountId;
+      if (session && await active(session.accountId)) return { accountId: session.accountId, id };
     }
+    return null;
+  }
+
+  async function login(req: FastifyRequest, reply: FastifyReply, returnTo: string) {
+    const session = await current(req);
+    if (session) return session.accountId;
     if (!/^\/(?!\/)/.test(returnTo) || new URL(returnTo, origin).origin !== origin) throw new Error("Invalid continuation");
     await issue(reply, { kind: "login", returnTo });
     reply.header("Cache-Control", "no-store").redirect("/account/login", 303);
@@ -192,5 +198,5 @@ export async function registerIdentity(app: FastifyInstance, options: IdentityOp
     });
   });
 
-  return { login, label, active, logout, disableReviewer: (id: string) => disableReviewer(db, id, options.revoke) };
+  return { current, login, label, active, logout, disableReviewer: (id: string) => disableReviewer(db, id, options.revoke) };
 }
