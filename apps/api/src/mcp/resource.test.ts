@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerResource } from "./resource.js";
+import type { Core } from "./core/tools.js";
 
 const origin = "https://mcp.test";
 const headers = { accept: "application/json, text/event-stream", authorization: "Bearer example" };
@@ -23,9 +24,30 @@ describe("MCP 보호 리소스", () => {
     expect(response.statusCode).toBe(401);
     const path = "/.well-known/oauth-protected-resource/mcp";
     expect(response.headers["www-authenticate"]).toContain(origin + path);
+    expect(response.headers["www-authenticate"]).not.toContain("scope=");
     const metadata = await app.inject(path);
     expect(metadata.json()).toMatchObject({ resource: origin + "/mcp", authorization_servers: [origin] });
     expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("업무 도구의 첫 연결만 세 권한을 안내하고 만료 토큰에는 확장을 요청하지 않는다", async () => {
+    const app = Fastify();
+    const verify = vi.fn(async () => null);
+    const core = { active: vi.fn() } as unknown as Core;
+    registerResource(app, { origin, verify, core, probe: false, secret: Buffer.alloc(32) });
+    try {
+      const request = { method: "POST" as const, url: "/mcp", payload };
+      const first = await app.inject(request);
+      expect(first.statusCode).toBe(401);
+      expect(first.headers["www-authenticate"]).toBe(
+        `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="tasks:read tasks:create notes:write"`);
+      expect(verify).not.toHaveBeenCalled();
+      const expired = await app.inject({ ...request, headers });
+      expect(expired.statusCode).toBe(401);
+      expect(expired.headers["www-authenticate"]).toContain('error="invalid_token"');
+      expect(expired.headers["www-authenticate"]).not.toContain("scope=");
+      expect(core.active).not.toHaveBeenCalled();
+    } finally { await app.close(); }
   });
 
   it("외부 Origin은 검증 전에 거부하고 모바일·웹 자격으로 접근할 수 없다", async () => {

@@ -1,3 +1,4 @@
+import { cardData, registerCard, resourceUri } from "./card.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Db } from "mongodb";
@@ -17,8 +18,14 @@ const hints = (scope: string, readOnlyHint = false) => ({
   _meta: { securitySchemes: [{ type: "oauth2", scopes: [scope] }] },
 });
 
-/** 모델에는 조회와 준비만 제공한다. 쓰기 확인값은 웹 폼 안에서만 발급하고 소비한다. */
+/** 모델에는 조회와 준비만 제공한다. 카드 확인값은 앱 전용 메타데이터로 전달한다. */
 export function registerCore(server: McpServer, core: Core, access: Access, challenge: string) {
+  const cards = core.intents.cardMode !== "off";
+  if (cards) registerCard(server, core.intents, access);
+  const previewHints = (scope: string) => {
+    const base = hints(scope);
+    return cards ? { ...base, _meta: { ...base._meta, ui: { resourceUri } } } : base;
+  };
   const zone = " Use the authorized timeZone " + core.timeZone + ".";
   async function run(timeZone: string, scopes: string[], action: () => Promise<CallToolResult>): Promise<CallToolResult> {
     if (!scopes.every(scope => access.scopes.includes(scope))) {
@@ -39,10 +46,15 @@ export function registerCore(server: McpServer, core: Core, access: Access, chal
     const { id, expiresAt, receipt } = preview;
     if (receipt) return result("이미 처리했어요. Already processed.", { id, expiresAt, receipt });
     const confirmUrl = core.origin + "/confirm/" + id;
-    return result("아직 저장되지 않았어요. Daylo에서 검토해 주세요. Review in Daylo before saving. " + confirmUrl,
+    const response = result("아직 저장되지 않았어요. Daylo에서 검토해 주세요. Review in Daylo before saving. " + confirmUrl,
       { id, expiresAt, confirmUrl, timeZone: draft.timeZone, hasNote: !!draft.note,
         tasks: preview.draft.tasks.map((task, i) => ({ ...task, page: 1,
           ...(access.scopes.includes("tasks:read") && { duplicate: preview.snapshot.duplicates[i] }) })) });
+    if (cards) {
+      const proof = await core.intents.startCard(access, id);
+      response._meta = { card: cardData(preview, proof, access, core.intents.cardMode === "dry-run") };
+    }
+    return response;
   }
 
   server.registerTool("list_tasks", {
@@ -53,12 +65,12 @@ export function registerCore(server: McpServer, core: Core, access: Access, chal
       await listTasks(core.db, access.accountId, input, core.cursorKey))));
   server.registerTool("prepare_tasks", {
     description: "Preview tasks for page 1 (up to 15 dates). Only include note if explicitly requested. Show the Daylo confirmation link. This does not save." + zone,
-    inputSchema: tasksInput, ...hints("tasks:create"),
+    inputSchema: tasksInput, ...previewHints("tasks:create"),
   }, input => run(input.timeZone, input.note ? ["tasks:create", "notes:write"] : ["tasks:create"],
     () => prepare(taskDraft(input), input.repeatOf)));
   server.registerTool("prepare_note", {
     description: "Prepare only the explicitly requested Thinking Space text. Show the Daylo confirmation link. This does not save." + zone,
-    inputSchema: noteInput, ...hints("notes:write"),
+    inputSchema: noteInput, ...previewHints("notes:write"),
   }, input => run(input.timeZone, ["notes:write"],
     () => prepare({ tasks: [], note: input.note, timeZone: input.timeZone }, input.repeatOf)));
 }

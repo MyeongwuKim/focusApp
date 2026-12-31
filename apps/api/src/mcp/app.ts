@@ -55,7 +55,7 @@ export async function createMcpApp(config: McpConfig) {
     });
     const core = config.coreEnabled ? {
       db, origin, timeZone: config.timeZone, cursorKey: derive("cursor"), active: issuer.canUseCore,
-      intents: await createIntents({ mongo, origin, clientId, secret: derive("intent"),
+      intents: await createIntents({ cardMode: config.cardMode, mongo, origin, clientId, secret: derive("intent"),
         active: issuer.canUseCore, fence: issuer.fence }),
     } : undefined;
     if (core) registerConfirmation(app, identity, core.intents, origin, derive("web-confirmation"));

@@ -19,6 +19,7 @@ const schema = z.object({
   MCP_SECRET: z.string().regex(/^[a-f0-9]{64}$/i),
   MCP_JWKS: z.string(),
   MCP_REVIEWER_ENABLED: z.enum(["0", "1"]).default("0"),
+  MCP_CARD_MODE: z.enum(["off", "dry-run", "local"]).default("off"),
   MCP_CORE_ENABLED: z.enum(["0", "1"]).default("0"),
   MCP_TIME_ZONE: zone.default("Asia/Seoul"),
   MCP_PROBE: z.enum(["0", "1"]).default("0"),
@@ -45,6 +46,7 @@ export function readMcpConfig(env: NodeJS.ProcessEnv) {
   }
   const data = schema.parse(env);
   const local = data.MCP_ENV === "local";
+  if (!local && data.MCP_CARD_MODE === "local") throw new Error("Card writes require isolated local Mongo");
   const uri = data.MCP_DATABASE_URL;
   if (local) {
     if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/daylo_test_[a-zA-Z0-9_-]+\?replicaSet=daylo-test-rs$/.test(uri)) {
@@ -65,6 +67,7 @@ export function readMcpConfig(env: NodeJS.ProcessEnv) {
     .parse(data.MCP_TEST_SUBJECTS?.split(",") ?? []));
   const uses = (prefix: string) => Object.keys(env).some(key => key.startsWith(prefix));
   return {
+    cardMode: data.MCP_CARD_MODE,
     coreEnabled: data.MCP_CORE_ENABLED === "1", timeZone: data.MCP_TIME_ZONE,
     local, uri, testSubjects, origin: data.MCP_ORIGIN, port: data.PORT,
     clientId: data.MCP_CLIENT_ID, clientSecret: data.MCP_CLIENT_SECRET,

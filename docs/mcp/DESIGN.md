@@ -12,6 +12,10 @@
 
 **P2 격리 구현** — 기본값은 꺼짐이다. `MCP_CORE_ENABLED=1`에서만 [세 도구](../../apps/api/src/mcp/core/tools.ts)와 [웹 확인](../../apps/api/src/mcp/core/web.ts)을 연다. 합성 심사 계정은 업무 데이터에 접근할 수 없다. `MCP_TIME_ZONE` 기본값은 Asia/Seoul이다. 동의한 시간대가 없거나 바뀐 연결에는 재동의가 필요하다. 준비 링크의 GET은 저장하지 않는다. 같은 계정의 웹 세션에서 선택 검토와 최종 등록을 각각 POST한다. 혼합 요청의 메모는 기본 미선택이며 쓰기 전용 연결에는 기존 제목과의 중복 여부를 반환하지 않는다.
 
+P2 최초 인증 응답은 `tasks:read tasks:create notes:write`를 함께 제안한다. 클라이언트의 기본 범위와 실제 동의 범위를 별도로 확인한다. 갱신으로 권한을 추가하지 않는다.
+
+`MCP_CARD_MODE` 기본값은 `off`다. `dry-run`은 웹과 같은 후보를 검토·취소하므로 웹 확인에 영향을 줄 수 있으나 카드에서 할 일과 메모를 쓰지 않는다. `local`은 격리된 로컬 테스트 DB에서만 저장한다. 카드 시안은 메모 단독 요청에도 daylo_review를 거쳐 daylo_confirm 또는 daylo_cancel을 사용한다. 웹과 카드의 확인값은 호환되지 않는다. 실제 호스트에서 D3 채택 기준을 검증하기 전까지 개발 서버에서는 off를 유지한다.
+
 ChatGPT → HTTPS Streamable HTTP → Fastify의 독립 MCP 모듈 → 인증된 사용자 명령 → MongoDB 트랜잭션. 모바일·웹의 기존 GraphQL 계약은 유지한다. MCP에서 GraphQL 임의 실행, 내부 앱 세션 발급, 직접 Prisma로 할 일 배열 덮어쓰기를 허용하지 않는다.
 
 - 공식 [MCP TypeScript SDK](https://modelcontextprotocol.io/docs/sdk) 1.32.3을 사용한다. [전송 규격](https://modelcontextprotocol.io/specification/latest/basic/transports)과 [ChatGPT 연결 가이드](https://developers.openai.com/plugins/deploy/connect-chatgpt)를 대조해 실제 호스트와 협상되는 프로토콜과 SDK 버전을 고정한다. SDK 사용은 자체 선택이다.

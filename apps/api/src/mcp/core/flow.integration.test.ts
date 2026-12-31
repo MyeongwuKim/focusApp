@@ -23,12 +23,12 @@ function field(html: string, name: string) {
 }
 
 // 합성 웹 세션에서 시작하고 동의, PKCE, 실제 MCP 전송 및 웹 확인 경로를 모두 통과한다.
-async function setup() {
+async function setup(cardMode: "off" | "dry-run" | "local" = "off") {
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" });
   const subs = [randomUUID(), randomUUID()];
   const config = readMcpConfig({
     MCP_ENV: "local", MCP_ORIGIN: origin, MCP_DATABASE_URL: uri?.replace(/daylo_test_[^?]+/, "daylo_test_" + randomUUID()),
-    MCP_CORE_ENABLED: "1", MCP_TIME_ZONE: timeZone,
+    MCP_CORE_ENABLED: "1", MCP_TIME_ZONE: timeZone, MCP_CARD_MODE: cardMode,
     MCP_TEST_SUBJECTS: subs.map(sub => "apple:" + createHash("sha256").update(sub).digest("hex")).join(","),
     MCP_CLIENT_ID: randomUUID(), MCP_CLIENT_SECRET: randomBytes(32).toString("hex"),
     MCP_SECRET: randomBytes(32).toString("hex"), MCP_REDIRECT_URI: "https://client.test/return",
@@ -109,7 +109,29 @@ async function setup() {
       expect(!!error || !!result?.isError, name).toBe(false);
       return result.structuredContent;
     }
-    return { rpc, call, revoke: () => post("/oauth/revoke", { token, token_type_hint: "access_token" }) };
+    async function card(name: string, args: object) {
+      const response = await rpc(name, args);
+      expect(response.statusCode).toBe(200);
+      const result = response.json().result;
+      const preview = result?._meta?.card;
+      expect(!!preview?.proof, name).toBe(true);
+      const visible = JSON.stringify([result.content, result.structuredContent]);
+      expect(visible.includes(preview.proof)).toBe(false);
+      if (preview.note) expect(visible.includes(JSON.stringify(preview.note.text).slice(1, -1))).toBe(false);
+      if (name.startsWith("prepare_")) {
+        expect(result.structuredContent.confirmUrl).toBe(origin + "/confirm/" + preview.id);
+        expect(preview.timeZone).toBe(timeZone);
+        expect(Date.parse(preview.expiresAt)).toBeGreaterThan(Date.now());
+        expect(preview.dryRun).toBe(cardMode === "dry-run");
+      }
+      return preview;
+    }
+    async function denied(name: string, args: object) {
+      const result = (await rpc(name, args)).json().result;
+      expect(result?.isError, name).toBe(true);
+      expect(!!result._meta?.card).toBe(false);
+    }
+    return { rpc, call, card, denied, revoke: () => post("/oauth/revoke", { token, token_type_hint: "access_token" }) };
   }
   function web(url: string, data?: Record<string, string> | URLSearchParams, cookie = owner.cookie, site = origin) {
     return app.inject({ method: data ? "POST" : "GET", url, headers: { host, cookie,
@@ -376,6 +398,118 @@ describe.skipIf(!isolated)("OAuth → MCP → Daylo 웹 확정", { timeout: 20_0
       expect((await third()).statusCode).toBe(429);
       expect((await call("list_tasks", range)).tasks).toMatchObject([{ title: "먼저 확정" }]);
       expect(await qa.notes()).toHaveLength(0);
+    } finally { await qa.close(); }
+  });
+});
+
+describe.skipIf(!isolated)("OAuth → MCP → Daylo 카드", { timeout: 20_000 }, () => {
+  const tasks = [{ date, title: "산책하기", time: "08:15" }, { date, title: "책 읽기" }];
+  const note = { date, text: "별도 메모 원문" };
+
+  it("메모 쓰기 권한만으로 메모를 한 번 저장하고 재호출 시 원문과 확인값을 재전송하지 않는다", async () => {
+    const qa = await setup("local");
+    try {
+      const { card, rpc, call } = await qa.authorize("notes:write");
+      const input = { timeZone, note };
+      const { id, proof } = await card("prepare_note", input);
+      const review = await card("daylo_review", { id, proof, ids: [], includeNote: true });
+      expect(await call("daylo_confirm", { id, proof: review.proof })).toEqual({
+        saved: true, dryRun: false, taskCount: 0, noteSaved: true,
+      });
+      const retry = await rpc("prepare_note", input);
+      expect(!!retry.json().result.structuredContent.receipt).toBe(true);
+      for (const secret of [note.text, proof, review.proof]) expect(retry.body.includes(secret)).toBe(false);
+      expect((await qa.notes()).map(row => row.sourceText)).toEqual([note.text]);
+    } finally { await qa.close(); }
+  });
+
+  it.each(["local", "dry-run"] as const)("%s에서 선택한 항목만 검토하고 중복 확정해도 한 번만 처리한다", async mode => {
+    const qa = await setup(mode);
+    try {
+      const { card, call } = await qa.authorize();
+      const draft = await card("prepare_tasks", { timeZone, tasks, note });
+      expect(draft.tasks).toMatchObject(tasks);
+      expect(draft.note).toEqual(note);
+      const reviewed = await card("daylo_review", {
+        id: draft.id, proof: draft.proof, ids: [draft.tasks[0].id], includeNote: true,
+      });
+      expect(reviewed.tasks).toEqual([draft.tasks[0]]);
+      expect(reviewed.note).toEqual(note);
+      expect(reviewed.id).toBe(draft.id);
+      expect(reviewed.proof !== draft.proof).toBe(true);
+      expect((await call("list_tasks", range)).tasks).toEqual([]);
+      expect(await qa.notes()).toHaveLength(0);
+      const confirm = () => call("daylo_confirm", { id: reviewed.id, proof: reviewed.proof });
+      const results = await Promise.all([confirm(), confirm()]);
+      const retry = await confirm();
+      const saved = mode === "local";
+      expect(retry).toEqual({ saved, dryRun: !saved, taskCount: saved ? 1 : 0, noteSaved: saved });
+      expect(results).toEqual([retry, retry]);
+      expect((await call("list_tasks", range)).tasks).toEqual(saved ? [
+        { title: tasks[0].title, date, scheduledAt: "2027-01-02T23:15:00.000Z", page: 1, done: false },
+      ] : []);
+      expect((await qa.notes()).map(row => row.sourceText)).toEqual(saved ? [note.text] : []);
+      if (saved) {
+        const writeOnly = await qa.authorize("tasks:create");
+        const next = await writeOnly.card("prepare_tasks", { timeZone, tasks: [tasks[0]] });
+        expect(next.tasks[0]).not.toHaveProperty("duplicate");
+        await writeOnly.denied("prepare_note", { timeZone, note });
+      }
+    } finally { await qa.close(); }
+  });
+
+  it("카드 전용 도구는 모델에 숨기고 검토 전 확정, 다른 연결·계정, 취소 후 확정을 거절한다", async () => {
+    const qa = await setup("local");
+    try {
+      const owner = await qa.authorize();
+      const tools = (await owner.rpc()).json().result.tools;
+      for (const name of ["daylo_review", "daylo_confirm", "daylo_cancel"]) {
+        expect(tools.find((tool: { name: string }) => tool.name === name)?._meta?.ui.visibility).toEqual(["app"]);
+      }
+      const anotherGrant = await qa.authorize();
+      const otherAccount = await qa.authorize(undefined, qa.other);
+      const { id, proof } = await owner.card("prepare_note", { timeZone, note });
+      const select = { id, proof, ids: [], includeNote: true };
+      await owner.denied("daylo_confirm", { id, proof });
+      await anotherGrant.denied("daylo_review", select);
+      await otherAccount.denied("daylo_review", select);
+      const review = await owner.card("daylo_review", select);
+      expect(review.tasks).toEqual([]);
+      expect(review.note).toEqual(note);
+      const final = { id, proof: review.proof };
+      await owner.denied("daylo_review", select);
+      await owner.denied("daylo_confirm", { id, proof });
+      await anotherGrant.denied("daylo_confirm", final);
+      await otherAccount.denied("daylo_cancel", final);
+      await owner.call("daylo_cancel", final);
+      await owner.denied("daylo_confirm", final);
+      expect((await qa.web("/confirm/" + id)).statusCode).toBe(403);
+      expect(await qa.notes()).toHaveLength(0);
+    } finally { await qa.close(); }
+  });
+
+  it.each(["local", "dry-run"] as const)("%s에서 웹으로 선택을 바꾸면 이전 카드 확정은 무효이고 웹 선택만 저장된다", async mode => {
+    const qa = await setup(mode);
+    try {
+      const { card, denied, call } = await qa.authorize();
+      const { id, proof, tasks: items } = await card("prepare_tasks", { timeZone, tasks, note });
+      await denied("daylo_review", { id, proof, ids: [], includeNote: true });
+      await denied("daylo_review", { id, proof, ids: [randomUUID()], includeNote: false });
+      const review = await card("daylo_review", { id, proof, ids: [items[1].id], includeNote: false });
+      expect(review.note).toBeUndefined();
+      expect(review.tasks).toEqual([items[1]]);
+      const url = "/confirm/" + id;
+      const page = await qa.web(url);
+      const web = await qa.web(url, {
+        action: "review", csrf: field(page.body, "csrf"), ids: field(page.body, "ids"), includeNote: "yes",
+      });
+      expect(web.statusCode).toBe(200);
+      await denied("daylo_confirm", { id, proof: review.proof });
+      expect(await qa.notes()).toHaveLength(0);
+      const final = { action: "confirm", csrf: field(web.body, "csrf"), proof: field(web.body, "proof") };
+      expect((await qa.web(url, final)).statusCode).toBe(200);
+      expect((await call("list_tasks", range)).tasks).toMatchObject([{ title: tasks[0].title }]);
+      expect((await qa.notes()).map(row => row.sourceText)).toEqual([note.text]);
     } finally { await qa.close(); }
   });
 });

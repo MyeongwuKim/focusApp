@@ -4,7 +4,9 @@ import type { Access, Draft } from "./contracts.js";
 import { appendTasks, snapshotTasks, type Snapshot } from "./tasks.js";
 import { saveNote } from "./notes.js";
 
+type CardRequest = { access: Access; proof: string };
 type Options = {
+  cardMode?: "off" | "dry-run" | "local";
   mongo: MongoClient;
   secret: Buffer;
   origin: string;
@@ -52,7 +54,7 @@ function requireScopes(access: Access, draft: Draft) {
  * _id는 동일한 준비 요청을 직렬화하는 키다. 웹에는 버전마다 바뀌는 id만 노출한다.
  * 확정 시 같은 문서 안에서 암호화한 초안을 영수증으로 대체해 별도 소비 기록과의 불일치를 막는다.
  */
-export async function createIntents({ mongo, secret, origin, clientId, active, fence }: Options) {
+export async function createIntents({ cardMode = "off", mongo, secret, origin, clientId, active, fence }: Options) {
   const db = mongo.db();
   const records = db.collection<Row>("McpIntent");
   await records.createIndex({ id: 1 }, { unique: true });
@@ -135,32 +137,58 @@ export async function createIntents({ mongo, secret, origin, clientId, active, f
     throw invalid();
   }
 
+  // 최초 확인값은 암호화한 문서 버전에 묶인다. 웹 또는 카드 검토로 문서가 바뀌면 무효다.
+  const initial = (row: Row) => Buffer.from(digest("card-preview", cardMode, row.id, row.sealed), "hex").toString("base64url");
+  function checkCard(access: Access, data: Payload) {
+    if (cardMode === "off" || access.accountId !== data.access.accountId ||
+        access.grantId !== data.access.grantId) throw invalid();
+    if ("candidate" in data) requireScopes(access, data.candidate.draft);
+    else if ((data.receipt.taskIds.length && !access.scopes.includes("tasks:create")) ||
+             (data.receipt.noteId && !access.scopes.includes("notes:write"))) throw invalid();
+  }
+  async function startCard(access: Access, id: string) {
+    const { row, data } = await read(access.accountId, id);
+    checkCard(access, data);
+    if (!("candidate" in data)) throw invalid();
+    return initial(row);
+  }
+
   // 검토 화면이 바뀔 때마다 이전 난수를 폐기한다. 최종 POST에서는 선택값을 다시 받지 않는다.
-  async function review(accountId: string, id: string, ids: string[], includeNote: boolean): Promise<Review> {
+  async function review(accountId: string, id: string, ids: string[], includeNote: boolean, card?: CardRequest): Promise<Review> {
     const { row, data } = await read(accountId, id);
     if (!("candidate" in data) || !Array.isArray(ids) || typeof includeNote !== "boolean") throw invalid();
+    if (card) {
+      checkCard(card.access, data);
+      if (initial(row) !== card.proof) throw invalid();
+    }
     const candidate = data.candidate;
     const selected = candidate.ids.filter(item => ids.includes(item));
     if (selected.length !== ids.length || (candidate.ids.length > 0 && !selected.length) ||
         (includeNote && !candidate.draft.note) || (!selected.length && !includeNote)) throw invalid();
     const proof = randomBytes(32).toString("base64url");
-    const decision = { selected, includeNote, digest: digest("web", id, proof) };
+    const decision = { selected, includeNote, digest: digest(card ? "card-" + cardMode : "web", id, proof) };
     const result = await records.replaceOne({ id, sealed: row.sealed, expiresAt: { $gt: new Date() } },
       seal(row, { ...data, decision }));
     if (!result.matchedCount) throw invalid();
     return { id, expiresAt: row.expiresAt.toISOString(), ...candidate, selected, includeNote, proof };
   }
 
-  async function cancel(accountId: string, id: string) {
+  async function cancel(accountId: string, id: string, card?: CardRequest) {
     const { row, data } = await read(accountId, id);
+    if (card) {
+      checkCard(card.access, data);
+      if (!("candidate" in data) || (initial(row) !== card.proof &&
+          data.decision?.digest !== digest("card-" + cardMode, id, card.proof))) throw invalid();
+    }
     if (!("candidate" in data) || !(await records.deleteOne({ id, sealed: row.sealed })).deletedCount) throw invalid();
   }
 
-  async function confirm(accountId: string, id: string, proof: string): Promise<Receipt> {
+  async function confirm(accountId: string, id: string, proof: string, cardAccess?: Access): Promise<Receipt> {
     if (typeof proof !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(proof)) throw invalid();
-    const expected = digest("web", id, proof);
+    const expected = digest(cardAccess ? "card-" + cardMode : "web", id, proof);
     return mongo.withSession(session => session.withTransaction(async () => {
       const { row, data } = await read(accountId, id, session);
+      if (cardAccess) checkCard(cardAccess, data);
       const stored = "receipt" in data ? data.digest : data.decision?.digest;
       if (!stored || !timingSafeEqual(Buffer.from(stored), Buffer.from(expected))) throw invalid();
       if ("receipt" in data) return data.receipt;
@@ -169,6 +197,8 @@ export async function createIntents({ mongo, secret, origin, clientId, active, f
       const { draft, ids, snapshot } = data.candidate;
       const { selected, includeNote } = data.decision;
       requireScopes(data.access, draft);
+      // 무저장 검증은 선택 검증까지만 반복 가능하며 웹 확인 링크를 유지한다.
+      if (cardAccess && cardMode === "dry-run") return { taskIds: [] };
       await fence(session, data.access);
       const tasks = draft.tasks.filter((_, i) => selected.includes(ids[i]));
       const taskIds = tasks.length ? await appendTasks(db, session, accountId, tasks, snapshot) : [];
@@ -185,5 +215,5 @@ export async function createIntents({ mongo, secret, origin, clientId, active, f
     }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, timeoutMS: 10_000 }));
   }
 
-  return { prepare, load, review, cancel, confirm };
+  return { prepare, load, review, cancel, confirm, startCard, cardMode };
 }

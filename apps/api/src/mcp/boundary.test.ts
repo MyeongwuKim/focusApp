@@ -20,6 +20,7 @@ const env = {
 describe("MCP 실행 경계", () => {
   it("공유 앱 자격이나 운영 환경이 주입되면 DB를 열기 전에 거부한다", () => {
     expect(readMcpConfig(env).coreEnabled).toBe(false);
+    expect(readMcpConfig(env).cardMode).toBe("off");
     expect(readMcpConfig(env).probe).toBe(false);
     expect(readMcpConfig(env).reviewerEnabled).toBe(false);
     for (const overrides of [
@@ -36,6 +37,9 @@ describe("MCP 실행 경계", () => {
       ...env, MCP_ENV: "development", MCP_DEV_DB_HOST: "mongo.example.test",
       MCP_DEV_DB_NAME: "daylo_dev", MCP_DATABASE_URL: "mongodb+srv://mongo.example.test/daylo_dev",
     };
+    expect(() => readMcpConfig({ ...dev, MCP_CARD_MODE: "local" })).toThrow();
+    expect(() => readMcpConfig({ ...dev, MCP_CARD_MODE: "on" })).toThrow();
+    expect(readMcpConfig({ ...dev, MCP_CARD_MODE: "dry-run" }).cardMode).toBe("dry-run");
     expect(readMcpConfig(dev).local).toBe(false);
     for (const uri of ["mongodb+srv://other.example.test/daylo_dev",
       "mongodb+srv://mongo.example.test/prod", dev.MCP_DATABASE_URL + "?tls=false",
