@@ -46,6 +46,10 @@ export function registerConfirmation(app: FastifyInstance, identity: Awaited<Ret
     try {
       const id = z.uuid().parse((req.params as { id: string }).id);
       const path = "/confirm/" + id;
+      // ChatGPT가 링크에 덧붙인 출처만 제거한다. 인증과 폼 제출에는 원래 경로만 사용한다.
+      if (req.method === "GET" && req.url === path + "?utm_source=chatgpt.com") {
+        return reply.redirect(path, 303);
+      }
       if (req.url !== path) throw new Error();
       const session = await identity.current(req);
       if (!session) {

@@ -141,6 +141,31 @@ async function setup() {
 }
 
 describe.skipIf(!isolated)("OAuth → MCP → Daylo 웹 확정", { timeout: 20_000 }, () => {
+  it("ChatGPT 출처가 붙은 GET만 원래 확인 링크로 돌려보내고 인증과 POST 검증을 유지한다", async () => {
+    const qa = await setup();
+    try {
+      const { call } = await qa.authorize("tasks:create");
+      const { id } = await call("prepare_tasks", { timeZone, tasks: [{ date, title: "산책" }] });
+      const url = "/confirm/" + id;
+      const tagged = url + "?utm_source=chatgpt.com";
+      const redirect = await qa.web(tagged);
+      expect(redirect.statusCode).toBe(303);
+      expect(redirect.headers.location).toBe(url);
+      expect(redirect.headers["cache-control"]).toBe("no-store");
+      expect(redirect.body).not.toContain("산책");
+      expect((await qa.web(url, undefined, "")).headers.location).toBe("/account/login");
+      expect((await qa.web(url, undefined, qa.other.cookie)).statusCode).toBe(403);
+      const page = await qa.web(url);
+      expect(page.body).toContain("산책");
+      const cancel = { csrf: field(page.body, "csrf"), action: "cancel" };
+      expect((await qa.web(tagged, cancel)).statusCode).toBe(403);
+      for (const suffix of ["&confirmed=true", "&utm_source=chatgpt.com", ".example.org", "&next=https://example.org"]) {
+        expect((await qa.web(tagged + suffix)).statusCode).toBe(403);
+      }
+      expect((await qa.web(url, cancel)).statusCode).toBe(200);
+    } finally { await qa.close(); }
+  });
+
   it("선택한 할 일만 한 번 저장하고 다른 계정의 조회 결과에는 포함하지 않는다", async () => {
     const qa = await setup();
     try {
