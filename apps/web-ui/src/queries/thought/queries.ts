@@ -16,6 +16,7 @@ export function useThoughtArchive(dateKey?: string, pendingOnly = false) {
   return useInfiniteQuery({
     queryKey: ["daylo-thought", scope, "archive", dateKey, pendingOnly],
     enabled: !!scope,
+    staleTime: 0,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => fetchThoughtArchive(pageParam, signal, dateKey, pendingOnly),
     getNextPageParam: (page) => page.nextCursor ?? undefined,

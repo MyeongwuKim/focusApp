@@ -30,20 +30,14 @@ import {
   prepareDayloHaptics,
   getNativeExpoPushToken,
   markFlowLiveActivityReady,
-  supportsHomeWidget,
   syncNativeAuthState,
   syncNativeTodoView,
   syncNativeWeatherSettings,
 } from "./utils/nativeBridge";
 import { registerPushDeviceToken } from "./api/pushDeviceTokenApi";
 import { fetchNotificationSettings, updateNotificationSettings } from "./api/notificationSettingsApi";
-import { queryClient } from "./queryClient";
-import {
-  dailyLogByDateQueryKey,
-  dailyLogsByMonthQueryKey,
-  statsDailyDetailQueryKey,
-  type DailyLogDetailPayload,
-} from "./queries";
+import type { DailyLogDetailPayload } from "./queries";
+import { useRecordRefresh } from "./hooks/useRecordRefresh";
 import { getApiOrigin } from "./api/graphqlEndpoint";
 import { useOverlayRouteNavigation } from "./hooks/useOverlayRouteNavigation";
 import { useAuthSessionGuard } from "./hooks/useAuthSessionGuard";
@@ -178,6 +172,7 @@ function App() {
   });
   useFlowLiveActivity(isSessionVerified);
   const refreshWidget = useHomeWidget(isSessionVerified);
+  useRecordRefresh(isSessionVerified, refreshWidget);
   const syncedNotificationAuthTokenRef = useRef<string | null>(null);
   const weatherMood = useWeatherStore((state) => state.weatherMood);
   const weatherParticleClarity = useWeatherStore((state) => state.weatherParticleClarity);
@@ -237,65 +232,6 @@ function App() {
       routePath: context.routePath,
     });
   }, [activeRoute, locationPathname, locationSearch, selectedDateKey]);
-
-  useEffect(() => {
-    const handleNativeAppStateChanged = (event: Event) => {
-      const customEvent = event as CustomEvent<{
-        type?: string;
-        payload?: unknown;
-      }>;
-      const detail = customEvent.detail;
-      if (detail?.type !== "RN_APP_STATE_CHANGED") {
-        return;
-      }
-
-      const payload = readUnknownRecord(detail.payload);
-      if (payload?.isActive !== true) {
-        return;
-      }
-
-      void refreshExecutionOnReturn();
-      const context = resolveTodayTodoViewContext({
-        pathname: locationPathname,
-        search: locationSearch,
-        activeRoute,
-        selectedDateKey,
-      });
-      // 다른 날짜나 설정에서 돌아와도 홈 위젯은 오늘 일지로 갱신한다.
-      if (supportsHomeWidget()) {
-        refreshWidget();
-        const today = formatDateKey(new Date());
-        if (context.dateKey !== today) {
-          void queryClient.invalidateQueries({ queryKey: dailyLogByDateQueryKey(today), exact: true });
-        }
-      }
-      if (!context.dateKey) {
-        return;
-      }
-
-      void queryClient.invalidateQueries({
-        queryKey: dailyLogByDateQueryKey(context.dateKey),
-        exact: true,
-        refetchType: "active",
-      });
-      void queryClient.invalidateQueries({
-        queryKey: statsDailyDetailQueryKey(context.dateKey),
-        exact: true,
-        refetchType: "active",
-      });
-      void queryClient.invalidateQueries({
-        queryKey: dailyLogsByMonthQueryKey(context.dateKey.slice(0, 7)),
-        exact: false,
-        refetchType: "active",
-      });
-    };
-
-    window.addEventListener("focus-hybrid-native-bridge", handleNativeAppStateChanged as EventListener);
-
-    return () => {
-      window.removeEventListener("focus-hybrid-native-bridge", handleNativeAppStateChanged as EventListener);
-    };
-  }, [activeRoute, locationPathname, locationSearch, selectedDateKey, refreshWidget]);
 
   useEffect(() => {
     syncNativeWeatherSettings({

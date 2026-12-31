@@ -3,6 +3,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import formBody from "@fastify/formbody";
 import { MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { deleteWebAccount, ownerTag } from "./account-data.js";
+import { oauthStorage } from "./storage.js";
 import { createIssuer } from "./index.js";
 
 const uri = process.env.DAYLO_TEST_MONGO_URL;
@@ -123,7 +125,7 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
     expect((await refresh(other.refresh_token)).statusCode).toBe(200);
   });
 
-  it("고정 issuer와 S256만 게시하고 잘못된 resource, redirect, PKCE, scope를 거절한다", async () => {
+  it("고정 issuer와 S256만 게시하고 잘못된 client, resource, redirect, PKCE, scope를 거절한다", async () => {
     const metadata = await apps[0].inject({ url: "/.well-known/oauth-authorization-server",
       headers: { host, "x-forwarded-host": "wrong.example.test" } });
     expect(metadata.json()).toMatchObject({
@@ -132,7 +134,7 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
       scopes_supported: ["tasks:read", "tasks:create", "notes:write"],
     });
     const invalid: Record<string, string>[] = [{ resource: "https://wrong.test" }, { code_challenge_method: "plain" },
-      { scope: "unknown" }, { redirect_uri: redirectUri + "/other" }];
+      { client_id: "unregistered-client" }, { scope: "unknown" }, { redirect_uri: redirectUri + "/other" }];
     for (const overrides of invalid) {
       const result = await apps[0].inject({ url: request(overrides).url, headers: { host } });
       expect(result.cookies.some(c => c.name === "_interaction")).toBe(false);
@@ -212,6 +214,65 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
       vi.setSystemTime(now + 31 * 86400_000);
       expect((await refresh(refresh_token)).statusCode).toBe(400);
     } finally { vi.useRealTimers(); }
+  });
+
+  it("30일 이내에 계속 갱신해도 동의 후 90일이 되면 해당 연결로 접근할 수 없다", async () => {
+    let tokens = (await exchange(await codeExchange())).json();
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const days of [29, 58, 87, 89]) {
+        vi.setSystemTime(now + days * 86400_000);
+        const renewed = await refresh(tokens.refresh_token);
+        expect(renewed.statusCode).toBe(200);
+        tokens = renewed.json();
+      }
+      vi.setSystemTime(now + 90 * 86400_000 - 60000);
+      tokens = (await refresh(tokens.refresh_token)).json();
+      expect(await issuer.verify(tokens.access_token)).toBeTruthy();
+      vi.setSystemTime(now + 90 * 86400_000 + 1000);
+      expect(await issuer.verify(tokens.access_token)).toBeNull();
+      expect((await refresh(tokens.refresh_token)).statusCode).toBe(400);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("연결 목록에는 권한과 기한만 표시하고 본인 연결만 선택적으로 해제한다", async () => {
+    const first = (await exchange(await codeExchange("tasks:create"))).json();
+    const second = (await exchange(await codeExchange())).json();
+    const access = (await issuer.verify(first.access_token))!;
+    const id = issuer.family(access.grantId);
+    const list = await issuer.connections(accountId);
+    expect(list.find(item => item.id === id)).toEqual({
+      id, scopes: ["tasks:create"], createdAt: expect.any(String), expiresAt: expect.any(String),
+    });
+    await issuer.disconnect("demo:" + randomUUID(), id);
+    expect(await issuer.verify(first.access_token)).toEqual(access);
+    await issuer.disconnect(accountId, id);
+    expect(await issuer.verify(first.access_token)).toBeNull();
+    expect((await refresh(first.refresh_token)).statusCode).toBe(400);
+    expect(await issuer.verify(second.access_token)).toBeTruthy();
+  });
+
+  it("이전 연결의 색인을 복구하고 탈퇴·연결 해제 후 늦게 도착하는 자격 발급을 거부한다", async () => {
+    const user = await db.collection("User").insertOne({ email: randomUUID() + "@example.test" });
+    const accountId = user.insertedId.toHexString();
+    const tag = ownerTag(accountId);
+    const grantId = randomUUID();
+    const storage = await oauthStorage(db, secret, origin);
+    const family = storage.family(grantId);
+    const grants = db.collection<{ _id: string; ownerTag?: string }>("McpAuthorization");
+    await storage.adapter("Grant").upsert(grantId, { accountId, iat: Math.floor(Date.now() / 1000) }, 3600);
+    await grants.updateOne({ _id: family }, { $unset: { ownerTag: "", createdAt: "", scopes: "" } });
+    await oauthStorage(db, secret, origin);
+    expect(await grants.countDocuments({ _id: family, ownerTag: tag })).toBe(1);
+    const issue = () => storage.adapter("RefreshToken").upsert(randomUUID(), { accountId, grantId }, 3600);
+    const [, revoke] = await Promise.allSettled([issue(), storage.disconnect(accountId, family)]);
+    expect(revoke.status).toBe("fulfilled");
+    await expect(issue()).rejects.toThrow();
+    expect(await grants.countDocuments({ ownerTag: tag })).toBe(0);
+    await mongo.withSession(session => session.withTransaction(() => deleteWebAccount(db, session, accountId)));
+    await expect(storage.adapter("Grant").upsert(randomUUID(), { accountId }, 3600)).rejects.toThrow();
+    expect(await grants.countDocuments({ ownerTag: tag })).toBe(0);
   });
 
   it("병렬 refresh에서 두 번째 소비가 감지되면 승자 토큰도 거절한다", async () => {

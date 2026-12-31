@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { McpConnections } from "./McpConnections";
 import { FiChevronRight } from "react-icons/fi";
 import { captureAuthSession, isCurrentAuthSession } from "../../../api/authSession";
 import { deleteAccount, logout } from "../../../api/authApi";
@@ -67,6 +68,7 @@ export function SettingsAccountView() {
           }
         }}>{isLoggingOut ? "로그아웃 중…" : "로그아웃"}<FiChevronRight /></button>
       </section>
+      <McpConnections disabled={isDeleting || isLoggingOut} />
       <section className="pref-group">
         <button type="button" className="pref-row pref-danger" disabled={isDeleting || isLoggingOut} onClick={handleDeleteAccount}>
           {isDeleting ? "계정 및 데이터 삭제 중…" : "계정 및 데이터 삭제"}

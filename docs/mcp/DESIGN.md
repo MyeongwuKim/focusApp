@@ -14,6 +14,15 @@
 
 P2 최초 인증 응답은 `tasks:read tasks:create notes:write`를 함께 제안한다. 클라이언트의 기본 범위와 실제 동의 범위를 별도로 확인한다. 갱신으로 권한을 추가하지 않는다.
 
+**P3 격리 검증**
+
+- 앱 세션은 `GET /auth/mcp/connections`와 `POST /auth/mcp/disconnect`에서만 연결을 관리한다. MCP 웹 세션은 `/account`에서 동일한 목록과 연결별 해제를 제공한다. 계정은 검증된 세션에서 가져온다. 해제한 연결의 토큰과 미리보기를 폐기하고 이미 저장한 기록은 보존한다.
+- MCP 서버를 먼저 갱신한다. 이전 버전 트래픽·진행 중인 쓰기가 종료되고 유효한 McpAuthorization 소유 문서와 McpIntent의 ownerTag 및 연결별 family 색인이 보완됐는지 확인한 뒤 앱 API와 웹 번들을 순서대로 반영한다. 이전 리비전과 혼용하면 앱에서 기존 연결의 즉시 정리를 보장할 수 없다. 삭제 보호용 McpDeletionGuard의 TTL 인덱스 생성 권한도 먼저 확인한다.
+- 웹 탈퇴는 `MCP_WEB_DELETE_ENABLED=0`이 기본이다. 가입과 동시 활성화하지 않는다. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)에 따라 새 인증을 요청하고 서명된 auth_time을 확인한다. 값이 없거나 탈퇴 요청보다 이르면 중단한다. 동일 계정과 세션으로 별도 최종 확인을 해야 한다. 실제 Apple·Google 지원 여부를 검증한 뒤에만 활성화를 검토한다.
+- Apple 철회용 자격은 웹 재인증 시에만 최대 5분간 암호화해 두고 최종 확인에서 소비한다. 로컬 삭제 후 외부 철회를 요청하고 일시적 실패 시 한 번 더 시도한다. 실패하면 직접 해제 안내를 제공한다. 앱 탈퇴에는 이 웹 재인증 흐름을 적용하지 않았다.
+- MongoDB에서 클라이언트·사용자, 클라이언트·연결별 분 단위 카운터를 함께 적용한다. 조회 60회, 두 준비 도구 합산 15회다. 로그인 시작·최초 인증 요청·인증 실패는 각각 직접 연결 IP당 분당 300회다. 전달 헤더는 신뢰하지 않는다. Cloud Run 프록시에서 여러 사용자가 같은 한도를 공유하는지 공개 전에 검증한다.
+- [Cloud Run 요청 시간 제한](https://docs.cloud.google.com/run/docs/configuring/request-timeout) 이후에도 처리가 계속될 수 있다. 웹 응답 연결 종료가 커밋 전에 감지되면 롤백한다. 결과가 불확실할 때는 같은 확인 링크에서 영수증부터 조회한다.
+
 `MCP_CARD_MODE` 기본값은 `off`다. `dry-run`은 웹과 같은 후보를 검토·취소하므로 웹 확인에 영향을 줄 수 있으나 카드에서 할 일과 메모를 쓰지 않는다. `local`은 격리된 로컬 테스트 DB에서만 저장한다. 카드 시안은 메모 단독 요청에도 daylo_review를 거쳐 daylo_confirm 또는 daylo_cancel을 사용한다. 웹과 카드의 확인값은 호환되지 않는다. 실제 호스트에서 D3 채택 기준을 검증하기 전까지 개발 서버에서는 off를 유지한다.
 
 ChatGPT → HTTPS Streamable HTTP → Fastify의 독립 MCP 모듈 → 인증된 사용자 명령 → MongoDB 트랜잭션. 모바일·웹의 기존 GraphQL 계약은 유지한다. MCP에서 GraphQL 임의 실행, 내부 앱 세션 발급, 직접 Prisma로 할 일 배열 덮어쓰기를 허용하지 않는다.

@@ -7,6 +7,7 @@ import { registerIdentity } from "./identity/index.js";
 import { createIssuer } from "./issuer/index.js";
 import { createIntents } from "./core/intents.js";
 import { registerConfirmation } from "./core/web.js";
+import { createLimits } from "./limits.js";
 import { registerResource } from "./resource.js";
 
 /** 기존 API 플러그인·GraphQL·배치·로거를 로드하지 않는 개발용 서버다. */
@@ -30,22 +31,30 @@ export async function createMcpApp(config: McpConfig) {
     reply.code(status >= 400 && status < 500 ? status : 500).send({ error: "request_failed" });
   });
   app.setNotFoundHandler((_req, reply) => reply.code(404).send());
-  app.addHook("onRequest", async (req, reply) => {
-    // provider는 raw 응답을 사용하므로 Fastify의 onSend 이전에 보호 헤더를 지정한다.
-    reply.raw.setHeader("Cache-Control", "no-store");
-    reply.raw.setHeader("Referrer-Policy", "no-referrer");
-    reply.raw.setHeader("X-Content-Type-Options", "nosniff");
-    reply.raw.setHeader("X-Frame-Options", "DENY");
-    if (!config.local && req.headers["x-forwarded-proto"] !== "https") return reply.code(403).send();
-    if (req.headers.host !== host || !req.url.startsWith("/") || req.url.startsWith("//")) {
-      return reply.code(400).send();
-    }
-  });
   try {
+    const limits = await createLimits(db, derive("limits"), clientId);
+    app.addHook("onRequest", async (req, reply) => {
+      // provider는 raw 응답을 사용하므로 Fastify의 onSend 이전에 보호 헤더를 지정한다.
+      reply.raw.setHeader("Cache-Control", "no-store");
+      reply.raw.setHeader("Referrer-Policy", "no-referrer");
+      reply.raw.setHeader("X-Content-Type-Options", "nosniff");
+      reply.raw.setHeader("X-Frame-Options", "DENY");
+      if (!config.local && req.headers["x-forwarded-proto"] !== "https") return reply.code(403).send();
+      if (req.headers.host !== host || !req.url.startsWith("/") || req.url.startsWith("//")) {
+        return reply.code(400).send();
+      }
+      // 신뢰 경계를 확인하지 않은 X-Forwarded-For 값은 한도 키로 사용하지 않는다.
+      // 공유 프록시 한도가 갱신·철회·웹 확인을 차단하지 않도록 로그인 시작 경로만 묶는다.
+      if (req.method !== "POST" || !["/account/start", "/account/reviewer"].includes(req.routeOptions.url ?? "")) return;
+      const wait = await limits.ingress(req.ip, "login");
+      if (wait) return reply.code(429).header("Retry-After", wait).send({ error: "rate_limited" });
+    });
     await app.register(formbody);
     const identity = await registerIdentity(app, {
       db, origin, google, apple, termsUrl, privacyUrl, testSubjects: config.testSubjects, secret: derive("identity"),
-      reviewerEnabled: config.reviewerEnabled,
+      reviewerEnabled: config.reviewerEnabled, deleteEnabled: config.deleteEnabled,
+      connections: accountId => issuer.connections(accountId),
+      disconnect: (accountId, id) => issuer.disconnect(accountId, id),
       revoke: accountId => issuer.revoke(accountId),
     });
     const issuer: Awaited<ReturnType<typeof createIssuer>> = await createIssuer(app, {
@@ -56,11 +65,11 @@ export async function createMcpApp(config: McpConfig) {
     const core = config.coreEnabled ? {
       db, origin, timeZone: config.timeZone, cursorKey: derive("cursor"), active: issuer.canUseCore,
       intents: await createIntents({ cardMode: config.cardMode, mongo, origin, clientId, secret: derive("intent"),
-        active: issuer.canUseCore, fence: issuer.fence }),
+        active: issuer.canUseCore, fence: issuer.fence, family: issuer.family }),
     } : undefined;
     if (core) registerConfirmation(app, identity, core.intents, origin, derive("web-confirmation"));
     registerResource(app, {
-      core,
+      core, limits,
       origin, secret: derive("probe"), verify: issuer.verify, probe: config.probe,
     });
     await app.ready();

@@ -1,3 +1,4 @@
+import type { Limits } from "./limits.js";
 import type { FastifyInstance } from "fastify";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -11,6 +12,7 @@ type ResourceOptions = {
   secret: Buffer;
   probe: boolean;
   core?: Core;
+  limits?: Limits;
   verify(token: string): Promise<Access | null>;
 };
 
@@ -38,8 +40,16 @@ export function registerResource(app: FastifyInstance, options: ResourceOptions)
     const token = /^Bearer ([a-zA-Z0-9._~+/-]+=*)$/i.exec(authorization ?? "")?.[1];
     const access = token ? await options.verify(token) : null;
     if (!access) {
+      const wait = await options.limits?.ingress(req.ip, authorization ? "invalid" : "challenge");
+      if (wait) return reply.code(429).header("Retry-After", wait).send({ error: "rate_limited" });
       const header = authorization ? challenge + ', error="invalid_token"' : initialChallenge;
       return reply.code(401).header("www-authenticate", header).send();
+    }
+    const body = req.body as { method?: unknown; params?: { name?: unknown } } | null;
+    if (Array.isArray(body)) return reply.code(400).send({ error: "invalid_request" });
+    if (body?.method === "tools/call" && options.limits) {
+      const wait = await options.limits.tool(access, body.params?.name);
+      if (wait) return reply.code(429).header("Retry-After", wait).send({ error: "rate_limited" });
     }
     const core = access.accountId.startsWith("demo:") ? undefined : options.core;
     if (core && !await core.active(access)) {

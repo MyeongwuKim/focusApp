@@ -159,7 +159,7 @@ async function setup(cardMode: "off" | "dry-run" | "local" = "off") {
   const exhaustQuota = () => db.collection("ThoughtQuota").insertOne({
     userId: owner.accountId, recordWindowStartedAt: new Date(), recordWindowCount: 10,
   });
-  return { authorize, web, notes, other, close, network, exhaustQuota };
+  return { app, authorize, web, notes, other, close, network, exhaustQuota };
 }
 
 describe.skipIf(!isolated)("OAuth → MCP → Daylo 웹 확정", { timeout: 20_000 }, () => {
@@ -512,4 +512,68 @@ describe.skipIf(!isolated)("OAuth → MCP → Daylo 카드", { timeout: 20_000 }
       expect((await qa.notes()).map(row => row.sourceText)).toEqual([note.text]);
     } finally { await qa.close(); }
   });
+  it("본문 한도 초과와 JSON 오류는 원문을 반환하거나 앱 로그로 출력하지 않는다", async () => {
+    const qa = await setup();
+    const sentinel = randomUUID();
+    const output = vi.spyOn(qa.app.log, "error");
+    try {
+      for (const [payload, expected] of [[sentinel, 400], [sentinel.repeat(2048), 413]] as const) {
+        const response = await qa.app.inject({
+          method: "POST", url: "/mcp", headers: {
+            host, "content-type": "application/json", authorization: "Bearer " + sentinel, cookie: "test=" + sentinel,
+          }, payload,
+        });
+        expect(response.statusCode).toBe(expected);
+        expect(response.headers["cache-control"]).toBe("no-store");
+        expect(response.body).not.toContain(sentinel);
+        expect(response.json()).toEqual({ error: "request_failed" });
+      }
+      expect(output).not.toHaveBeenCalled();
+    } finally { output.mockRestore(); await qa.close(); }
+  });
+
+  it("웹에서 한 연결만 해제하면 같은 소유자의 다른 연결과 재연결은 유지되고 이전 확인은 거부된다", async () => {
+    const qa = await setup();
+    try {
+      const original = await qa.authorize();
+      const preview = await original.call("prepare_note", { timeZone, note });
+      const page = await qa.web("/account");
+      expect(page.statusCode).toBe(200);
+      const grant = { id: field(page.body, "id"), csrf: field(page.body, "csrf") };
+      const second = await qa.authorize();
+      const other = await qa.authorize(undefined, qa.other);
+      expect((await qa.web("/account/disconnect", grant, qa.other.cookie)).statusCode).toBeGreaterThanOrEqual(400);
+      expect((await original.rpc()).statusCode).toBe(200);
+      expect((await qa.web("/account/disconnect", grant)).statusCode).toBe(303);
+      expect((await original.rpc()).statusCode).toBe(401);
+      expect((await second.rpc()).statusCode).toBe(200);
+      expect((await other.rpc()).statusCode).toBe(200);
+      const fresh = await qa.authorize();
+      expect((await fresh.call("prepare_note", { timeZone, note })).id).not.toBe(preview.id);
+      expect((await qa.web("/confirm/" + preview.id)).statusCode).toBe(403);
+      expect(await qa.notes()).toHaveLength(0);
+    } finally { await qa.close(); }
+  });
+
+  it("연결을 바꿔도 같은 계정의 분당 준비 한도를 공유하고 다른 계정은 독립적이다", async () => {
+    const qa = await setup();
+    try {
+      const first = await qa.authorize();
+      const second = await qa.authorize();
+      const other = await qa.authorize(undefined, qa.other);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Math.ceil(Date.now() / 60000) * 60000);
+      for (let i = 0; i < 15; i++) await first.call("prepare_note", { timeZone, note });
+      const blocked = await second.rpc("prepare_tasks", { timeZone, tasks });
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.headers["retry-after"]).toBe("60");
+      expect(blocked.body).not.toContain(tasks[0].title);
+      expect((await second.call("list_tasks", range)).tasks).toEqual([]);
+      await other.call("prepare_note", { timeZone, note });
+      vi.advanceTimersByTime(60_000);
+      await second.call("prepare_tasks", { timeZone, tasks });
+      expect(await qa.notes()).toHaveLength(0);
+    } finally { vi.useRealTimers(); await qa.close(); }
+  });
+
 });

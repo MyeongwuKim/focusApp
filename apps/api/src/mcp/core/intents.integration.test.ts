@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { MongoClient, ObjectId } from "mongodb";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Access, Draft } from "./contracts.js";
@@ -30,11 +30,12 @@ describe.skipIf(!local)("웹 확인과 영수증 · 격리 MongoDB", () => {
     await grants.insertOne({ userId, grantId: access.grantId, enabled: true });
     service = await createIntents({
       mongo, secret: randomBytes(32), origin: "https://example.test", clientId: "test",
+      family: id => createHash("sha256").update(id).digest("hex"),
       active: async () => active,
       // 실제 서비스처럼 같은 grant에 대한 쓰기를 직렬화하되 외부 OAuth 서버는 사용하지 않는다.
-      fence: async (session, { accountId, grantId }) => {
+      fence: async (session, { accountId, grantId }, stage) => {
         const result = await grants.updateOne({ userId: accountId, grantId, enabled: true },
-          { $inc: { writes: 1 } }, { session });
+          { $inc: { [stage === "prepare" ? "previews" : "writes"]: 1 } }, { session });
         if (!result.matchedCount) throw new Error("REVOKED");
       },
     });
@@ -56,6 +57,25 @@ describe.skipIf(!local)("웹 확인과 영수증 · 격리 MongoDB", () => {
     if (value.receipt) throw new Error("EXPECTED_CANDIDATE");
     return value;
   }
+
+  it("초기 접근 검사 후 연결이 철회되면 후보나 영수증을 남기지 않는다", async () => {
+    await grants.updateOne({ userId }, { $set: { enabled: false } });
+    await expect(prepare()).rejects.toThrow("REVOKED");
+  });
+
+  it("커밋 전에 끊긴 요청은 함께 롤백하고 커밋 후 재조회는 기존 영수증을 유지한다", async () => {
+    const { id, ids: choices } = await prepare();
+    const { proof } = await service.review(userId, id, choices, true);
+    const disconnected = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    await expect(service.confirm(userId, id, proof, undefined, disconnected)).rejects.toThrow();
+    expect(disconnected).toHaveBeenCalledTimes(2);
+    for (const name of ["DailyLog", "ThoughtRecord", "McpSource"]) {
+      expect(await db.collection(name).countDocuments({ userId })).toBe(0);
+    }
+    const receipt = await service.confirm(userId, id, proof);
+    expect(await service.confirm(userId, id, proof, undefined, disconnected)).toEqual(receipt);
+    expect(await db.collection("McpSource").countDocuments({ userId })).toBe(3);
+  });
 
   it("페이지가 비어 있는 기존 일지도 재준비 후 확인값을 유지한다", async () => {
     await db.collection("DailyLog").insertOne({ userId, dateKey: date, pages: [], todos: [], revision: 2, createdAt: new Date() });

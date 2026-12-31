@@ -138,7 +138,7 @@ export async function verifyNativeIdentity(provider: OAuthProvider, token: strin
   }
   await prisma.oAuthNonce.deleteMany({ where: { expiresAt: { lte: new Date() } } });
   return {
-    providerUserId: claims.sub,
+    providerUserId: claims.sub, issuedAt: claims.iat * 1000,
     email: claims.email_verified === true || claims.email_verified === "true" ? claims.email?.trim().toLowerCase() || null : null,
     name: claims.name?.trim() || null,
   };

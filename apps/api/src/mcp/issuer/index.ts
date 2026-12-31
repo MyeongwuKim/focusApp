@@ -175,6 +175,7 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
       return page(reply, lang, ko ? "ChatGPT에 Daylo 연결" : "Connect Daylo to ChatGPT",
         `<p>${label}</p>${options.timeZone ? `<p>${ko ? "시간대" : "Time zone"} · ${options.timeZone}</p>` : ""}<ul>${items}</ul>
         <p>${ko ? "개발 테스트 전용입니다. 토큰을 철회하면 연결이 해제됩니다." : "Development only. Revoke the token to disconnect."}</p>
+        <p><a href="/account" target="_blank" rel="noopener noreferrer">${ko ? "연결 관리" : "Manage connections"}</a></p>
         <form method="post"><input type="hidden" name="csrf" value="${csrf}">
         <button name="decision" value="deny">${ko ? "거절" : "Deny"}</button>
         <button name="decision" value="switch">${ko ? "계정 변경" : "Switch account"}</button>
@@ -235,5 +236,6 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
       { $set: { thoughtWriteFence: randomUUID() } }, { session });
     if (!user.matchedCount) throw new Error("Account unavailable");
   }
-  return { verify, revoke: storage.revoke, canUseCore, fence };
+  return { verify, revoke: storage.revoke, canUseCore, fence,
+    family: storage.family, connections: storage.connections, disconnect: storage.disconnect };
 }
