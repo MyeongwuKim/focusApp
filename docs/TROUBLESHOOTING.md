@@ -618,3 +618,30 @@ MCP_REVIEWER_ENABLED가 1일 때만 로그인 폼과 POST 경로를 제공한다
 
 - 431c87f · apps/api/src/mcp/identity/index.ts, apps/api/src/mcp/identity/accounts.ts
 - apps/api/src/mcp/identity/identity.integration.test.ts, apps/api/src/mcp/flow.integration.test.ts
+
+## MCP OAuth 폼이 인가 서버의 본문 제한을 넘겨도 처리되는 문제
+
+### 문제
+
+로컬에서 토큰 교환과 철회에 정상 폼을 보내고 여분 필드로 전체 본문을 56 KiB보다 1바이트 크게 만들었다. 두 경로 모두 413을 기대했으나 200을 반환했다.
+
+### 원인
+
+Fastify가 먼저 폼을 읽어 요청 객체에 넘긴다. oidc-provider가 이미 파싱된 본문을 처리할 때는 원본 스트림에 적용하는 56 KiB 제한을 거치지 않는다. 기존 앱의 64 KiB 제한은 이보다 컸다.
+
+### 해결
+
+MCP 인가 서버의 토큰·철회 경로에서 Fastify가 56 KiB까지만 읽도록 설정했다. 이 서비스는 단일 resource만 지원하므로 폼의 중복 필드도 재직렬화 전에 거부한다.
+
+### 개선 결과
+
+정확히 56 KiB인 유효 요청은 200, 1바이트 초과는 413, 중복 키는 400, JSON 본문은 415를 반환했다. 선파싱 경고 자체는 남는다. 별도 경로인 /mcp에서 관측한 400의 원인으로 확인된 사실은 없다.
+
+### 검증
+
+격리 MongoDB와 Fastify 두 인스턴스에서 수정 전 실패 2건을 재실행했다. 수정 후 인가 서버와 호출 경계 검사 14건 및 API 전체 435건 통과. 외부 배포 전 로컬 결과다.
+
+### 관련 코드
+
+- d64c36b · apps/api/src/mcp/issuer/index.ts
+- apps/api/src/mcp/issuer/issuer.integration.test.ts
