@@ -5,6 +5,8 @@ import { MongoClient } from "mongodb";
 import type { McpConfig } from "./config.js";
 import { registerIdentity } from "./identity/index.js";
 import { createIssuer } from "./issuer/index.js";
+import { createIntents } from "./core/intents.js";
+import { registerConfirmation } from "./core/web.js";
 import { registerResource } from "./resource.js";
 
 /** 기존 API 플러그인·GraphQL·배치·로거를 로드하지 않는 개발용 서버다. */
@@ -48,9 +50,17 @@ export async function createMcpApp(config: McpConfig) {
     });
     const issuer: Awaited<ReturnType<typeof createIssuer>> = await createIssuer(app, {
       db, origin, clientId, clientSecret, redirectUri, jwks, secret: derive("issuer"),
+      timeZone: config.coreEnabled ? config.timeZone : undefined,
       label: identity.label, login: identity.login, logout: identity.logout, active: identity.active,
     });
+    const core = config.coreEnabled ? {
+      db, origin, timeZone: config.timeZone, cursorKey: derive("cursor"), active: issuer.canUseCore,
+      intents: await createIntents({ cardMode: config.cardMode, mongo, origin, clientId, secret: derive("intent"),
+        active: issuer.canUseCore, fence: issuer.fence }),
+    } : undefined;
+    if (core) registerConfirmation(app, identity, core.intents, origin, derive("web-confirmation"));
     registerResource(app, {
+      core,
       origin, secret: derive("probe"), verify: issuer.verify, probe: config.probe,
     });
     await app.ready();

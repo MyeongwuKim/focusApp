@@ -1,6 +1,6 @@
 # Daylo MCP 기술 설계안
 
-2026-12-28 · 기준 develop 8b6ef43 · Phase 1 로컬 구현 및 검증 중
+2026-12-31 · 기준 develop 8b6ef43 · Phase 1 실연동 검증 중 · Phase 2 개발 서버 검증 중
 
 [제품 범위](PRODUCT.md) · [결정·검증·출시 관리](PROGRESS.md) · [기존 아키텍처](../ARCHITECTURE.md)
 
@@ -8,9 +8,15 @@
 
 ## 1. 시스템 경계
 
-**P1 구현 범위** — [MCP 전용 서버](../../apps/api/src/mcp/server.ts)는 기존 API와 별도로 실행한다. 로컬 Prisma Client가 앱 환경 파일을 자동으로 읽는 문제를 피하기 위해 웹 인증은 MongoDB 드라이버로 기존 Prisma User·Account 계약과 고유 인덱스를 검증한다. 기존 앱의 인증·스키마는 변경하지 않았다. 아래 업무 명령과 3절의 실제 저장은 후속 단계 범위다. 현재는 [합성 카드](../../apps/api/src/mcp/probe/index.ts)만 선택적으로 노출한다.
+**P1 구현 범위** — [MCP 전용 서버](../../apps/api/src/mcp/server.ts)는 기존 API와 별도로 실행한다. 로컬 Prisma Client가 앱 환경 파일을 자동으로 읽는 문제를 피하기 위해 웹 인증은 MongoDB 드라이버로 기존 Prisma User·Account 계약과 고유 인덱스를 검증한다. 기존 앱의 인증·스키마는 변경하지 않았다. P1 개발 서버에서는 [합성 카드](../../apps/api/src/mcp/probe/index.ts)만 선택적으로 노출했다.
 
-ChatGPT → HTTPS Streamable HTTP → Fastify의 독립 MCP 모듈 → 인증된 사용자 명령 → 기존 서비스·저장소 → Prisma MongoDB. 모바일·웹의 기존 GraphQL 계약은 유지한다. MCP에서 GraphQL 임의 실행, 내부 앱 세션 발급, 직접 Prisma로 할 일 배열 덮어쓰기를 허용하지 않는다.
+**P2 격리 구현** — 기본값은 꺼짐이다. `MCP_CORE_ENABLED=1`에서만 [세 도구](../../apps/api/src/mcp/core/tools.ts)와 [웹 확인](../../apps/api/src/mcp/core/web.ts)을 연다. 합성 심사 계정은 업무 데이터에 접근할 수 없다. `MCP_TIME_ZONE` 기본값은 Asia/Seoul이다. 동의한 시간대가 없거나 바뀐 연결에는 재동의가 필요하다. 준비 링크의 GET은 저장하지 않는다. 같은 계정의 웹 세션에서 선택 검토와 최종 등록을 각각 POST한다. 혼합 요청의 메모는 기본 미선택이며 쓰기 전용 연결에는 기존 제목과의 중복 여부를 반환하지 않는다.
+
+P2 최초 인증 응답은 `tasks:read tasks:create notes:write`를 함께 제안한다. 클라이언트의 기본 범위와 실제 동의 범위를 별도로 확인한다. 갱신으로 권한을 추가하지 않는다.
+
+`MCP_CARD_MODE` 기본값은 `off`다. `dry-run`은 웹과 같은 후보를 검토·취소하므로 웹 확인에 영향을 줄 수 있으나 카드에서 할 일과 메모를 쓰지 않는다. `local`은 격리된 로컬 테스트 DB에서만 저장한다. 카드 시안은 메모 단독 요청에도 daylo_review를 거쳐 daylo_confirm 또는 daylo_cancel을 사용한다. 웹과 카드의 확인값은 호환되지 않는다. 실제 호스트에서 D3 채택 기준을 검증하기 전까지 개발 서버에서는 off를 유지한다.
+
+ChatGPT → HTTPS Streamable HTTP → Fastify의 독립 MCP 모듈 → 인증된 사용자 명령 → MongoDB 트랜잭션. 모바일·웹의 기존 GraphQL 계약은 유지한다. MCP에서 GraphQL 임의 실행, 내부 앱 세션 발급, 직접 Prisma로 할 일 배열 덮어쓰기를 허용하지 않는다.
 
 - 공식 [MCP TypeScript SDK](https://modelcontextprotocol.io/docs/sdk) 1.32.3을 사용한다. [전송 규격](https://modelcontextprotocol.io/specification/latest/basic/transports)과 [ChatGPT 연결 가이드](https://developers.openai.com/plugins/deploy/connect-chatgpt)를 대조해 실제 호스트와 협상되는 프로토콜과 SDK 버전을 고정한다. SDK 사용은 자체 선택이다.
 - Fastify의 전용 라우트에서 요청 본문을 한 번만 파싱하고 SDK transport와 연결한다. 초기에는 요청 단위 응답과 무상태 처리를 사용한다. 인스턴스 메모리에 grant, 미리보기, 중복 처리 결과를 보관하지 않는다.
@@ -119,7 +125,7 @@ Daylo의 초기 연결 동의에는 세 권한을 각각 설명하고 Tool마다
 - **준비 재시도**. JSON-RPC id, 모델이 새로 만든 UUID, 프롬프트, 제목 단독을 영구 키로 쓰지 않는다. 같은 사용자의 동일 grant·연산·정규화된 입력에 서버 비밀키 기반 fingerprint를 계산하고 활성 준비 요청을 원자적으로 재사용한다. 배열 순서·의도적인 동일 제목 두 건·생략된 시간과 자정·메모 포함 여부를 구분한다. 날짜·시간대는 최초 준비 때 고정한다. 활성 키는 환경·client까지 포함해 유일 인덱스로 보호한다. 만료 후 TTL 삭제가 지연돼도 조건부 교체하고 경합에서 진 요청은 승자의 후보를 반환한다. 서버가 발급한 intentId를 웹·카드와 모든 확정 재시도에 그대로 전달한다.
 - **확정 재시도**. 환경·userId·grantId·연산·intentId에 유니크 제약을 둔다. 같은 키와 같은 선택에는 동일 UUID 목록과 결과를 반환한다. 같은 키에 다른 payload는 거부한다. 성공 영수증은 24시간 보존 제안. 이후 만료된 ID는 새 저장으로 해석하지 않는다. 완료 직후 모델이 같은 문구로 새 요청을 만들어도 최근 동일 건을 안내하고 의도적 재등록만 새 확인으로 허용한다. 호스트가 안정적인 요청 ID를 보장한다고 가정하지 않는다. 새 대화의 동일 문구가 동일 의도인지는 서버가 단정할 수 없다.
 - **쓰기 경계**. 사용자와 grant를 유효·미철회·필요 scope 조건으로 같은 트랜잭션에서 실제 갱신하고, 기존 사용자 쓰기 보호와 직렬화한다. 철회가 먼저 커밋되면 쓰기 거부, 먼저 커밋된 기록은 해제 시 유지한다. 동시 요청은 intent 상태·영수증 유니크 제약으로 승자를 한 건으로 제한한다. 트랜잭션 결과가 불명확하면 영수증부터 조회한다. 일시적 DB 충돌만 횟수를 제한해 재시도하고 사용자 데이터 변경은 재확인한다.
-- **업무 데이터**. [addTodos](../../apps/api/src/modules/daily-log/daily-log.service.ts)는 upsert 후 새 항목을 만든다. [replaceTodos·updateRevision](../../apps/api/src/modules/daily-log/daily-log.repository.ts) 및 [원문 저장](../../apps/api/src/modules/thought/thought.repository.ts)의 검증·UUID·quota·기존 필드 보존을 공통 tx 인자를 받는 명령으로 분리한다. 독립 트랜잭션을 순차 호출하지 않는다. 날짜별 revision과 페이지 존재를 재검사하고 없는 일지는 미존재 조건으로 생성한다. 여러 날은 날짜순으로 처리한다. 할 일·선택 메모·출처·영수증을 모두 커밋하거나 전부 롤백한다. 메모의 clientRecordId는 요청에 고정한다. 알림 재계산은 성공 후 기존 경로로 수행하고 재시도 시 중복 발송하지 않는다.
+- **업무 데이터**. [addTodos](../../apps/api/src/modules/daily-log/daily-log.service.ts)는 upsert 후 새 항목을 만든다. [replaceTodos·updateRevision](../../apps/api/src/modules/daily-log/daily-log.repository.ts) 및 [원문 저장](../../apps/api/src/modules/thought/thought.repository.ts)의 저장 계약을 [날짜별 저장](../../apps/api/src/mcp/core/tasks.ts)과 [메모 저장](../../apps/api/src/mcp/core/notes.ts)에 적용했다. MCP 전용 MongoDB 세션으로 [확정](../../apps/api/src/mcp/core/intents.ts) 전체를 감싸고 페이지 정규화와 알림 계산을 공유한다. 앱 환경 로더와 AI 경로를 분리하기 위해 Prisma 저장소는 테스트에서만 로드한다. 양쪽 quota와 일지 필드 규칙이 달라지지 않도록 계약 변경 시 호환 테스트를 함께 갱신한다. 독립 트랜잭션을 순차 호출하지 않는다. 날짜별 revision과 페이지 존재를 재검사하고 없는 일지는 미존재 조건으로 생성한다. 여러 날은 날짜순으로 처리한다. 할 일·선택 메모·출처·영수증을 모두 커밋하거나 전부 롤백한다. 메모의 clientRecordId는 요청에 고정한다. 알림 예정 시각은 같은 트랜잭션에서 기존 계산 함수와 NOTIFICATION_BATCH_TIMEZONE으로 갱신한다. MCP는 알림을 발송하지 않는다.
 - **기존 동작과 차이**. 현행 addTodos는 같은 날짜의 앞뒤 공백 제거·소문자화된 동일 제목을 시각과 무관하게 건너뛰고 첫 페이지에 넣는다. 초기 MCP도 첫 페이지를 표시하되 중복 후보를 사전에 알려 사용자가 유지한 항목은 각각 생성하는 안을 제안한다. 앱 정책은 유지한다. 선택 ID와 생성 UUID가 일대일로 맞지 않으면 전체 롤백한다. 과거 revision 누락·null도 기존 저장소 조건으로 비교한다. 메모 저장량만 기존 한도에 반영하며 AI 사용량은 늘리지 않는다.
 - **출처**. 기존 UUID에 연결된 선택적 출처 정보만 상세에서 읽는다. 구버전 writer가 배열을 교체할 때 유실되지 않는지 검증하고 필요 시 userId + todoId 별도 매핑을 사용한다. 대화 ID와 대화 원문은 보관하지 않는다.
 - **시간과 한도**. 연결 때 확인한 IANA 시간대로 상대 날짜를 고정하고 dateKey, HH:mm과 UTC 예정 시각을 대조한다. 모호한 날짜·DST 결손·중복 시각은 재질문한다. 기본 첫 페이지, 최대 20개·조회 31일·메모 8,000자 이내 제안. 기존 도메인 한도를 더 엄격하게 적용한다. 날짜별 반복 생성은 [활성 날짜 진입](../../apps/web-ui/src/features/planning/useRecurringDate.ts) 때 발생한다. 초기 조회는 저장된 항목만 반환하고 아직 생성되지 않은 반복 일정 제외를 알린다. 조회가 일지나 반복 건을 생성하면 실패다.

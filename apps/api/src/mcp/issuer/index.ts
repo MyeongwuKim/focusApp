@@ -1,6 +1,7 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { Db } from "mongodb";
+import { ObjectId, type ClientSession, type Db } from "mongodb";
+import type { Access } from "../core/contracts.js";
 import type { JWK } from "jose";
 import { Provider, errors } from "oidc-provider";
 import { language, page } from "../identity/pages.js";
@@ -8,6 +9,7 @@ import { oauthStorage } from "./storage.js";
 
 interface Options {
   db: Db;
+  timeZone?: string;
   origin: string;
   clientId: string;
   clientSecret: string;
@@ -37,7 +39,7 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
   const { db, origin, clientId, clientSecret, redirectUri, jwks, secret, active } = options;
   const host = new URL(origin).host;
   const resource = origin + "/mcp";
-  const storage = await oauthStorage(db, secret, origin);
+  const storage = await oauthStorage(db, secret, origin, options.timeZone);
   const sign = (parts: string[]) => createHmac("sha256", secret).update(JSON.stringify(parts)).digest("hex");
   const cookie = { secure: true, signed: true, httpOnly: true, sameSite: "lax" as const };
   const provider = new Provider(origin, {
@@ -171,7 +173,7 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
       const ko = lang === "ko";
       const items = requested.map(value => "<li>" + permissions.get(value)![lang] + "</li>").join("");
       return page(reply, lang, ko ? "ChatGPT에 Daylo 연결" : "Connect Daylo to ChatGPT",
-        `<p>${label}</p><ul>${items}</ul>
+        `<p>${label}</p>${options.timeZone ? `<p>${ko ? "시간대" : "Time zone"} · ${options.timeZone}</p>` : ""}<ul>${items}</ul>
         <p>${ko ? "개발 테스트 전용입니다. 토큰을 철회하면 연결이 해제됩니다." : "Development only. Revoke the token to disconnect."}</p>
         <form method="post"><input type="hidden" name="csrf" value="${csrf}">
         <button name="decision" value="deny">${ko ? "거절" : "Deny"}</button>
@@ -215,5 +217,23 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
     if (!selected.length || !selected.every(scope => permissions.has(scope) && granted.has(scope))) return null;
     return { accountId: access.accountId, scopes: selected, grantId: access.grantId };
   }
-  return { verify, revoke: storage.revoke };
+  // 웹 확인에는 Bearer를 전달하지 않는다. 서버에 묶어 둔 권한을 현재 grant와 다시 대조한다.
+  async function canUseCore(access: Access) {
+    if (!options.timeZone || !/^[a-f0-9]{24}$/.test(access.accountId) || !await active(access.accountId)) return false;
+    const grant = await provider.Grant.find(access.grantId);
+    if (!grant || grant.clientId !== clientId || grant.accountId !== access.accountId) return false;
+    const granted = new Set(grant.getResourceScope(resource).split(" "));
+    return access.scopes.length > 0 && access.scopes.every(scope => granted.has(scope) && permissions.has(scope))
+      && await storage.checkGrant(access.grantId, access.accountId);
+  }
+
+  async function fence(session: ClientSession, access: Access) {
+    if (!await canUseCore(access) || !await storage.checkGrant(access.grantId, access.accountId, session)) {
+      throw new Error("Authorization expired");
+    }
+    const user = await db.collection("User").updateOne({ _id: new ObjectId(access.accountId) },
+      { $set: { thoughtWriteFence: randomUUID() } }, { session });
+    if (!user.matchedCount) throw new Error("Account unavailable");
+  }
+  return { verify, revoke: storage.revoke, canUseCore, fence };
 }

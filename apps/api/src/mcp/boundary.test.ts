@@ -19,6 +19,8 @@ const env = {
 
 describe("MCP 실행 경계", () => {
   it("공유 앱 자격이나 운영 환경이 주입되면 DB를 열기 전에 거부한다", () => {
+    expect(readMcpConfig(env).coreEnabled).toBe(false);
+    expect(readMcpConfig(env).cardMode).toBe("off");
     expect(readMcpConfig(env).probe).toBe(false);
     expect(readMcpConfig(env).reviewerEnabled).toBe(false);
     for (const overrides of [
@@ -35,6 +37,9 @@ describe("MCP 실행 경계", () => {
       ...env, MCP_ENV: "development", MCP_DEV_DB_HOST: "mongo.example.test",
       MCP_DEV_DB_NAME: "daylo_dev", MCP_DATABASE_URL: "mongodb+srv://mongo.example.test/daylo_dev",
     };
+    expect(() => readMcpConfig({ ...dev, MCP_CARD_MODE: "local" })).toThrow();
+    expect(() => readMcpConfig({ ...dev, MCP_CARD_MODE: "on" })).toThrow();
+    expect(readMcpConfig({ ...dev, MCP_CARD_MODE: "dry-run" }).cardMode).toBe("dry-run");
     expect(readMcpConfig(dev).local).toBe(false);
     for (const uri of ["mongodb+srv://other.example.test/daylo_dev",
       "mongodb+srv://mongo.example.test/prod", dev.MCP_DATABASE_URL + "?tls=false",
@@ -59,18 +64,23 @@ describe("MCP 실행 경계", () => {
 
   it("앱 환경 로더·AI·GraphQL·작업 큐가 전이 의존성으로 들어오지 않는다", () => {
     const root = dirname(fileURLToPath(import.meta.url));
-    const shared = resolve(root, "../common/auth/session-token.ts");
+    const shared = ["common/auth/session-token", "modules/daily-log/daily-log.pages",
+      "modules/notification-batch/notification-reminder-schedule"].map(name => resolve(root, "../" + name + ".ts"));
     const packages = new Set(["node:crypto", "fastify", "@fastify/formbody", "mongodb", "jose",
-      "oidc-provider", "zod", "@modelcontextprotocol/sdk/server/mcp.js",
+      "oidc-provider", "zod", "@modelcontextprotocol/sdk/server/mcp.js", "@modelcontextprotocol/sdk/types.js",
       "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"]);
     const files = readdirSync(root, { recursive: true, encoding: "utf8" })
       .filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts")).map(f => resolve(root, f));
-    for (const file of [...files, shared]) {
+    for (const file of [...files, ...shared]) {
       const source = readFileSync(file, "utf8");
-      for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+      const types = shared.includes(file) ? ts.createSourceFile(file, source, ts.ScriptTarget.Latest)
+        .statements.filter(node => ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) : [];
+      for (const { fileName, pos } of ts.preProcessFile(source, true, true).importedFiles) {
+        // 공유 모듈의 타입 참조는 런타임 의존성이 아니다. 값 import는 기존 경계를 그대로 검사한다.
+        if (types.some(node => node.pos <= pos && pos < node.end)) continue;
         if (fileName.startsWith(".")) {
           const target = resolve(dirname(file), fileName.replace(/\.js$/, ".ts"));
-          expect(target === shared || target.startsWith(root + sep), fileName).toBe(true);
+          expect(shared.includes(target) || target.startsWith(root + sep), fileName).toBe(true);
         } else expect(packages.has(fileName), fileName).toBe(true);
       }
     }

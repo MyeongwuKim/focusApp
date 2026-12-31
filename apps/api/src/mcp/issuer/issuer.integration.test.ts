@@ -61,8 +61,8 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
     });
   }
 
-  async function consent() {
-    const { verifier, url } = request();
+  async function consent(scope?: string) {
+    const { verifier, url } = request(scope ? { scope } : {});
     const redirect = await apps[0].inject({ url, headers: { host } });
     expect(redirect.statusCode).toBe(303);
     const cookie = redirect.cookies.map(c => c.name + "=" + c.value).join("; ");
@@ -87,8 +87,8 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
     return { finish, submit, verifier };
   }
 
-  async function codeExchange() {
-    const { finish, verifier } = await consent();
+  async function codeExchange(scope?: string) {
+    const { finish, verifier } = await consent(scope);
     const code = (await finish("allow")).get("code");
     expect(code).toBeTruthy();
     return { grant_type: "authorization_code", resource, code: code!, code_verifier: verifier, redirect_uri: redirectUri };
@@ -179,6 +179,27 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
     expect(await issuer.verify(tokens.access_token)).toBeNull();
     expect((await refresh(tokens.refresh_token)).statusCode).toBe(400);
   });
+
+  it.each(["tasks:read", "tasks:read tasks:create notes:write"])(
+    "15분 뒤 웹 로그인 없이 동의한 권한만 갱신하고 이전 refresh 재사용을 차단한다 · %s", async scope => {
+      const original = (await exchange(await codeExchange(scope))).json();
+      const access = await issuer.verify(original.access_token);
+      expect(access?.scopes).toEqual(scope.split(" "));
+      const now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(now + 901_000);
+        expect(await issuer.verify(original.access_token)).toBeNull();
+        const response = await refresh(original.refresh_token);
+        expect(response.statusCode).toBe(200);
+        const renewed = response.json();
+        expect(renewed.refresh_token !== original.refresh_token).toBe(true);
+        expect(await issuer.verify(renewed.access_token)).toEqual(access);
+        expect((await refresh(original.refresh_token)).statusCode).toBe(400);
+        expect(await issuer.verify(renewed.access_token)).toBeNull();
+        expect((await refresh(renewed.refresh_token)).statusCode).toBe(400);
+      } finally { vi.useRealTimers(); }
+    });
 
   it("TTL 정리 전에도 15분 지난 토큰 및 30일 지난 refresh를 거부한다", async () => {
     const { access_token, refresh_token } = (await exchange(await codeExchange())).json();

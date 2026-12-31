@@ -3,24 +3,30 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { registerProbe } from "./probe/index.js";
 
-type Access = { accountId: string; scopes: string[]; grantId: string };
+import type { Access } from "./core/contracts.js";
+import { registerCore, type Core } from "./core/tools.js";
+
 type ResourceOptions = {
   origin: string;
   secret: Buffer;
   probe: boolean;
+  core?: Core;
   verify(token: string): Promise<Access | null>;
 };
 
 const metadataPath = "/.well-known/oauth-protected-resource/mcp";
+const scopes = ["tasks:read", "tasks:create", "notes:write"];
 
 /** 인가된 연결마다 상태 없는 SDK transport를 만들어 다른 요청의 계정과 응답이 섞이지 않게 한다. */
 export function registerResource(app: FastifyInstance, options: ResourceOptions) {
   const resource = options.origin + "/mcp";
   const challenge = 'Bearer resource_metadata="' + options.origin + metadataPath + '"';
+  // 첫 연결에서 세 권한을 함께 제안한다. 실제 권한은 사용자가 동의한 grant와 토큰으로 제한한다.
+  const initialChallenge = options.core ? challenge + `, scope="${scopes.join(" ")}"` : challenge;
   app.get(metadataPath, async () => ({
     resource,
     authorization_servers: [options.origin],
-    scopes_supported: ["tasks:read", "tasks:create", "notes:write"],
+    scopes_supported: scopes,
     bearer_methods_supported: ["header"],
   }));
   app.get("/mcp", async (_, reply) => reply.code(405).header("allow", "POST").send());
@@ -32,10 +38,14 @@ export function registerResource(app: FastifyInstance, options: ResourceOptions)
     const token = /^Bearer ([a-zA-Z0-9._~+/-]+=*)$/i.exec(authorization ?? "")?.[1];
     const access = token ? await options.verify(token) : null;
     if (!access) {
-      const reason = authorization ? ', error="invalid_token"' : "";
-      return reply.code(401).header("www-authenticate", challenge + reason).send();
+      const header = authorization ? challenge + ', error="invalid_token"' : initialChallenge;
+      return reply.code(401).header("www-authenticate", header).send();
     }
-    if (!access.scopes.includes("tasks:read")) {
+    const core = access.accountId.startsWith("demo:") ? undefined : options.core;
+    if (core && !await core.active(access)) {
+      return reply.code(401).header("www-authenticate", challenge + ', error="invalid_token"').send();
+    }
+    if (!core && !access.scopes.includes("tasks:read")) {
       return reply.code(403).header("www-authenticate",
         challenge + ', error="insufficient_scope", scope="tasks:read"').send();
     }
@@ -43,7 +53,8 @@ export function registerResource(app: FastifyInstance, options: ResourceOptions)
     const server = new McpServer({ name: "daylo-development", version: "0.1.0" }, {
       capabilities: { tools: {} },
     });
-    if (options.probe) registerProbe(server, access.grantId, options.secret);
+    if (core) registerCore(server, core, access, challenge);
+    if (options.probe && access.scopes.includes("tasks:read")) registerProbe(server, access.grantId, options.secret);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true,
     });

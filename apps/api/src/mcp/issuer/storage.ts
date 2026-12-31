@@ -1,5 +1,5 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import type { Db } from "mongodb";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
+import type { ClientSession, Db } from "mongodb";
 import { errors, type AdapterFactory, type AdapterPayload } from "oidc-provider";
 
 interface Entry {
@@ -11,13 +11,15 @@ interface Entry {
   sealed: string;
   consumed?: number;
   submitted?: boolean;
+  timeZone?: string;
+  writeFence?: string;
 }
 
 /**
  * 모바일 Session과 분리된 불투명 토큰 저장소다. 키와 검색 인덱스는 HMAC으로 대체하고
  * provider가 다시 읽어야 하는 원문은 레코드별 인증 암호화로 보관한다.
  */
-export async function oauthStorage(db: Db, secret: Buffer, origin: string) {
+export async function oauthStorage(db: Db, secret: Buffer, origin: string, timeZone?: string) {
   const records = db.collection<Entry>("McpAuthorization");
   await records.createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   await records.createIndex({ owner: 1 });
@@ -60,6 +62,7 @@ export async function oauthStorage(db: Db, secret: Buffer, origin: string) {
         if (!expiresIn || expiresIn <= 0) throw new errors.InvalidGrant();
         const _id = index(id);
         const row: Entry = {
+          ...(model === "Grant" && timeZone && { timeZone }),
           _id, model, sealed: seal(_id, payload),
           expires: new Date(Date.now() + expiresIn * 1000),
           ...(payload.accountId && { owner: key("account", payload.accountId) }),
@@ -118,5 +121,15 @@ export async function oauthStorage(db: Db, secret: Buffer, origin: string) {
     await records.deleteMany({ owner });
   }
 
-  return { adapter, revoke };
+  // 동의한 시간대와 grant를 함께 확인한다. 저장과 철회가 같은 문서를 갱신해야 경합이 직렬화된다.
+  async function checkGrant(grantId: string, accountId: string, session?: ClientSession) {
+    const filter = {
+      _id: key("Grant", grantId), owner: key("account", accountId), model: "Grant",
+      expires: { $gt: new Date() }, ...(timeZone && { timeZone }),
+    };
+    if (!session) return !!await records.findOne(filter, { projection: { _id: 1 } });
+    return (await records.updateOne(filter, { $set: { writeFence: randomUUID() } }, { session })).matchedCount === 1;
+  }
+
+  return { adapter, revoke, checkGrant };
 }

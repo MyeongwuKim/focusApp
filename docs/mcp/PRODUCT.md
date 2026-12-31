@@ -1,6 +1,6 @@
 # Daylo × ChatGPT 제품 기획
 
-2026-12-28 · Phase 0 기획 확정 · Phase 1 개발 중
+2026-12-31 · Phase 0 기획 확정 · Phase 1 실연동 검증 중 · Phase 2 개발 서버 검증 중
 
 [기술 설계](DESIGN.md) · [진행 및 승인 현황](PROGRESS.md) · [기존 Daylo PRD](../PRD.md)
 
