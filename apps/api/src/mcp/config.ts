@@ -1,3 +1,4 @@
+import { zone } from "./core/contracts.js";
 import { z } from "zod";
 
 // 기존 API의 dotenv 로딩이나 운영 DB 기본값을 상속하지 않는 P1 전용 설정이다.
@@ -18,6 +19,8 @@ const schema = z.object({
   MCP_SECRET: z.string().regex(/^[a-f0-9]{64}$/i),
   MCP_JWKS: z.string(),
   MCP_REVIEWER_ENABLED: z.enum(["0", "1"]).default("0"),
+  MCP_CORE_ENABLED: z.enum(["0", "1"]).default("0"),
+  MCP_TIME_ZONE: zone.default("Asia/Seoul"),
   MCP_PROBE: z.enum(["0", "1"]).default("0"),
   MCP_TERMS_URL: https.optional(),
   MCP_PRIVACY_URL: https.optional(),
@@ -62,6 +65,7 @@ export function readMcpConfig(env: NodeJS.ProcessEnv) {
     .parse(data.MCP_TEST_SUBJECTS?.split(",") ?? []));
   const uses = (prefix: string) => Object.keys(env).some(key => key.startsWith(prefix));
   return {
+    coreEnabled: data.MCP_CORE_ENABLED === "1", timeZone: data.MCP_TIME_ZONE,
     local, uri, testSubjects, origin: data.MCP_ORIGIN, port: data.PORT,
     clientId: data.MCP_CLIENT_ID, clientSecret: data.MCP_CLIENT_SECRET,
     reviewerEnabled: data.MCP_REVIEWER_ENABLED === "1",
