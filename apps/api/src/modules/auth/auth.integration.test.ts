@@ -1,4 +1,6 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { MongoClient } from "mongodb";
+import { ownerTag } from "../../mcp/issuer/account-data.js";
 import { PrismaClient } from "@prisma/client";
 import Fastify from "fastify";
 import { sessionDigest } from "../../common/auth/session-token.js";
@@ -11,6 +13,7 @@ const allowed = Boolean(url && /^mongodb:\/\/127\.0\.0\.1:\d+\/daylo_test_[a-zA-
 describe.skipIf(!allowed)("Google 네이티브 인증 MongoDB 통합", () => {
   it("동시 로그인, 기존 세션 전환, 로그아웃과 탈퇴 시 세션·기기 소유권을 검증한다", { timeout: 20_000 }, async () => {
     const db = new PrismaClient({ datasourceUrl: url! });
+    const mongo = new MongoClient(url!);
     const app = Fastify();
     const sub = randomUUID();
     const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -90,8 +93,40 @@ describe.skipIf(!allowed)("Google 네이티브 인증 MongoDB 통합", () => {
       } });
       await db.recurringOccurrence.create({ data: { id: randomUUID(), userId } });
       await db.routineTemplateWeekdayAssignment.create({ data: { userId, weekday: 1 } });
+      const tag = ownerTag(userId);
+      const family = createHash("sha256").update(randomUUID()).digest("hex");
+      const other = createHash("sha256").update(randomUUID()).digest("hex");
+      const grants = mongo.db().collection<{ _id: string; ownerTag: string; model: string; createdAt: Date;
+        expires: Date; scopes: string[]; sealed: string }>("McpAuthorization");
+      const grant = { model: "Grant", createdAt: new Date(), expires: new Date(Date.now() + 86400_000),
+        scopes: ["tasks:read"], sealed: "dummy" };
+      await grants.insertMany([{ _id: family, ownerTag: tag, ...grant }, { _id: other, ownerTag: ownerTag(other), ...grant }]);
+      await mongo.db().collection("McpIntent").insertOne({ family, ownerTag: tag });
+      await mongo.db().collection("McpSource").insertOne({ userId });
+      await mongo.db().collection("McpWebSession").insertOne({ accountId: userId });
+      const headers = { authorization: "Bearer " + token };
+      const disconnect = (id: string) => app.inject({ method: "POST", url: "/auth/mcp/disconnect", headers, payload: { id } });
+      expect((await app.inject("/auth/mcp/connections")).statusCode).toBe(401);
+      const list = await app.inject({ url: "/auth/mcp/connections", headers });
+      expect(list.json()).toEqual({ connections: [{ id: family, createdAt: grant.createdAt.toISOString(),
+        expiresAt: grant.expires.toISOString(), scopes: grant.scopes }] });
+      expect((await disconnect(other)).statusCode).toBe(200);
+      expect(await grants.countDocuments({ _id: other })).toBe(1);
+      expect((await disconnect(family)).statusCode).toBe(200);
+      expect(await grants.countDocuments({ _id: family })).toBe(0);
+      expect(await mongo.db().collection("McpIntent").countDocuments({ ownerTag: tag })).toBe(0);
+      expect(await mongo.db().collection("McpSource").countDocuments({ userId })).toBe(1);
+      await grants.insertOne({ _id: family, ownerTag: tag, ...grant });
+      const stale = await requestBody();
       expect((await post("/auth/account/delete", legacyToken)).statusCode).toBe(401);
       expect((await post("/auth/account/delete", token)).statusCode).toBe(200);
+      expect(await grants.countDocuments({ _id: family })).toBe(0);
+      expect(await grants.countDocuments({ _id: other })).toBe(1);
+      await grants.deleteOne({ _id: other });
+      expect(await mongo.db().collection("McpWebSession").countDocuments({ accountId: userId })).toBe(0);
+      expect(await mongo.db().collection("McpSource").countDocuments({ userId })).toBe(0);
+      expect((await submit(stale)).statusCode).toBe(401);
+      expect(await db.account.count({ where })).toBe(0);
       expect(await db.recurringTodo.count({ where: { userId } })).toBe(0);
       expect(await db.recurringOccurrence.count({ where: { userId } })).toBe(0);
       expect(await db.routineTemplateWeekdayAssignment.count({ where: { userId } })).toBe(0);
@@ -100,6 +135,7 @@ describe.skipIf(!allowed)("Google 네이티브 인증 MongoDB 통합", () => {
       expect(await db.user.count({ where: { id: userId } })).toBe(0);
     } finally {
       await app.close();
+      await mongo.close();
       vi.unstubAllGlobals();
       const account = await db.account.findFirst({ where });
       if (account) {

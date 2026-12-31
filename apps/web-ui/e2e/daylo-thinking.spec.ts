@@ -24,7 +24,8 @@ function dateKey(date: Date) {
 }
 async function applyDate(page:Page, key:string) {
   const calendar = page.getByRole("dialog", { name:"날짜 선택" });
-  if (key.slice(0,7) !== today.slice(0,7)) await calendar.getByLabel("다음 달").click();
+  const displayedMonth = await calendar.getByLabel("연월 이동").inputValue();
+  if (key.slice(0, 7) !== displayedMonth) await calendar.getByLabel("다음 달").click();
   await calendar.getByLabel(key).click();
   await calendar.getByRole("button", {name:/일 적용$/}).click();
 }
@@ -2464,4 +2465,32 @@ test("핍 일정 · 남은 시간에 맞춘 제안은 확인 후 선택된 일�
   await expect(page.getByRole("textbox",{name:"생각 입력"})).toBeVisible();
   expect(moves).toEqual([expect.objectContaining({dateKey:today,targetDateKey:tomorrow,expectedRevision:4,todoIds:["move-1"]})]);
   await evidence(info,fixture);
+});
+
+test("MCP 메모를 날짜가 없는 보관함에서 복귀 시 조회하고 기존 초안은 제출하지 않는다", async ({ page }) => {
+  const fixture = await setup(page);
+  await openThinking(page);
+  const draft = page.getByRole("textbox", { name: "생각 입력" });
+  await draft.fill("작성 중인 초안");
+  const resume = () => page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+      detail: { type: "RN_APP_STATE_CHANGED", payload: { isActive: true } },
+    }));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await resume();
+  await expect(draft).toHaveValue("작성 중인 초안");
+  await page.goto("/#/memo?mode=pending");
+  await expect(page.getByText("미정리 생각이 없어요")).toBeVisible();
+  fixture.records.set("mcp-note", {
+    id: "mcp-note", clientRecordId: "mcp-client", sourceText: "외부에서 저장한 메모", recordedDateKey: today,
+    targetDateKey: today, targetPageId: null, mode: "current", state: "saved", errorCode: null,
+    createdAt: new Date().toISOString(), results: [], affectedDates: [],
+  });
+  const reads = () => fixture.calls.filter(row => row.name === "ThoughtArchive").length;
+  const before = reads();
+  await resume();
+  await expect(page.getByRole("button", { name: /외부에서 저장한 메모/ })).toBeVisible();
+  expect(reads()).toBe(before + 1);
+  expect(fixture.calls.filter(row => /CreateThought|ConvertThought/.test(row.name))).toEqual([]);
 });

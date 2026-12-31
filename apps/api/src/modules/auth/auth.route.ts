@@ -6,6 +6,7 @@ import { env } from "../../config/env.js";
 import { getBearerToken, resolveUserIdFromSessionToken } from "../../common/auth/session.js";
 import { sessionDigest, sessionExpiry } from "../../common/auth/session-token.js";
 import { assertAuthenticatedWrite } from "../../common/auth/write-fence.js";
+import { ensureDeletionIndex, isStaleLogin, connections, deleteMcpAccount, disconnect, disconnectBody } from "./mcp-connections.js";
 import { InvalidIdentity, KeyServiceUnavailable, verifyNativeIdentity, type OAuthProvider } from "./native-identity.js";
 
 class AccountLinkRequired extends Error {}
@@ -18,17 +19,23 @@ const nativeAuthBody = z.object({
 });
 
 /** 공급자와 sub로만 기존 사용자를 찾는다. 별도 연결 확인 없이 이메일만으로 계정 소유자를 바꾸지 않는다. */
-async function signInWithProvider(provider: OAuthProvider, profile: Awaited<ReturnType<typeof verifyNativeIdentity>>) {
+async function signInWithProvider(provider: OAuthProvider, profile: Awaited<ReturnType<typeof verifyNativeIdentity>>, receivedAt: number) {
   const { providerUserId, email, name } = profile;
   const token = randomBytes(32).toString("hex");
   const now = new Date();
   const expiresAt = sessionExpiry(now, now.getTime(), env.AUTH_SESSION_TTL_DAYS);
 
+  // 충돌 재시도 중 탈퇴·재가입이 먼저 끝나도 이전 로그인으로 새 계정을 만들거나 열지 않는다.
+  let observedUserId: string | undefined;
   const saveSession = () => prisma.$transaction(async tx => {
+    // 공급자 시계가 앞서도 검증 중 탈퇴한 사용자의 요청을 탈퇴 이후 로그인으로 보지 않는다.
+    if (await isStaleLogin(tx, provider, providerUserId, Math.min(receivedAt, profile.issuedAt))) throw new InvalidIdentity();
     const account = await tx.account.findUnique({
       where: { provider_providerUserId: { provider, providerUserId } },
       include: { user: true },
     });
+    if (observedUserId && observedUserId !== account?.user.id) throw new InvalidIdentity();
+    observedUserId = account?.user.id;
     const owner = email && email !== account?.user.email
       ? await tx.user.findUnique({ where: { email }, select: { id: true } })
       : null;
@@ -110,6 +117,7 @@ export async function registerAuthRoute(app: FastifyInstance) {
   for (const provider of ["apple", "google"] as const) {
     app.post(`/auth/${provider}/native`, async (request, reply) => {
       reply.header("Cache-Control", "no-store");
+      const receivedAt = Date.now();
       const body = nativeAuthBody.safeParse(request.body);
       if (!body.success || (provider === "google" && !body.data.nonce)) {
         return reply.code(400).send({ message: "로그인 요청을 확인해 주세요." });
@@ -118,7 +126,7 @@ export async function registerAuthRoute(app: FastifyInstance) {
       try {
         const profile = await verifyNativeIdentity(provider, body.data.identityToken, body.data.nonce);
         if (provider === "apple") profile.name = body.data.fullName || null;
-        return reply.send(await signInWithProvider(provider, profile));
+        return reply.send(await signInWithProvider(provider, profile, receivedAt));
       } catch (error) {
         if (error instanceof InvalidIdentity) {
           return reply.code(401).send({ message: "로그인 정보가 유효하지 않아요. 다시 로그인해 주세요." });
@@ -161,6 +169,31 @@ export async function registerAuthRoute(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 
+  app.get("/auth/mcp/connections", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const auth = await resolveAuthorizedUserId(request, reply);
+    if (!auth) return;
+    return { connections: await connections(prisma, auth.userId) };
+  });
+
+  app.post("/auth/mcp/disconnect", { bodyLimit: 1024 }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const auth = await resolveAuthorizedUserId(request, reply);
+    if (!auth) return;
+    const body = disconnectBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ message: "연결 정보를 확인해 주세요." });
+    try {
+      await retryAuthWrite(() => prisma.$transaction(async tx => {
+        await assertAuthenticatedWrite(tx, { userId: auth.userId, sessionToken: auth.token });
+        await disconnect(tx, auth.userId, body.data.id);
+      }));
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof Error && error.message === "UNAUTHORIZED") return reply.code(401).send();
+      return reply.code(503).send({ message: "연결 목록을 다시 확인해 주세요." });
+    }
+  });
+
   app.post("/auth/account/delete", async (request, reply) => {
     const auth = await resolveAuthorizedUserId(request, reply);
     if (!auth) {
@@ -168,10 +201,12 @@ export async function registerAuthRoute(app: FastifyInstance) {
     }
 
     const { userId } = auth;
+    await ensureDeletionIndex(prisma);
 
     try {
       await retryAuthWrite(() => prisma.$transaction(async tx => {
         await assertAuthenticatedWrite(tx, { userId, sessionToken: auth.token });
+        await deleteMcpAccount(tx, userId);
         await tx.achievementEvent.deleteMany({ where: { userId } });
         await tx.achievementProgress.deleteMany({ where: { userId } });
         await tx.pushDeviceToken.deleteMany({ where: { userId } });
