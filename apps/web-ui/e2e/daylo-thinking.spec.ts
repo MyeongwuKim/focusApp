@@ -24,7 +24,8 @@ function dateKey(date: Date) {
 }
 async function applyDate(page:Page, key:string) {
   const calendar = page.getByRole("dialog", { name:"날짜 선택" });
-  if (key.slice(0,7) !== today.slice(0,7)) await calendar.getByLabel("다음 달").click();
+  const displayedMonth = await calendar.getByLabel("연월 이동").inputValue();
+  if (key.slice(0, 7) !== displayedMonth) await calendar.getByLabel("다음 달").click();
   await calendar.getByLabel(key).click();
   await calendar.getByRole("button", {name:/일 적용$/}).click();
 }
