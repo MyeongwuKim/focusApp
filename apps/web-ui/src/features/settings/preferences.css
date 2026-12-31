@@ -75,3 +75,13 @@ nav .pref-value { flex-shrink: 0; max-width: 42%; }
 }
 .daylo-root .time-picker-wheel { font-family: var(--daylo-numbers); font-variant-numeric: tabular-nums; }
 .daylo-root .time-picker-wheel-highlight-item { color: var(--daylo-primary); font-weight: 600; }
+.pref-connection { padding-block: 14px; }
+.pref-connection p { margin: 4px 0 0; color: var(--daylo-muted); font: 400 14px/1.45 var(--daylo-sans); }
+.pref-connection button {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  background: transparent;
+  border: none;
+  font: inherit;
+}

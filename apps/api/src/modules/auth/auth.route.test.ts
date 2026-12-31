@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAuthRoute } from "./auth.route.js";
 
 const db = vi.hoisted(() => ({
+  $runCommandRaw: vi.fn(),
   account: { findUnique: vi.fn(), create: vi.fn() },
   user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
   pushDeviceToken: { updateMany: vi.fn() },
@@ -35,6 +36,7 @@ describe("네이티브 로그인", () => {
     app = Fastify();
     await registerAuthRoute(app);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ keys: [publicJwk] })));
+    db.$runCommandRaw.mockResolvedValue({ ok: 1, cursor: { firstBatch: [] } });
     db.user.create.mockResolvedValue({ id: "new-user" });
   });
   afterEach(async () => {
@@ -56,6 +58,15 @@ describe("네이티브 로그인", () => {
   });
   const login = (identityToken: string, nonce: string) =>
     app.inject({ method: "POST", url: "/auth/google/native", payload: { identityToken, nonce } });
+
+  it("공급자 시계가 앞서도 삭제 이력의 기준은 요청 수신 시각을 넘지 않는다", async () => {
+    const { guardDuration } = await import("../../mcp/issuer/account-data.js");
+    const { nonce } = (await app.inject("/auth/google/challenge")).json();
+    const result = await login(signed({ nonce, iat: Math.floor(Date.now() / 1000) + 45 }), nonce);
+    expect(result.statusCode).toBe(200);
+    const cutoff = db.$runCommandRaw.mock.lastCall![0].pipeline[0].$match.expiresAt.$gt.$date;
+    expect(Date.parse(cutoff)).toBeLessThanOrEqual(Date.now() + guardDuration);
+  });
 
   it("Google 서명과 nonce를 확인하고 최초 로그인에만 새 계정과 세션을 만든다", async () => {
     const { nonce } = (await app.inject("/auth/google/challenge")).json();
@@ -91,6 +102,18 @@ describe("네이티브 로그인", () => {
     expect(db.account.findUnique).toHaveBeenCalledTimes(3);
     expect(db.oAuthNonce.create).toHaveBeenCalledTimes(1);
   });
+
+  it.each([null, { user: { id: "new-owner", email: "test@example.test" } }])(
+    "로그인 재시도 중 기존 계정이 사라지거나 바뀌면 새 가입·세션 발급을 중단한다", async replacement => {
+      const { nonce } = (await app.inject("/auth/google/challenge")).json();
+      db.account.findUnique.mockResolvedValueOnce({ user: { id: "original", email: "test@example.test" } })
+        .mockResolvedValueOnce(replacement);
+      db.user.update.mockRejectedValueOnce({ code: "P2034" });
+      expect((await login(signed({ nonce }), nonce)).statusCode).toBe(401);
+      expect(db.user.create).not.toHaveBeenCalled();
+      expect(db.session.create).not.toHaveBeenCalled();
+      expect(db.account.findUnique).toHaveBeenCalledTimes(2);
+    });
 
   it("가입 이메일만 일치하면 다른 사용자의 데이터에 자동으로 연결하지 않는다", async () => {
     const { nonce } = (await app.inject("/auth/google/challenge")).json();

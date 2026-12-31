@@ -50,12 +50,13 @@ function useDailyLogsByMonthQuery(monthKeys: string[], options?: MonthlyLogsQuer
   };
 }
 
-function useDailyLogByDateQuery(dateKey: string | null) {
+function useDailyLogByDateQuery(dateKey: string | null, activeView?: boolean) {
   return useQuery({
     queryKey: dailyLogByDateQueryKey(dateKey ?? ""),
     queryFn: () => fetchDailyLogByDate(dateKey as string),
-    enabled: Boolean(dateKey),
-    staleTime: 30 * 1000,
+    // 오버레이 뒤에 남은 홈 구독만 쉬었다가 같은 날짜로 돌아와도 다시 조회한다.
+    enabled: Boolean(dateKey) && activeView !== false,
+    staleTime: activeView === undefined ? 30 * 1000 : 0,
   });
 }
 
@@ -99,10 +100,12 @@ export function useDailyLogQuery(input?: {
   monthKeys?: string[];
   dateKey?: string | null;
   memoDateKey?: string | null;
+  /** 날짜 화면에서만 전달한다. 생략한 위젯·미리보기 등은 기존 캐시 정책을 따른다. */
+  activeView?: boolean;
   monthlyLogsOptions?: MonthlyLogsQueryOptions;
 }) {
   const monthlyLogsQuery = useDailyLogsByMonthQuery(input?.monthKeys ?? [], input?.monthlyLogsOptions);
-  const dailyLogByDate = useDailyLogByDateQuery(input?.dateKey ?? null);
+  const dailyLogByDate = useDailyLogByDateQuery(input?.dateKey ?? null, input?.activeView);
   const dailyLogMemo = useDailyLogMemoQuery(input?.memoDateKey ?? null);
   return {
     monthlyLogsQuery,

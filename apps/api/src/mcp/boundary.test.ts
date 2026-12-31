@@ -21,6 +21,7 @@ describe("MCP 실행 경계", () => {
   it("공유 앱 자격이나 운영 환경이 주입되면 DB를 열기 전에 거부한다", () => {
     expect(readMcpConfig(env).coreEnabled).toBe(false);
     expect(readMcpConfig(env).cardMode).toBe("off");
+    expect(readMcpConfig(env).deleteEnabled).toBe(false);
     expect(readMcpConfig(env).probe).toBe(false);
     expect(readMcpConfig(env).reviewerEnabled).toBe(false);
     for (const overrides of [
@@ -57,7 +58,11 @@ describe("MCP 실행 경계", () => {
     }
     await expect(restricted("https://appleid.apple.com/auth/token")).rejects.toThrow("denied");
     await expect(restricted("https://www.googleapis.com/oauth2/v3/certs", { method: "POST" })).rejects.toThrow("denied");
+    await expect(restricted("https://appleid.apple.com/auth/revoke")).rejects.toThrow("denied");
+    await expect(restricted("https://appleid.apple.com/auth/revoke?x=1", { method: "POST" })).rejects.toThrow("denied");
     expect(send).not.toHaveBeenCalled();
+    await restricted("https://appleid.apple.com/auth/revoke", { method: "POST" });
+    expect(send).toHaveBeenCalledWith(expect.any(Request), { redirect: "error" });
     await restricted("https://appleid.apple.com/auth/keys");
     expect(send).toHaveBeenCalledWith(expect.any(Request), { redirect: "error" });
   });

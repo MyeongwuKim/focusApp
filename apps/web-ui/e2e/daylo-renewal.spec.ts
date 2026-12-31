@@ -2226,3 +2226,101 @@ test("맞춤 알림은 동의한 뒤에만 추천하며 시각을 눌러도 저�
   expect(writes).toBe(0);
   await page.screenshot({path:info.outputPath("suggest.png")});
 });
+
+for (const [width, height] of [[390, 844], [1440, 900]]) {
+  test("MCP 계정 관리에서 취소 후 한 연결만 해제하고 앱 로그인을 유지한다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await installFixture(page);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.name));
+    const rows = ["a", "b"].map((letter, i) => ({
+      id: letter.repeat(64), scopes: i ? ["tasks:read"] : ["tasks:read", "tasks:create", "notes:write"],
+      createdAt: "2026-10-0" + (i + 1) + "T00:00:00Z", expiresAt: "2027-01-01T00:00:00Z",
+    }));
+    const requests: unknown[] = [];
+    await page.route("**/auth/mcp/connections", route => {
+      expect(route.request().headers().authorization === "Bearer test-daylo-token").toBe(true);
+      return route.fulfill({ json: { connections: rows } });
+    });
+    await page.route("**/auth/mcp/disconnect", route => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers().authorization === "Bearer test-daylo-token").toBe(true);
+      requests.push(route.request().postDataJSON());
+      rows.shift();
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto("/#/settings/account");
+    const group = page.getByRole("region", { name: "ChatGPT 연결" });
+    await expect(group.getByRole("button")).toHaveCount(2);
+    await expect(group).toContainText("할 일 조회 · 할 일 추가 · 메모 저장");
+    await expect(group).not.toContainText(rows[0].id);
+    expect(await page.locator(".preferences").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("mcp-account-" + width + ".png"), animations: "disabled" });
+    const first = group.getByRole("button").first();
+    await first.click();
+    await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    expect(requests).toEqual([]);
+    await first.click();
+    await page.getByRole("dialog").getByRole("button", { name: "해제" }).click();
+    await expect(group.getByRole("button")).toHaveCount(1);
+    await expect(group).not.toContainText("메모 저장");
+    expect(requests).toEqual([{ id: "a".repeat(64) }]);
+    await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("MCP 등록 후 앱 복귀 시 현재 페이지를 유지하고 브라우저와 Native 신호를 합친다", async ({ page }) => {
+  let log!: DailyLogPayload;
+  const today = await installFixture(page, { onReady: value => { log = value; } });
+  let reads = 0;
+  page.on("request", request => {
+    if (request.url().endsWith("/graphql") && request.method() === "POST") {
+      const { query, variables } = request.postDataJSON();
+      if (query.includes("query DailyLogByDate") && variables?.dateKey === today) reads++;
+    }
+  });
+  await page.goto("/#/date-tasks?date=" + today + "&page=page-b");
+  await expect(page.locator('[data-daylo-page-id="page-b"]')).toBeVisible();
+  const before = reads;
+  log.revision = 1;
+  log.todos.push(todo("remote", "page-a", "외부에서 추가한 일", 3));
+  log.pages![0].todoCount++;
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new CustomEvent("focus-hybrid-native-bridge", {
+      detail: { type: "RN_APP_STATE_CHANGED", payload: { isActive: true } },
+    }));
+  });
+  await expect.poll(() => reads).toBe(before + 1);
+  await expect(page.locator('[data-daylo-page-id="page-b"]')).toBeVisible();
+  await page.goto("/#/date-tasks?date=" + today + "&page=page-a");
+  await expect(page.getByText("외부에서 추가한 일", { exact: true }).first()).toBeVisible();
+});
+
+test("MCP 같은 날짜 홈으로 설정에서 돌아오면 열린 페이지를 유지하고 최신 일지를 읽는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let log!: DailyLogPayload;
+  const today = await installFixture(page, { onReady: value => { log = value; } });
+  await page.goto("/#/date-tasks?date=" + today + "&page=page-b");
+  const selected = page.locator('[data-daylo-page-id="page-b"]');
+  await expect(selected).toBeVisible();
+  await page.getByRole("button", { name: "메뉴 열기" }).click();
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await expect(page.getByRole("button", { name: /계정 관리/ })).toBeVisible();
+  log.revision = 1;
+  log.todos.push(todo("remote", "page-a", "외부에서 추가한 일", 3));
+  log.pages![0].todoCount++;
+  const refreshed = page.waitForRequest(request => {
+    if (!request.url().endsWith("/graphql") || request.method() !== "POST") return false;
+    const { query, variables } = request.postDataJSON();
+    return query.includes("query DailyLogByDate") && variables?.dateKey === today;
+  }, { timeout: 5000 });
+  await page.getByRole("button", { name: "뒤로 가기" }).click();
+  await refreshed;
+  await expect(selected).toBeVisible();
+  await expect(page.getByText("내일 준비하기", { exact: true }).first()).toBeVisible();
+  await swipe(page, '[data-daylo-todo-id="b1"] [data-daylo-todo-title]', 150, 3);
+  await expect(page.getByText("외부에서 추가한 일", { exact: true }).first()).toBeVisible();
+});

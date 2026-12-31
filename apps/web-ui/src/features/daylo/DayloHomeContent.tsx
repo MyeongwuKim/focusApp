@@ -41,7 +41,7 @@ import { ElasticRail, SlidingNumber } from "./ElasticRail";
 export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: string; search: string; isActive: boolean }) {
   const context = useDateTodosRouteContext();
   const { items, isItemsHydrating, session } = context;
-  const { dailyLogByDateQuery: query } = useDailyLogQuery({ dateKey });
+  const { dailyLogByDateQuery: query } = useDailyLogQuery({ dateKey, activeView: isActive });
   const log = query.data;
   const queryClient = useQueryClient();
   const { goPage } = useAppNavigation();

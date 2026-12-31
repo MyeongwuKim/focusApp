@@ -1,5 +1,6 @@
 import { createHash, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { MongoServerError, ObjectId, type Db } from "mongodb";
+import { deletionCollection, deletionKey, guardDuration } from "../issuer/account-data.js";
 import { random, type Profile } from "./social.js";
 
 // 신규 dev DB에 Prisma 고유 인덱스가 빠져 있다면 가입 경쟁뿐 아니라 기존 계정 조회도 신뢰할 수 없다.
@@ -18,9 +19,19 @@ export async function resolveAccount(db: Db, profile: Profile, signup: boolean) 
   const users = db.collection("User");
   const accounts = db.collection<{ userId: ObjectId; provider: string; providerUserId: string; createdAt: Date; updatedAt: Date }>("Account");
   const email = profile.email ?? `${provider}-${providerUserId}@oauth.local`;
+  // 이전 계정이 삭제되기 전 시작한 인증으로 재가입하거나 새 소유자의 세션을 발급하지 않는다.
+  async function assertFresh(session?: import("mongodb").ClientSession) {
+    const startedAt = Math.min(profile.startedAt ?? 0, (profile.iat ?? 0) * 1000);
+    const deleted = await db.collection<{ _id: string; expiresAt: Date }>(deletionCollection).findOne({
+      _id: deletionKey(provider, providerUserId),
+      expiresAt: { $gt: new Date(Math.max(Date.now(), startedAt + guardDuration - 1)) },
+    }, { session });
+    if (deleted) throw new Error("Sign in again");
+  }
   const session = db.client.startSession();
   try {
     return await session.withTransaction(async () => {
+      await assertFresh(session);
       const existing = await accounts.findOne(key, { session });
       if (existing) return existing.userId.toHexString();
       if (await users.findOne({ email }, { session, projection: { _id: 1 } })) {
@@ -37,6 +48,7 @@ export async function resolveAccount(db: Db, profile: Profile, signup: boolean) 
     if (!(error instanceof MongoServerError) || error.code !== 11000) throw error;
     const winner = await accounts.findOne(key);
     if (!winner) throw error;
+    await assertFresh();
     return winner.userId.toHexString();
   } finally {
     await session.endSession();
@@ -53,6 +65,7 @@ export const sessions = (db: Db) => db.collection<WebSession>("McpWebSession");
 export const reviewerName = /^[a-zA-Z0-9._-]{3,80}$/;
 
 export async function prepareIdentity(db: Db) {
+  await db.collection(deletionCollection).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await reviewers(db).createIndex({ username: 1 }, { unique: true });
   await counters(db).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await sessions(db).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });

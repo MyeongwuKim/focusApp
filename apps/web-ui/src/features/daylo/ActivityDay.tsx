@@ -47,7 +47,7 @@ function ActivityRail({ done, total }: { done: number; total: number }) {
 /** 선택일의 현재 완료율은 날짜 로그로 계산하고, 월별 활동의 실제 완료 이벤트와 구분한다. */
 export function ActivityDay({ dateKey, openMonth }: Props) {
   const { goPage } = useAppNavigation();
-  const { dailyLogByDateQuery: log } = useDailyLogQuery({ dateKey });
+  const { dailyLogByDateQuery: log } = useDailyLogQuery({ dateKey, activeView: true });
   const { scope, thoughtActionId, recap, history, generate, carry, undo, pending, processing, success, addedPlan, error } = useActivityDetail(
     dateKey, log.isPending ? null : log.data?.revision ?? 0,
   );

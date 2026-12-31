@@ -75,7 +75,9 @@ export function registerConfirmation(app: FastifyInstance, identity: Awaited<Ret
         await intents.cancel(accountId, id);
         return render(ko ? "취소했어요" : "Canceled", "");
       }
-      if (input.action === "confirm") return receipt(await intents.confirm(accountId, id, input.proof));
+      if (input.action === "confirm") {
+        return receipt(await intents.confirm(accountId, id, input.proof, undefined, () => reply.raw.destroyed));
+      }
       const ids = typeof input.ids === "string" ? [input.ids] : input.ids ?? [];
       const review = await intents.review(accountId, id, ids, !!input.includeNote);
       const counts = ko ? `할 일 ${ids.length}개 · 메모 ${review.includeNote ? 1 : 0}개`

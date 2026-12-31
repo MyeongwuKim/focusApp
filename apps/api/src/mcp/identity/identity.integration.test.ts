@@ -5,6 +5,7 @@ import Fastify from "fastify";
 import { MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { provisionReviewer, registerIdentity } from "./index.js";
+import { deleteWebAccount, deletionCollection, deletionKey, guardDuration } from "../issuer/account-data.js";
 import { resolveAccount } from "./accounts.js";
 import * as social from "./social.js";
 
@@ -137,6 +138,27 @@ describe.skipIf(!local)("웹 세션 격리 · 임시 MongoDB", () => {
     const users = await Promise.all([1, 2, 3].map(() => resolveAccount(db, first, true)));
     expect(new Set(users).size).toBe(1);
     expect(await prisma.account.count({ where: { providerUserId: first.sub } })).toBe(1);
+  });
+
+  it("탈퇴 전 시작한 인증의 지연 도착을 거절하고 이후의 명시적 가입은 허용한다", async () => {
+    const original = { ...profile, sub: sub + "-deleted", email: null, startedAt: Date.now() - 2000,
+      iat: Math.floor(Date.now() / 1000) - 2 };
+    const userId = (await resolveAccount(db, original, true))!;
+    await client.withSession(session => session.withTransaction(() => deleteWebAccount(db, session, userId)));
+    const tombstones = db.collection<{ _id: string; expiresAt: Date }>(deletionCollection);
+    const _id = deletionKey(original.provider, original.sub);
+    const guard = (await tombstones.findOne({ _id }))!;
+    expect(Object.keys(guard).sort()).toEqual(["_id", "expiresAt"]);
+    const later = guard.expiresAt.getTime() - guardDuration + 2000;
+    const iat = Math.floor(later / 1000);
+    await expect(resolveAccount(db, { ...original, iat }, true)).rejects.toThrow("Sign in again");
+    expect(await prisma.account.count({ where: { providerUserId: original.sub } })).toBe(0);
+    const next = await resolveAccount(db, { ...original, startedAt: later, iat }, true);
+    expect(next).toBeTruthy();
+    expect(next).not.toBe(userId);
+    await expect(resolveAccount(db, original, false)).rejects.toThrow("Sign in again");
+    await tombstones.updateOne({ _id }, { $set: { expiresAt: new Date(0) } });
+    expect(await resolveAccount(db, original, false)).toBe(next);
   });
 
   it("모바일에서 만든 계정은 웹에서 이메일이 없어도 같은 sub와 ID를 유지한다", async () => {

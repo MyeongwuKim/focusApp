@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { MongoServerError, type ClientSession, type MongoClient } from "mongodb";
+import { ownerTag } from "../issuer/account-data.js";
 import type { Access, Draft } from "./contracts.js";
 import { appendTasks, snapshotTasks, type Snapshot } from "./tasks.js";
 import { saveNote } from "./notes.js";
@@ -12,7 +13,8 @@ type Options = {
   origin: string;
   clientId: string;
   active(access: Access): Promise<boolean>;
-  fence(session: ClientSession, access: Access): Promise<void>;
+  family(grantId: string): string;
+  fence(session: ClientSession, access: Access, stage: "prepare" | "confirm"): Promise<void>;
 };
 
 type Candidate = { draft: Draft; ids: string[]; snapshot: Snapshot };
@@ -28,7 +30,7 @@ type Payload = { access: Access } & (
   | { candidate: Candidate; decision?: Selection & { digest: string } }
   | { receipt: Receipt; digest: string }
 );
-type Row = { _id: string; id: string; fingerprint: string; expiresAt: Date; sealed: string };
+type Row = { ownerTag?: string; family?: string; _id: string; id: string; fingerprint: string; expiresAt: Date; sealed: string };
 
 const pendingMs = 10 * 60_000;
 const receiptMs = 24 * 60 * 60_000;
@@ -54,11 +56,13 @@ function requireScopes(access: Access, draft: Draft) {
  * _id는 동일한 준비 요청을 직렬화하는 키다. 웹에는 버전마다 바뀌는 id만 노출한다.
  * 확정 시 같은 문서 안에서 암호화한 초안을 영수증으로 대체해 별도 소비 기록과의 불일치를 막는다.
  */
-export async function createIntents({ cardMode = "off", mongo, secret, origin, clientId, active, fence }: Options) {
+export async function createIntents({ cardMode = "off", mongo, secret, origin, clientId, active, fence, family }: Options) {
   const db = mongo.db();
   const records = db.collection<Row>("McpIntent");
   await records.createIndex({ id: 1 }, { unique: true });
   await records.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await records.createIndex({ ownerTag: 1, family: 1 });
+  await records.createIndex({ family: 1 });
   const digest = (...parts: unknown[]) => createHmac("sha256", secret)
     .update(JSON.stringify([origin, clientId, ...parts])).digest("hex");
   const key = Buffer.from(digest("intent-encryption-v1"), "hex");
@@ -79,6 +83,14 @@ export async function createIntents({ cardMode = "off", mongo, secret, origin, c
     cipher.setAAD(aad(row));
     cipher.setAuthTag(bytes.subarray(12, 28));
     return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString());
+  }
+
+  // 이전 버전의 암호화 문서에 삭제용 색인을 보완한다. 인증 판단에는 복호화한 원본만 사용한다.
+  const tags = (access: Access) => ({ ownerTag: ownerTag(access.accountId), family: family(access.grantId) });
+  for await (const row of records.find({ ownerTag: { $exists: false }, expiresAt: { $gt: new Date() } })) {
+    let access: Access;
+    try { access = open(row).access; } catch { continue; }
+    await records.updateOne({ _id: row._id, sealed: row.sealed }, { $set: tags(access) });
   }
 
   async function read(accountId: string, id: string, session?: ClientSession) {
@@ -122,16 +134,20 @@ export async function createIntents({ cardMode = "off", mongo, secret, origin, c
 
       // 만료됐거나 앱이 대상 일지를 변경했다면 새 버전으로 교체한다. 기존 링크와 확인값은 무효다.
       const data: Payload = { access, candidate: { draft, ids: draft.tasks.map(() => randomUUID()), snapshot } };
-      const next = seal({ _id, fingerprint, id: randomUUID(), expiresAt: new Date(Date.now() + pendingMs) }, data);
-      if (previous) {
-        if ((await records.replaceOne({ _id, sealed: previous.sealed }, next)).matchedCount) return preview(next, data);
-      } else {
-        try {
-          await records.insertOne(next);
-          return preview(next, data);
-        } catch (error) {
-          if (!(error instanceof MongoServerError) || error.code !== 11000) throw error;
-        }
+      const next = seal({ _id, ...tags(access), fingerprint, id: randomUUID(), expiresAt: new Date(Date.now() + pendingMs) }, data);
+      // 탈퇴·연결 해제와 같은 문서를 갱신해 폐기 후 늦게 도착한 준비 요청을 차단한다.
+      try {
+        const saved = await mongo.withSession(session => session.withTransaction(async () => {
+          await fence(session, access, "prepare");
+          if (previous) {
+            return (await records.replaceOne({ _id, sealed: previous.sealed }, next, { session })).matchedCount;
+          }
+          await records.insertOne(next, { session });
+          return 1;
+        }, { timeoutMS: 10_000 }));
+        if (saved) return preview(next, data);
+      } catch (error) {
+        if (!(error instanceof MongoServerError) || error.code !== 11000) throw error;
       }
     }
     throw invalid();
@@ -183,7 +199,7 @@ export async function createIntents({ cardMode = "off", mongo, secret, origin, c
     if (!("candidate" in data) || !(await records.deleteOne({ id, sealed: row.sealed })).deletedCount) throw invalid();
   }
 
-  async function confirm(accountId: string, id: string, proof: string, cardAccess?: Access): Promise<Receipt> {
+  async function confirm(accountId: string, id: string, proof: string, cardAccess?: Access, disconnected?: () => boolean): Promise<Receipt> {
     if (typeof proof !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(proof)) throw invalid();
     const expected = digest(cardAccess ? "card-" + cardMode : "web", id, proof);
     return mongo.withSession(session => session.withTransaction(async () => {
@@ -192,14 +208,14 @@ export async function createIntents({ cardMode = "off", mongo, secret, origin, c
       const stored = "receipt" in data ? data.digest : data.decision?.digest;
       if (!stored || !timingSafeEqual(Buffer.from(stored), Buffer.from(expected))) throw invalid();
       if ("receipt" in data) return data.receipt;
-      if (!data.decision) throw invalid();
+      if (!data.decision || disconnected?.()) throw invalid();
 
       const { draft, ids, snapshot } = data.candidate;
       const { selected, includeNote } = data.decision;
       requireScopes(data.access, draft);
       // 무저장 검증은 선택 검증까지만 반복 가능하며 웹 확인 링크를 유지한다.
       if (cardAccess && cardMode === "dry-run") return { taskIds: [] };
-      await fence(session, data.access);
+      await fence(session, data.access, "confirm");
       const tasks = draft.tasks.filter((_, i) => selected.includes(ids[i]));
       const taskIds = tasks.length ? await appendTasks(db, session, accountId, tasks, snapshot) : [];
       if (taskIds.length !== selected.length || new Set(taskIds).size !== taskIds.length) throw invalid();
@@ -210,7 +226,8 @@ export async function createIntents({ cardMode = "off", mongo, secret, origin, c
       const done = seal({ ...row, expiresAt: new Date(Date.now() + receiptMs) },
         { access: data.access, receipt, digest: expected });
       const result = await records.replaceOne({ id, sealed: row.sealed, expiresAt: { $gt: new Date() } }, done, { session });
-      if (!result.matchedCount) throw invalid();
+      // 응답 연결이 이미 끊겼다면 커밋 전까지만 롤백한다. 커밋 이후에는 같은 영수증으로 확인한다.
+      if (!result.matchedCount || disconnected?.()) throw invalid();
       return receipt;
     }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, timeoutMS: 10_000 }));
   }

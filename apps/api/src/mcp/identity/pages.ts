@@ -62,3 +62,51 @@ export function errorPage(reply: FastifyReply, lang: Lang) {
   return page(reply.code(401), lang, lang === "ko" ? "로그인을 마치지 못했어요" : "Could not sign in",
     lang === "ko" ? "ChatGPT에서 다시 연결해 주세요." : "Please reconnect from ChatGPT.");
 }
+
+export type Connection = { id: string; createdAt: string; expiresAt: string; scopes: string[] };
+
+export function managementPage(reply: FastifyReply, lang: Lang, label: string,
+  connections: Connection[], csrf: (action: string) => string, canDelete: boolean) {
+  const ko = lang === "ko";
+  const action = (path: string, text: string, id = "") =>
+    `<form method="post" action="/account/${path}"><input type="hidden" name="csrf" value="${csrf(path + id)}">
+    ${id ? `<input type="hidden" name="id" value="${id}">` : ""}<button>${text}</button></form>`;
+  const names = new Map([
+    ["tasks:read", ko ? "할 일 조회" : "Read tasks"],
+    ["tasks:create", ko ? "할 일 등록" : "Create tasks"],
+    ["notes:write", ko ? "메모 저장" : "Save notes"],
+  ]);
+  const list = connections.map(connection => {
+    if (!/^[a-f0-9]{64}$/.test(connection.id)) throw new Error("Invalid connection");
+    const date = (value: string) => new Date(value).toISOString().slice(0, 19).replace("T", " ");
+    return `<section><p>${connection.scopes.map(scope => names.get(scope)).filter(Boolean).join(" · ")}</p>
+      <p>${ko ? "연결" : "Connected"} ${date(connection.createdAt)} UTC<br>
+      ${ko ? "만료" : "Expires"} ${date(connection.expiresAt)} UTC</p>
+      ${action("disconnect", ko ? "이 연결 해제" : "Disconnect", connection.id)}</section>`;
+  }).join("");
+  return page(reply, lang, ko ? "ChatGPT 연결 관리" : "Manage ChatGPT connections",
+    `<p>${label.replace(/[^a-zA-Z0-9@._* +~-]/g, "")}</p>
+    ${list || (ko ? "활성 연결이 없어요." : "No active connections.")}
+    <p>${ko ? "연결을 해제해도 저장한 기록은 유지돼요." : "Disconnecting keeps saved records."}</p>
+    ${action("logout", ko ? "웹 로그아웃" : "Sign out of the web")}
+    ${canDelete ? `<details><summary>${ko ? "Daylo 계정 삭제" : "Delete Daylo account"}</summary>
+      <p>${ko ? "다시 로그인한 뒤 삭제 여부를 결정할 수 있어요." : "Sign in again to review account deletion."}</p>
+      ${action("delete/start", ko ? "본인 확인하기" : "Verify identity")}</details>` : ""}`);
+}
+
+export function deletionPage(reply: FastifyReply, lang: Lang, csrf: string, label: string) {
+  const ko = lang === "ko";
+  return page(reply, lang, ko ? "Daylo 계정을 삭제할까요?" : "Delete your Daylo account?",
+    `<p>${label.replace(/[^a-zA-Z0-9@._* +~-]/g, "")}</p><p>${ko ? "앱과 웹에서 로그아웃되고 모든 연결과 할 일, 메모, 활동 기록이 영구 삭제돼요. 복구할 수 없어요."
+      : "You will be signed out of the app and web. All connections, tasks, notes and activity will be permanently deleted. This cannot be undone."}</p>
+    <form method="post" action="/account/delete/confirm"><input type="hidden" name="csrf" value="${csrf}">
+    <button name="decision" value="cancel">${ko ? "취소" : "Cancel"}</button>
+    <button name="decision" value="delete">${ko ? "계정 영구 삭제" : "Permanently delete account"}</button></form>`);
+}
+
+export function deletedPage(reply: FastifyReply, lang: Lang, manual: boolean) {
+  const ko = lang === "ko";
+  return page(reply, lang, ko ? "Daylo 계정이 삭제됐어요" : "Daylo account deleted",
+    manual ? `<p>${ko ? "Apple 연결 해제를 확인하지 못했어요." : "Could not verify Apple revocation."}</p>
+      <a href="https://support.apple.com/en-us/102571" rel="noreferrer">${ko ? "Apple에서 직접 연결 해제하기" : "Disconnect manually with Apple"}</a>` : "");
+}

@@ -2,6 +2,7 @@
 const allowed = new Map([
   ["https://oauth2.googleapis.com/token", "POST"],
   ["https://www.googleapis.com/oauth2/v3/certs", "GET"],
+  ["https://appleid.apple.com/auth/revoke", "POST"],
   ["https://appleid.apple.com/auth/token", "POST"],
   ["https://appleid.apple.com/auth/keys", "GET"],
 ]);
