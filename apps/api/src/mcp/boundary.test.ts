@@ -50,6 +50,8 @@ describe("MCP 실행 경계", () => {
       "https://app.test/api/notifications/batch/run", "https://oauth2.googleapis.com/token?x=1"]) {
       await expect(restricted(url, { method: "POST" })).rejects.toThrow("denied");
     }
+    await expect(restricted("https://appleid.apple.com/auth/token")).rejects.toThrow("denied");
+    await expect(restricted("https://www.googleapis.com/oauth2/v3/certs", { method: "POST" })).rejects.toThrow("denied");
     expect(send).not.toHaveBeenCalled();
     await restricted("https://appleid.apple.com/auth/keys");
     expect(send).toHaveBeenCalledWith(expect.any(Request), { redirect: "error" });

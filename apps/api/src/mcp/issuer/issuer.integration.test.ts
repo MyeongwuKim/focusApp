@@ -96,6 +96,33 @@ describe.skipIf(!isolated)("Daylo MCP authorization", () => {
   const exchange = (payload: Record<string, string>) => post(apps[0], "/oauth/token", payload);
   const refresh = (refresh_token: string) => exchange({ refresh_token, resource, grant_type: "refresh_token" });
 
+  it.each(["/oauth/token", "/oauth/revoke"])("%s 폼 크기와 중복 필드를 검증한다", async url => {
+    const form = "application/x-www-form-urlencoded";
+    const send = (payload: string, type = form) => apps[0].inject({
+      method: "POST", url, payload, headers: { host, authorization, "content-type": type },
+    });
+    const valid = url === "/oauth/token"
+      ? new URLSearchParams(await codeExchange()).toString()
+      : "token=unknown";
+    const boundary = (valid + "&padding=").padEnd(56 * 1024, "x");
+    expect((await send("{}", "application/json")).statusCode).toBe(415);
+    expect((await send(boundary + "x")).statusCode).toBe(413);
+    expect((await send(valid + "&extra=1&%65xtra=2")).statusCode).toBe(400);
+    expect((await send(boundary)).statusCode).toBe(200);
+  });
+
+  it("refresh 직접 철회 시 같은 연결만 종료하고 다른 연결은 유지한다", async () => {
+    const first = (await exchange(await codeExchange())).json();
+    const other = (await exchange(await codeExchange())).json();
+    expect(await issuer.verify(first.access_token)).toBeTruthy();
+    const revoked = await post(apps[1], "/oauth/revoke", { token: first.refresh_token, token_type_hint: "refresh_token" });
+    expect(revoked.statusCode).toBe(200);
+    expect(await issuer.verify(first.access_token)).toBeNull();
+    expect((await refresh(first.refresh_token)).statusCode).toBe(400);
+    expect(await issuer.verify(other.access_token)).toBeTruthy();
+    expect((await refresh(other.refresh_token)).statusCode).toBe(200);
+  });
+
   it("고정 issuer와 S256만 게시하고 잘못된 resource, redirect, PKCE, scope를 거절한다", async () => {
     const metadata = await apps[0].inject({ url: "/.well-known/oauth-authorization-server",
       headers: { host, "x-forwarded-host": "wrong.example.test" } });

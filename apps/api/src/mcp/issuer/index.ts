@@ -99,7 +99,8 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
 
   // 앱 자체 세션 검사와 분리하며 라이브러리의 임의 라우트가 노출되지 않게 한다.
   function mount(method: "GET" | "POST", url: string) {
-    app.route({ method, url, async handler(req, reply) {
+    // Fastify가 먼저 읽는 token·revoke 폼에도 oidc-provider의 스트림 상한을 적용한다.
+    app.route({ method, url, bodyLimit: 56 * 1024, async handler(req, reply) {
       if (req.headers.host !== host) return reply.code(400).send({ error: "invalid_request" });
       if (url === routes.authorization) {
         const p = new URL(req.url, origin).searchParams;
@@ -118,6 +119,10 @@ export async function createIssuer(app: FastifyInstance, options: Options) {
           return reply.code(415).send({ error: "invalid_request" });
         }
         const body = req.body as Record<string, unknown>;
+        // 이 서버는 단일 resource만 지원한다. 중복 필드는 provider 재직렬화 전에 거부한다.
+        if (!body || Object.values(body).some(value => typeof value !== "string")) {
+          return reply.code(400).send({ error: "invalid_request" });
+        }
         if (url === routes.token) {
           if (body?.resource !== resource) return reply.code(400).send({ error: "invalid_target" });
           if (body.grant_type === "authorization_code" && body.redirect_uri !== redirectUri) {
