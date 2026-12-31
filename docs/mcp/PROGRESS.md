@@ -95,9 +95,10 @@
 | E07b · 2026-12-28 | aab7efa · Node 24.22.3, pnpm 10.20.0, node scripts/qa/run.mjs ci api 및 pnpm -C apps/api exec tsc --noEmit | API 428/428(기존 394와 MCP 34), 스크립트 6/6, 빌드·타입 통과. 임시 MongoDB와 실제 인가 서버 두 인스턴스, 모의 Google·Apple 서명, SDK Client. 인증 자격 교차 6종 거부, 동시 갱신·철회·TTL 및 앱 세션·푸시 보존 확인. 로컬 .qa/part-api/index.html |
 | E07c · 2026-12-28 | 로컬 HTTPS, 격리 DB, 합성 심사 계정, Chromium 및 Inspector CLI 2.21.0 | 한국어 390×844 승인·거절과 영어 1440×900 승인 3/3, tools/list 및 tools/call(daylo_probe) 통과. 실제 SDK가 철회 후 401 확인. 카드 UI는 모의 호스트에서 키보드 선택·승인 거절·취소 확인. ChatGPT 승인 실측 아님 |
 | E07d · 2026-12-28 | 독립 QA·코드 리뷰·보안 검토, [PR #4](https://github.com/MyeongwuKim/focusApp/pull/4) | 브라우저 Origin 오류와 앱 환경 자동 로딩을 [기술 사례](../TROUBLESHOOTING.md)에 기록. 테스트 sub 허용 목록 재검사, 동의 계정 표시, primary 읽기·majority 쓰기 반영 후 재검토. CI 결과는 PR에서 확인 |
-| E08 · 2026-12-29 | 개발 Cloud Run, Google 로그인, ChatGPT 웹 | 연결·동의·무저장 카드 성공(6절). 실제 연결 해제와 재연결, Apple 및 iPhone 검증 대기 |
+| E08 · 2026-12-29 | 개발 Cloud Run, Google 로그인, ChatGPT 웹 | 연결·동의·무저장 카드 성공(6절). 이후 Apple 재연결은 E11 참조 |
 | E09 · 2026-12-29 | 431c87f · node scripts/qa/run.mjs ci api 및 pnpm -C apps/api exec tsc --noEmit | API 428/428, 스크립트 6/6, 빌드·타입 통과. 임시 MongoDB와 Fastify inject, SDK로 철회·새 쿠키·재동의·재접속 성공, 이전 토큰 401, 별도 모바일 세션·푸시 레코드 불변. 심사 설정을 끈 두 번째 서버에서 기존 웹 세션과 유효한 토큰 거부. 독립 QA·코드·보안 검토 후 종료 절차 보완. 개발 서버 미반영 |
 | E10 · 2026-12-29 | 독립 모바일 회귀 · node --import ./scripts/qa/native.mjs --test apps/mobile/tests/*.test.mjs apps/mobile/scripts/*.test.js | 로더 없이 5건 실패 후 저장소 로더 적용 97/97, API 집중·알림 55/55, 모바일 tsc 통과. lint 오류 0, 기존 app/index.tsx:688 경고 1. 실제 푸시·기기 세션 미확인 |
+| E11 · 2026-12-31 | 개발 Cloud Run, Apple 기존 계정, ChatGPT 웹 | 철회 및 Apple 재연결 후 사용자가 무저장 카드 최종 성공 문구 확인. 실기기 세션·푸시 검증 대기 |
 
 **회귀 기준** — 변경 영역별 단위 검사, 타입·lint, API 빌드·격리 MongoDB 통합, 영향 있는 Web UI E2E와 모바일 실기기 회귀를 실행한다. 기존 앱 로그인·푸시, 원문 저장과 AI 변환, 날짜·페이지·이월, 집중·휴식·Live Activity, 계정 삭제를 확인한다. 주요 변경은 독립 QA·코드 검토, 인증·데이터·인프라는 방어적 보안 검토가 필요하다. 이전 앱 테스트 성적을 MCP 통과 근거로 사용하지 않는다.
 
@@ -199,7 +200,7 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 - **D3 보안 판정** — 카드 확인값은 2분 이내 재사용할 수 있고 취소는 화면에서만 처리한다. 독립 보안 검토에서 실제 사용자 승인 증거가 부족하다고 판정했다. 추후 쓰기는 안전성 재검증 전까지 Daylo 웹에서 확인한다. P1에는 저장 경로를 열지 않는다.
 - **D2 개발 설정 · 2026-12-30** — 사용자 화면에서 운영과 테스트 앱 각각 독립 primary 선택 확인. 개발용 Services ID com.myeongwu.focushybrid.mcp.dev에 테스트 앱 com.myeongwu.focushybrid.t와 개발 콜백을 지정했다. Secret Manager 버전 1의 키 일치와 개발 실행 계정 직접 권한 확인. focus-mcp-dev-02010-vsr에 기존 이미지·환경 유지, 트래픽 100%. 실제 개발 HTTPS에서 로그인 화면 200, Apple·Google 각각 303 및 목적지·client ID·callback·state·nonce 확인, 미인증 MCP 401, GraphQL 404. 공급자 로그인 전 중단. 기존 Google 테스트 대상만 허용 중으로 Apple 테스트 계정 지정과 코드 교환·앱 계정 일치 미검증. 운영 그룹 변경 없음.
 - **D2 테스트 계정 · 2026-12-31** — 사용자가 개발 앱 Apple 테스트를 혼자 진행했다고 확인했다. 개발 DB에서 Apple 계정 1건과 연결 사용자 1명, 해당 사용자의 연결 계정 1건을 재확인하고 해당 sub 해시만 기존 Google 허용 목록에 추가했다. focus-mcp-dev-02011-6cx에 트래픽 100%, 동일 이미지·실행 계정 및 나머지 환경 설정 유지 확인. 개발 HTTPS에서 두 로그인 경로 200→303, 공급자 주소·client ID·callback·state·nonce 확인, 미인증 MCP 401. 실제 ChatGPT 연결 해제·Apple 재인증·동의와 기존 앱 계정 일치 검증은 대기 중이다.
-- **D2 Apple 재연결 · 2026-12-31** — 사용자 동의 직후 개발 서버에서 철회 POST 200, Apple 콜백 POST 303, 토큰 교환 POST 200 각 1건 확인. 기존 허용 Apple 계정과 연결 사용자 각 1건, 해당 사용자 웹 세션·유효 grant·그 grant의 신규 access 및 refresh 토큰 각 1건 확인. 앱→웹 계정 일치 확인. 철회 대상 토큰의 재사용 거부는 격리 시험에서만 확인했다. 현재 Codex의 daylo_probe 호출은 Unknown tool(-32001), 해당 시간대 서버 /mcp 요청 미관측. ChatGPT 웹에서 새 연결로 카드 호출과 실기기 세션·푸시 검증 대기.
+- **D2 Apple 재연결 · 2026-12-31** — 사용자 동의 직후 개발 서버에서 철회 POST 200, Apple 콜백 POST 303, 토큰 교환 POST 200 각 1건 확인. 기존 허용 Apple 계정과 연결 사용자 각 1건, 해당 사용자 웹 세션·유효 grant·그 grant의 신규 access 및 refresh 토큰 각 1건 확인. 앱→웹 계정 일치 확인. 철회 대상 토큰의 재사용 거부는 격리 시험에서만 확인했다. 현재 Codex의 daylo_probe 호출은 Unknown tool(-32001), 해당 시간대 서버 /mcp 요청 미관측. 이후 ChatGPT 웹에서 새 연결로 사용자가 최종 성공 문구를 확인했다. widget.ts에서 verified=true와 saved=false가 필요하다. 당시 개발 리비전의 15분간 /mcp POST 집계는 200 8건, 202 4건, 400 4건이다. 개별 호출과의 대응 및 400 원인은 미확인이다. 실제 저장 승인 안전성은 미입증이다.
 - **P5 전** — 기존 운영 명의의 게시자 인증·조직 권한, 한국 제공 설정, 도메인 검증, 공개 URL과 심사 자료를 준비한다. 운영 배포·제출·게시 승인을 각각 따로 받는다.
 
 ### 개발 서비스 실행 계약
@@ -211,7 +212,7 @@ Daylo는 승인된 Tool 스키마를 버전별 보관하고 CI에서 차이를 �
 - MCP_TEST_SUBJECTS는 google 또는 apple 뒤에 콜론과 해당 테스트 sub의 SHA-256 소문자 hex를 붙여 쉼표로 구분한다. 기본은 소셜 계정 전체 거부다. 제거 시 전체 인스턴스의 설정 교체가 필요하다. 심사 자격은 [전용 오프라인 함수](../../apps/api/src/mcp/identity/accounts.ts)로만 발급·비활성화한다.
 - 431c87f부터 MCP_REVIEWER_ENABLED=1일 때만 심사 화면과 인증을 연다. 종료 시 disableReviewer로 각 계정을 비활성화하고 세션 삭제·grant 철회를 확인한 뒤 모든 인스턴스에서 설정을 끈다. 설정만 껐다가 다시 켜면 만료 전 자격이 살아날 수 있다.
 - ChatGPT 개발 연결 URL은 전용 origin의 /mcp다. MCP_PROBE=1에서만 합성 카드 세 도구를 제공한다. 동일 확인값의 유효기간 내 반복 검증은 가능하며 저장은 전혀 하지 않는다. 이 방식을 실제 쓰기에 사용하지 않는다. 카드 안전성 판정 전에는 웹 대체 원칙을 유지한다.
-- P1 잔여 사항은 실제 연결 철회·재접속, 양방향 계정 일치와 실기기 회귀, 개발망 외부 통신 제한 확인, Fastify 본문 선파싱에 대한 oidc-provider 경고다. 운영 배포와 실제 사용자 가입은 열지 않는다.
+- P1 잔여 사항은 실제 철회 토큰 재사용 차단 확인, 양방향 계정 일치와 실기기 회귀, 개발망 외부 통신 제한 확인, Fastify 본문 선파싱에 대한 oidc-provider 경고다. 운영 배포와 실제 사용자 가입은 열지 않는다.
 
 ### 월 운영비 추정 · USD
 
