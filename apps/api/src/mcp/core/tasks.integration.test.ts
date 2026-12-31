@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { MongoClient, ObjectId, type Db } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DailyLogRepository } from "../../modules/daily-log/daily-log.repository.js";
 import { appendTasks, listTasks, snapshotTasks, type Snapshot } from "./tasks.js";
 import type { Task } from "./contracts.js";
 
@@ -41,6 +42,38 @@ describe.skipIf(!isolated)("MCP daily log adapter • isolated replica set", () 
     try {
       const log = await prisma.dailyLog.findFirstOrThrow({ where: { userId, dateKey: from } });
       expect(log.todos).toMatchObject([{ id, pageId: log.pages[0].id, content: "산책", scheduledStartAt: new Date(tasks[0].scheduledAt) }]);
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
+  it("같은 버전에서 시작한 기존 앱의 집중 변경과 MCP 추가 중 한쪽만 저장하고 재시도하면 둘 다 보존한다", async () => {
+    const userId = user();
+    const initial = [{ date: from, title: "집중" }];
+    const [original] = await commit(userId, initial, await snapshotTasks(db, userId, initial));
+    const prisma = new PrismaClient({ datasourceUrl: url! });
+    const repository = new DailyLogRepository(prisma);
+    const read = () => prisma.dailyLog.findFirstOrThrow({ where: { userId, dateKey: from } });
+    const startedAt = new Date();
+    const startFocus = (log: Awaited<ReturnType<typeof read>>) => repository.replaceTodos(userId, from,
+      log.todos.map(t => t.id === original ? { ...t, startedAt } : t), log);
+    const batch = [{ date: from, title: "추가" }];
+    try {
+      const prior = await read();
+      const preview = await snapshotTasks(db, userId, batch);
+      const [mobile, mcp] = await Promise.allSettled([startFocus(prior), commit(userId, batch, preview)]);
+      expect([mobile, mcp].filter(r => r.status === "fulfilled")).toHaveLength(1);
+      if (mobile.status === "rejected") {
+        expect(mobile.reason.message).toBe("DAILY_LOG_CONFLICT");
+        await startFocus(await read());
+      } else {
+        expect(mcp).toMatchObject({ status: "rejected", reason: { message: "DAILY_LOG_CONFLICT" } });
+        await commit(userId, batch, await snapshotTasks(db, userId, batch));
+      }
+      expect(await read()).toMatchObject({ revision: 3, todos: [
+        { id: original, startedAt }, { content: "추가", startedAt: null },
+      ] });
+      expect(await db.collection("McpSource").countDocuments({ userId })).toBe(2);
     } finally {
       await prisma.$disconnect();
     }
