@@ -1,6 +1,6 @@
 # Daylo MCP 기술 설계안
 
-2026-12-31 · 기준 develop 8b6ef43 · Phase 1 실연동 검증 중 · Phase 2 격리 개발 중
+2026-12-31 · 기준 develop 8b6ef43 · Phase 1 실연동 검증 중 · Phase 2 개발 서버 검증 중
 
 [제품 범위](PRODUCT.md) · [결정·검증·출시 관리](PROGRESS.md) · [기존 아키텍처](../ARCHITECTURE.md)
 
@@ -8,7 +8,7 @@
 
 ## 1. 시스템 경계
 
-**P1 구현 범위** — [MCP 전용 서버](../../apps/api/src/mcp/server.ts)는 기존 API와 별도로 실행한다. 로컬 Prisma Client가 앱 환경 파일을 자동으로 읽는 문제를 피하기 위해 웹 인증은 MongoDB 드라이버로 기존 Prisma User·Account 계약과 고유 인덱스를 검증한다. 기존 앱의 인증·스키마는 변경하지 않았다. 개발 서버에서는 [합성 카드](../../apps/api/src/mcp/probe/index.ts)만 선택적으로 노출한다.
+**P1 구현 범위** — [MCP 전용 서버](../../apps/api/src/mcp/server.ts)는 기존 API와 별도로 실행한다. 로컬 Prisma Client가 앱 환경 파일을 자동으로 읽는 문제를 피하기 위해 웹 인증은 MongoDB 드라이버로 기존 Prisma User·Account 계약과 고유 인덱스를 검증한다. 기존 앱의 인증·스키마는 변경하지 않았다. P1 개발 서버에서는 [합성 카드](../../apps/api/src/mcp/probe/index.ts)만 선택적으로 노출했다.
 
 **P2 격리 구현** — 기본값은 꺼짐이다. `MCP_CORE_ENABLED=1`에서만 [세 도구](../../apps/api/src/mcp/core/tools.ts)와 [웹 확인](../../apps/api/src/mcp/core/web.ts)을 연다. 합성 심사 계정은 업무 데이터에 접근할 수 없다. `MCP_TIME_ZONE` 기본값은 Asia/Seoul이다. 동의한 시간대가 없거나 바뀐 연결에는 재동의가 필요하다. 준비 링크의 GET은 저장하지 않는다. 같은 계정의 웹 세션에서 선택 검토와 최종 등록을 각각 POST한다. 혼합 요청의 메모는 기본 미선택이며 쓰기 전용 연결에는 기존 제목과의 중복 여부를 반환하지 않는다.
 
