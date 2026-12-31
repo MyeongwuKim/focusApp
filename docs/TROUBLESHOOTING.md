@@ -673,3 +673,30 @@ MCP 인가 서버의 토큰·철회 경로에서 Fastify가 56 KiB까지만 읽�
 - [미리보기 비교](../apps/api/src/mcp/core/intents.ts)
 - [페이지 생성 조건](../apps/api/src/mcp/core/tasks.ts)
 - [동시 재요청 회귀 테스트](../apps/api/src/mcp/core/intents.integration.test.ts)
+
+## ChatGPT에서 미리보기 링크를 열 때 Daylo가 403을 반환한 문제
+
+### 문제
+
+개발 환경에서 할 일 등록 권한을 받고 미리보기를 만들었지만 선택 화면이 열리지 않았다. 확인 요청 한 건이 있었고 저장 건수는 0건이었다.
+
+### 원인
+
+ChatGPT가 확인 주소 끝에 `?utm_source=chatgpt.com`을 붙였다. 서버는 세션을 확인하기 전에 쿼리가 포함된 전체 URL을 원래 경로와 비교했기 때문에 유효한 UUID도 거부했다.
+
+### 해결
+
+UUID 검증 후 해당 출처 표시만 붙은 GET을 서버가 구성한 같은 경로로 303 이동시킨다. 기존 세션과 소유권 검사를 그대로 거친다. 추가 쿼리나 쿼리가 붙은 POST는 거부한다.
+
+### 개선 결과
+
+개발 서버에서 같은 형식의 합성 링크를 열면 원래 경로를 거쳐 로그인 화면으로 이동한다. 실제 사용자의 최종 저장은 별도로 확인한다.
+
+### 검증
+
+격리 MongoDB에서 수정 전 리디렉션 단언이 실패했다. 수정 후 MCP 테스트 72건이 통과했다. 개발 HTTPS에서도 정상 리디렉션과 변조·POST 거부를 확인했다.
+
+### 관련 코드
+
+- [웹 확인 경로](../apps/api/src/mcp/core/web.ts)
+- [OAuth 및 웹 확인 통합 테스트](../apps/api/src/mcp/core/flow.integration.test.ts)
