@@ -10,6 +10,8 @@ export type ActionSheetItem = {
   tone?: ActionSheetItemTone;
   description?: string;
   icon?: ReactNode;
+  /** 앞에 다른 작업이 있을 때만 구분선을 표시한다. */
+  startsGroup?: boolean;
   disabled?: boolean;
 };
 

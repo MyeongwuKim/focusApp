@@ -582,7 +582,12 @@ test("좁은 화면에서 다섯 번째 페이지 선택이 Pop 버튼에 가리
   await expect(picker).toHaveText(/6\s*\/\s*6/);
   await picker.click();
   const sheet = page.getByRole("dialog", { name: "페이지 이동" });
-  await expect(sheet.getByRole("button")).toHaveCount(6);
+  await expect(sheet.getByRole("button")).toHaveCount(7);
+  await expect(sheet.getByRole("button", { name: /^0[1-6] 페이지$/ })).toHaveCount(6);
+  await sheet.getByRole("button", { name: "닫기" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(picker).toHaveText(/6\s*\/\s*6/);
+  await picker.click();
   await page.screenshot({ path: info.outputPath("picker-320.png"), animations: "disabled" });
   await sheet.getByRole("button", { name: "02 페이지" }).click();
   await expect(page.getByRole("heading", { name: "2페이지" })).toBeVisible();

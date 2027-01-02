@@ -1,4 +1,7 @@
 /* 문서와 미리보기가 같은 토큰을 쓰며 모드 전환은 형태와 밀도를 유지한다. */
+:root { --daylo-gutter:20px; }
+@media (max-width:360px) { :root { --daylo-gutter:16px; } }
+
 :root, [data-preset] {
   --daylo-canvas:#F8F7F4; --daylo-surface:#fff; --daylo-text:#23232B; --daylo-muted:#686671;
   --daylo-primary:#6352E8; --daylo-primary-ink:#5543CF; --daylo-accent:#EAE6FC; --daylo-on-primary:#fff;
@@ -7,8 +10,8 @@
   --daylo-progress:var(--daylo-primary);
   --style-border:#d8d7e0; --style-border-width:1px;
   --style-page-radius:26px; --style-button-radius:18px; --style-input-radius:12px; --style-check-radius:50%;
-  --style-pad:clamp(17px,4.8vw,22px); --style-row-height:clamp(62px,8.8vh,76px);
-  --style-row-bg:transparent; --style-gap:14px; --style-section:22px;
+  --style-pad:clamp(17px,4.8vw,22px); --style-row-height:clamp(62px,8vh,68px);
+  --style-row-bg:transparent; --style-gap:14px; --style-section:24px;
   --style-weight:650; --style-body:400; --style-task:500; --style-number-weight:700;
   --style-tracking:-.015em; --style-digit-spacing:-.03em;
   --style-shadow:0 6px 15px rgb(40 32 79 / 5%);

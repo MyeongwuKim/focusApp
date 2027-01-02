@@ -1,6 +1,6 @@
 /* 바깥쪽은 44px 터치 영역으로 유지하고 월별 표지와 같은 색으로 재생 버튼을 표시한다. */
 .log-heading .replay-open {
-  --badge:#5035ed;--label:#fff;--play:#daff80;
+  --badge:var(--daylo-primary);--label:var(--daylo-on-primary);--play:var(--label);
   width:auto;flex:none;margin-right:6px;border-radius:24px;cursor:pointer;
   font:750 .9rem/1 var(--daylo-sans);letter-spacing:-.035em;
 }
@@ -8,17 +8,17 @@
 .replay-open[data-theme-name=swiss] {--badge:#ff532c;--label:#101010;--play:#101010}
 .replay-open[data-theme-name=midnight] {--badge:#20204c;--label:#fff;--play:#61f5c1}
 .replay-badge {
-  position:relative;overflow:hidden;display:flex;gap:7px;align-items:center;
-  min-height:38px;padding:6px 15px 6px 8px;border-radius:30px;white-space:nowrap;
+  position:relative;overflow:hidden;display:flex;gap:6px;align-items:center;
+  min-height:34px;padding:6px 12px 6px 8px;border-radius:30px;white-space:nowrap;
   background:var(--badge);color:var(--label);
-  box-shadow:inset 0 0 0 1px rgb(255 255 255 / 18%),0 3px 9px color-mix(in srgb,var(--badge) 19%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--daylo-text) 12%,transparent);
 }
 .replay-play {
-  display:grid;place-items:center;width:24px;height:24px;
+  display:grid;place-items:center;width:20px;height:20px;
   background:var(--play);border-radius:50%;
 }
 .replay-play::before {
-  content:"";margin-left:2px;border-block:5px solid transparent;border-left:8px solid var(--badge);
+  content:"";margin-left:2px;border-block:4px solid transparent;border-left:7px solid var(--badge);
 }
 .log-heading .replay-open:focus-visible {outline:2px solid var(--daylo-primary-ink);outline-offset:2px}
 @media (max-width:365px) {
@@ -29,7 +29,7 @@
   .replay-badge {transition:transform .2s cubic-bezier(.22,.9,.35,1.5)}
   .replay-badge::after {
     content:"";position:absolute;inset:-25% auto -25% 0;width:55%;pointer-events:none;
-    background:linear-gradient(90deg,transparent,rgb(255 255 255 / 12%) 30%,rgb(255 255 255 / 48%) 52%,transparent);
+    background:linear-gradient(90deg,transparent,rgb(255 255 255 / 12%) 30%,rgb(255 255 255 / 22%) 52%,transparent);
     transform:translateX(-150%) skewX(-20deg);
     animation:replay-glint .95s .42s ease-in-out;
   }

@@ -1,9 +1,9 @@
-.pref-timer + .pref-timer { margin-top: 24px; }
+.pref-timer + .pref-timer { margin-top: var(--style-section); }
 .timer-stepper {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 8% 22px;
+  padding: 8px 8% 20px;
 }
 .timer-stepper button {
   display: grid;
@@ -36,7 +36,7 @@
   font-weight: 500;
 }
 .timer-presets button[aria-pressed=true] { color: var(--daylo-on-primary); }
-.timer-note { color: var(--daylo-muted); font-size: 13px; line-height: 1.55; margin: 12px 8px; word-break: keep-all; }
+.timer-note { color: var(--daylo-muted); font-size: 13px; line-height: 1.55; margin: 12px var(--pref-inset); word-break: keep-all; }
 
 .timer-stepper button, .timer-presets button {
   touch-action: manipulation;
@@ -65,6 +65,6 @@
 }
 .timer-pill { background: var(--daylo-primary); z-index: -1; }
 @media (prefers-reduced-motion: no-preference) {
-  .timer-stepper button:enabled:active { transform: scale(.85); }
+  .timer-stepper button:enabled:active { transform: scale(.94); }
   .timer-presets button { transition: color .16s ease; }
 }

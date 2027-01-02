@@ -1,11 +1,10 @@
 .daylo-root .daylo-activity {
-  --daily-gutter:clamp(20px,6.5vw,32px);
-  padding:0 var(--daily-gutter) calc(20px + var(--app-safe-area-bottom,0px));
+  padding:0 var(--daylo-gutter) calc(20px + var(--app-safe-area-bottom,0px));
 }
 
-.daylo-activity .activity-date {display:grid;text-align:left;gap:4px;margin-top:14px;color:var(--daylo-muted);}
+.daylo-activity .activity-date {display:grid;text-align:left;gap:4px;margin-top:16px;color:var(--daylo-muted);}
 .activity-date time {font:var(--style-number-weight) clamp(2.875rem,13vw,3.5rem)/1.08 var(--daylo-numbers);letter-spacing:var(--daylo-track-date);color:var(--daylo-text);}
-.activity-metrics {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:32px 0 26px;}
+.activity-metrics {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:24px 0;}
 .activity-metrics div {display:flex;align-items:center;gap:6px;}
 .activity-metrics div+div::before {content:"";background:var(--daylo-muted);width:3px;height:3px;border-radius:50%;margin-right:clamp(2px,2.8vw,24px);}
 .activity-metrics[data-rest] {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px clamp(28px,14vw,72px);}
@@ -13,7 +12,7 @@
 .activity-metrics[data-rest] div+div::before {display:none;}
 .activity-metrics dt {font:var(--daylo-type-body);}
 .activity-metrics dd {font:var(--daylo-type-progress);letter-spacing:var(--daylo-track-number);margin:0;}
-.activity-rail {position:relative;height:34px;margin:0 -6px 40px;}
+.activity-rail {position:relative;height:34px;margin:0 0 24px;}
 .activity-rail strong,.activity-rail div {display:flex;align-items:center;gap:7px;height:100%;}
 .activity-rail strong {justify-content:center;background:var(--daylo-primary);border-radius:99px;overflow:hidden;color:var(--daylo-on-primary);font:var(--daylo-type-page-progress);}
 .activity-rail div {position:absolute;top:0;right:0;}
@@ -21,7 +20,7 @@
 .activity-rail strong:not(:empty)+div {box-sizing:border-box;overflow:hidden;}
 .activity-rail strong:not(:empty)+div i:first-child {margin-left:clamp(0px,6%,7px);}
 .activity-recap {
-  background:var(--daylo-surface);border-radius:22px;margin:0 -18px 28px;padding:32px 26px 24px;
+  background:var(--daylo-surface);border-radius:22px;margin:0 0 24px;padding:20px 16px;
 }
 .recap-heading {display:flex;align-items:center;gap:16px;margin-bottom:20px;}
 .recap-heading svg {color:var(--daylo-primary);}
@@ -41,7 +40,7 @@
 .activity-recap summary::-webkit-details-marker {display:none;}
 .activity-recap summary::after {content:" ⓘ";font:var(--daylo-type-label);}
 .activity-recap details p,.daylo-carry-history p,.daylo-carry-history small {margin:6px 0;color:var(--daylo-muted);font:var(--daylo-type-note);overflow-wrap:anywhere;}
-.daylo-activity .activity-recap .daylo-primary-button {margin-top:20px;width:100%;min-height:50px;border-radius:11px;font:var(--daylo-type-task);}
+.daylo-activity .activity-recap .daylo-primary-button {margin-top:20px;width:100%;min-height:48px;border-radius:var(--style-button-radius);font:var(--daylo-type-task);}
 .activity-recap .daylo-summary {font:var(--daylo-type-task);font-weight:400;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;}
 .activity-recap .daylo-recap-stale {color:var(--daylo-warning);margin:10px 0 2px;}
 .daylo-activity [role=alert] {color:var(--daylo-error);}

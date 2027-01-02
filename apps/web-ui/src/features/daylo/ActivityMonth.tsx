@@ -119,13 +119,13 @@ export function ActivityMonth({ date, today, initialTop, select }: {
       </span>)}
     </div>
     <div className="log-scale" aria-hidden="true"><span>01</span><span>10</span><span>20</span><span>{end.getDate()}</span></div>
-    <div className="log-label"><span>DAY LOG</span>
+    <div className="log-label"><h3>일별 기록</h3>
       {monthKey === today.slice(0,7) && <button className="daylo-text-button" aria-haspopup="dialog" onClick={() => setWeekly(true)}>주간 회고</button>}
       {rows.length>0 && <button className="daylo-text-button" aria-haspopup="dialog" disabled={!known} onClick={()=>setMonthly(true)}>월간 회고</button>}
     </div>
     {monthly && rows.length>0 && metrics.data && <MonthReview month={monthKey} rows={rows} logs={metrics.data} dates={activity.data} close={()=>setMonthly(false)} />}
     {weekly && <WeekReview today={today} close={() => setWeekly(false)} />}
-    {(metrics.isError || activity.isError || recap.isError) && <p role="alert">일부 기록을 불러오지 못했어요.</p>}
+    {(metrics.isError || activity.isError || recap.isError) && <p className="log-error" role="alert">일부 기록을 불러오지 못했어요.</p>}
     <div className="log-rows" key={monthKey} ref={list} data-month-scroll>
       {!rows.length && <p className="daylo-state">아직 기록이 없어요.</p>}
       {rows.map(day => {

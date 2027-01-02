@@ -326,11 +326,11 @@ export function DayloHomeContent({ dateKey, search, isActive }: { dateKey: strin
         ...(dateKey <= today && item.status === "todo" ? [{ label: "집중 시작", value: "start", icon: <FiPlay /> }] : []),
         ...(todo && !todo.done && (todo.subtasks?.length ?? 0) < 7
           ? [{ label: "작게 나누기", value: "breakdown", icon: <FiGitBranch /> }] : []),
-        { label: "할 일 선택", value: "select", icon: <FiLayers /> },
+        ...(!todo?.done ? [{ label: "다음 행동 메모", value: "note", icon: <FiEdit3 /> }] : []),
+        { label: "할 일 선택", value: "select", icon: <FiLayers />, startsGroup: true },
         { label: "제목 수정", value: "edit", icon: <FiEdit2 /> },
         { label: "반복 할 일", value: "repeat", icon: <FiRepeat /> },
         { label: "집중·알림 설정", value: "focus", icon: <FiClock /> },
-        ...(!todo?.done ? [{ label: "다음 행동 메모", value: "note", icon: <FiEdit3 /> }] : []),
         { label: "원문 보기", value: "source", icon: <FiFileText /> },
         { label: "삭제", value: "delete", icon: <FiTrash2 />, tone: "danger" },
       ],
