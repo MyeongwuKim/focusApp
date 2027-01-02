@@ -1,25 +1,27 @@
 /* 한 묶음 안에서는 행 전체가 터치 영역이고 구분선만 안쪽으로 들인다. */
 .preferences {
-  --pref-pad: clamp(12px, 4vw, 18px);
+  --pref-pad: 16px;
+  --pref-inset: calc(var(--pref-pad) + 1px);
   height: 100%;
   overflow-y: auto;
-  padding: 14px 16px calc(32px + var(--app-safe-area-bottom, 0px));
-  font: 500 16px/1.45 var(--daylo-sans);
+  padding: 16px var(--daylo-gutter, 20px) calc(32px + var(--app-safe-area-bottom, 0px));
+  font: var(--daylo-type-menu);
   letter-spacing: -.02em;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 .pref-label {
-  margin: 0 0 8px 12px;
+  margin: 0 var(--pref-inset) 12px;
   color: var(--daylo-muted);
-  font: 500 14px/1.45 var(--daylo-sans);
+  font: var(--daylo-type-label);
+  font-weight: var(--daylo-weight-action);
 }
 .pref-group {
   background: var(--daylo-surface);
   border: 1px solid rgb(35 35 43 / 7%);
   border-radius: 18px;
 }
-.pref-group + .pref-group, .pref-group + .pref-label { margin-top: 22px; }
+.pref-group + .pref-group, .pref-group + .pref-label { margin-top: var(--style-section, 24px); }
 .pref-group > * + *::before {
   content: "";
   position: absolute;
@@ -43,7 +45,8 @@
 }
 .pref-row:first-child { border-radius: 17px 17px 0 0; }
 .pref-row:last-child { border-bottom-right-radius: 17px; border-bottom-left-radius: 17px; }
-button.pref-row:active { background-color: var(--daylo-accent); }
+button.pref-row:enabled:active { background-color: var(--daylo-accent); }
+.daylo-root .preferences .pref-row:disabled { opacity: 1; color: var(--daylo-muted); }
 .pref-row > svg { flex: none; color: var(--daylo-control); }
 .pref-value {
   color: var(--daylo-muted);
@@ -55,8 +58,9 @@ button.pref-row:active { background-color: var(--daylo-accent); }
 }
 nav .pref-value { flex-shrink: 0; max-width: 42%; }
 .pref-number { font-family: var(--daylo-numbers); font-variant-numeric: tabular-nums; }
-.pref-block > p { margin: 6px 0 0; color: var(--daylo-muted); font: 400 15px/1.6 var(--daylo-sans); }
-.pref-action { color: var(--daylo-primary); }
+.pref-block > p { margin: 8px 0 0; color: var(--daylo-muted); font: var(--daylo-type-label); line-height: 1.6; }
+.pref-block > p:first-child { margin-top: 0; }
+.pref-action { color: var(--daylo-primary-ink); }
 .pref-danger { color: var(--daylo-error); }
 .pref-swatch::before {
   content: "";
@@ -69,8 +73,8 @@ nav .pref-value { flex-shrink: 0; max-width: 42%; }
   vertical-align: -1px;
 }
 @media (max-width: 360px) {
-  .preferences { padding-inline: 12px; font-size: 15px; }
-  .pref-row { gap: 5px; }
+  .preferences { --pref-pad: 12px; }
+  .pref-row { gap: 4px; }
   .pref-value { font-size: 13px; }
 }
 .daylo-root .time-picker-wheel { font-family: var(--daylo-numbers); font-variant-numeric: tabular-nums; }

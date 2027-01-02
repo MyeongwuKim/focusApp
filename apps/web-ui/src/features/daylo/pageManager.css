@@ -1,17 +1,9 @@
-.page-manager header, .page-preview-head {
+.page-preview-head {
   display:flex;
   align-items:center;
   justify-content:space-between;
 }
-.page-manager h2 { font:var(--daylo-type-section); }
-.page-manager header button {
-  display:grid;
-  place-items:center;
-  width:44px;
-  height:44px;
-  margin-right:-10px;
-  font-size:21px;
-}
+.page-manager h2 { font:var(--daylo-type-heading); }
 .page-manager p, .page-manager small {
   color:var(--daylo-muted);
   font:var(--daylo-type-note);
@@ -20,8 +12,8 @@
 .page-manager-strip {
   display:flex;
   gap:12px;
-  margin-inline:calc(-1 * var(--style-pad));
-  padding:16px var(--style-pad) 20px;
+  margin-inline:calc(-1 * var(--daylo-gutter));
+  padding:16px var(--daylo-gutter) 20px;
   overflow-x:auto;
   overscroll-behavior-x:contain;
   scrollbar-width:none;
@@ -82,7 +74,7 @@
   gap:6px;
   width:100%;
   min-height:50px;
-  margin-bottom:6px;
+  margin:8px 0 16px;
   border-radius:var(--style-button-radius);
   color:var(--daylo-on-primary);
   background:var(--daylo-primary);
@@ -90,7 +82,7 @@
   font-weight:var(--daylo-weight-action);
 }
 .page-manager-create:disabled { opacity:.55; }
-.page-manager-create svg, .page-manager .action-sheet-panel__item-label svg { font-size:19px; }
+.page-manager-create svg, .page-manager .action-sheet-panel__item-label svg { font-size:20px; }
 @media (prefers-reduced-motion:reduce) {
   .page-preview { transition:none !important; }
 }

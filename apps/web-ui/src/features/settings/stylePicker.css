@@ -1,17 +1,16 @@
-.style-picker .pref-label { margin-inline-start: 4px; }
 .style-picker [role=alert] { color: var(--daylo-error); font: var(--daylo-type-label); }
 .style-modes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 4px;
-  margin-bottom: 22px;
+  margin-bottom: var(--style-section);
   border-radius: var(--style-button-radius);
   border: 1px solid var(--daylo-stroke);
   background: var(--daylo-surface);
 }
 .daylo-root .style-modes button {
   min-height: 44px;
-  border-radius: max(1px, calc(var(--style-button-radius) - 4px));
+  border-radius: var(--style-input-radius);
   font: var(--daylo-type-menu);
   color: var(--daylo-muted);
 }
@@ -22,7 +21,7 @@
 .style-gallery {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px clamp(10px, 3.6vw, 18px);
+  gap: 20px 12px;
 }
 .daylo-root .style-gallery button {
   display: flex;
@@ -38,7 +37,7 @@
   width: 100%;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 4px;
-  padding: 9px 4px 0;
+  padding: 8px 4px 0;
 }
 .style-caption strong { font-size: 1rem; font-weight: var(--daylo-weight-heading); }
 .style-caption svg {

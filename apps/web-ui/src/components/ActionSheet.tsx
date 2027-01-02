@@ -1,3 +1,4 @@
+import { FiX } from "react-icons/fi";
 import { useEffect } from "react";
 import { useActionSheetStore } from "../stores";
 import { useDialogFocus } from "../hooks/useDialogFocus";
@@ -58,7 +59,14 @@ export function ActionSheet() {
       >
         <div className="action-sheet-panel__handle" />
         {active.title ? (
-          <h2 className="action-sheet-panel__title">{active.title}</h2>
+          <header className="action-sheet-panel__header">
+            <h2 className="action-sheet-panel__title">{active.title}</h2>
+            {active.closeOnBackdrop && (
+              <button type="button" aria-label="닫기" onClick={() => closeWithResult(null)}>
+                <FiX aria-hidden />
+              </button>
+            )}
+          </header>
         ) : null}
         {active.message ? (
           <p className="action-sheet-panel__message">{active.message}</p>
@@ -69,6 +77,7 @@ export function ActionSheet() {
               key={`${item.label}-${index}`}
               type="button"
               disabled={item.disabled}
+              data-group-start={item.startsGroup || undefined}
               data-tone={item.tone ?? "default"}
               className="action-sheet-panel__item"
               onClick={() => closeWithResult(item.value ?? item.label)}

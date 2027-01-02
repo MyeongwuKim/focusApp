@@ -104,7 +104,8 @@ export function PageManager({ pages, currentId, busy, onSelect, onCreate, onClos
     }}>
       <section ref={panel} role="dialog" aria-modal="true" aria-label="페이지 관리" tabIndex={-1}
         className="action-sheet-panel page-manager" aria-busy={busy}>
-        <header>
+        <div className="action-sheet-panel__handle" aria-hidden />
+        <header className="action-sheet-panel__header">
           <h2>페이지 관리</h2>
           <button type="button" aria-label="닫기" onClick={onClose}><FiX /></button>
         </header>

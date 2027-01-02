@@ -26,6 +26,7 @@ function LaterList() {
     {query.isSuccess && !items.length && !query.hasNextPage && <div className="later-empty">
       <FiBookmark aria-hidden="true" size={30}/>
       <h2>나중에 할 일이 없어요</h2>
+      <p>Thinking Space에서 할 일을 누르고<br/>‘나중에’를 선택해 보세요.</p>
     </div>}
     {items.map((item, index) => {
       const date = item.recordedDateKey;
@@ -39,7 +40,7 @@ function LaterList() {
         </button>
       </div>;
     })}
-    {query.isError ? <div className="daylo-state" role="alert">
+    {query.isError ? <div className="daylo-state" role="alert" data-empty={!items.length}>
       <p>목록을 불러오지 못했어요.</p>
       <button className="daylo-text-button" onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>다시 시도</button>
     </div> : query.hasNextPage && <button className="daylo-text-button" disabled={query.isFetching}

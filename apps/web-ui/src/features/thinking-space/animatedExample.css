@@ -8,7 +8,7 @@
   color: var(--daylo-muted);
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  word-break: normal;
+  word-break: keep-all;
   overflow: hidden;
 }
 

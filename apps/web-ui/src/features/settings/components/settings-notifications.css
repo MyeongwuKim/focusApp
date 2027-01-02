@@ -26,14 +26,14 @@
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  padding: 3px;
-  border-radius: 14px;
+  padding: 4px;
+  border-radius: var(--style-button-radius);
   background: var(--daylo-canvas);
 }
-.pref-row .notification-options { width: min(150px, 70%); margin: 6px 0; }
+.pref-row .notification-options { width: min(150px, 70%); margin: 4px 0; }
 .daylo-root .notification-options button {
   min-height: 44px;
-  border-radius: 11px;
+  border-radius: var(--style-input-radius);
   font: var(--daylo-type-label);
   font-weight: var(--daylo-weight-medium);
   color: var(--daylo-muted);
@@ -43,6 +43,18 @@
   color: var(--daylo-on-primary);
   background: var(--daylo-primary);
 }
+.daylo-root .notification-options button:disabled {
+  opacity: 1;
+  color: var(--daylo-muted);
+}
+.pref-row:disabled .notification-action { color: inherit; }
+.daylo-root .notification-options button[aria-pressed=true]:disabled {
+  background: var(--daylo-stroke);
+  color: var(--daylo-text);
+  font-weight: var(--daylo-weight-action);
+}
+.notification-switch:disabled > span { background: var(--daylo-stroke); }
+.notification-switch[aria-checked=true]:disabled > span { background: var(--daylo-muted); }
 .notification-examples { margin: 0; }
 .notification-examples div { margin-top: 16px; }
 .notification-examples dt { font: var(--daylo-type-note); color: var(--daylo-muted); }
